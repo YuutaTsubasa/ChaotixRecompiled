@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 namespace chaotix::save_transfer {
 
@@ -44,6 +45,12 @@ bool fail(std::string* error, const std::string& message) {
     return false;
 }
 
+std::string folded(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    return s;
+}
+
 bool is_progress_folder(const std::string& name) {
     const auto& f = folders();
     return std::find(f.begin(), f.end(), name) != f.end();
@@ -70,7 +77,7 @@ bool safe_path(const std::string& path, bool* outside) {
     }
     // Half-written files have these endings; an import writes its own
     // ".import" beside each file, so such a name is never taken from outside.
-    const std::string& last = parts.back();
+    const std::string last = folded(parts.back());
     const auto ends = [&](const char* tail) {
         const size_t n = std::char_traits<char>::length(tail);
         return last.size() >= n && last.compare(last.size() - n, n, tail) == 0;
@@ -299,14 +306,22 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
     }
 
     // The same name twice in an archive: the later one wins, written once, so
-    // that the backup is of the file as it was before the import. (Names
-    // that differ only in case are one file on Windows and macOS but two on
-    // Linux and Android; the backup below copes with the first.)
+    // that the backup is of the file as it was before the import.
     std::vector<const Entry*> unique;
     for (const Entry* e : todo) {
         auto same = std::find_if(unique.begin(), unique.end(), [&](const Entry* u) { return u->path == e->path; });
         if (same != unique.end()) *same = e;
         else unique.push_back(e);
+    }
+    // Names that differ only in case are one file on Windows and macOS and
+    // two on Linux and Android, so no import of them can be right on both.
+    // The game never makes such names: an archive with them is refused.
+    std::map<std::string, const Entry*> by_folded;
+    for (const Entry* e : unique) {
+        auto [at, fresh] = by_folded.emplace(folded(e->path), e);
+        if (!fresh)
+            return fail(error, "This archive has both " + at->second->path + " and " + e->path +
+                                   ", which differ only in case.");
     }
 
     // Nothing is written through a link: a symbolic link or junction inside
@@ -355,10 +370,7 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
     for (const Entry* e : unique) {
         const fs::path target = fs::u8path(root + e->path);
         const fs::path keep = fs::u8path(backup_dir + e->path);
-        // A backup already there is the file this import moved under another
-        // name that is the same file here (a.srm, then A.srm on Windows):
-        // the original is safe in it, so this one only writes.
-        const bool replaced = fs::exists(target, ec) && !fs::exists(keep, ec);
+        const bool replaced = fs::exists(target, ec);
         if (replaced) {
             fs::create_directories(keep.parent_path(), ec);
             fs::rename(target, keep, ec);

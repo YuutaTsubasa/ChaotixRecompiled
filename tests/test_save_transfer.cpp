@@ -152,22 +152,21 @@ TEST(save_transfer, never_writes_through_a_link) {
     CHECK(!fs::exists(fs::u8path(elsewhere + "x.state")));
 }
 
-TEST(save_transfer, names_differing_in_case_stay_two_where_they_are_two) {
+TEST(save_transfer, refuses_names_differing_only_in_case) {
+    // One file on Windows and macOS, two on Linux: no import is right on both.
     const std::string root = temp_root("chaotix_save_transfer_h");
     write(root + "SaveData/a.srm", "mine");
     const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "small"),
                                                        entry("SaveData/A.srm", "big")};
     std::string err;
-    CHECK(save_transfer::install(entries, root, "", root + "Backups/now/", nullptr, &err));
-    // Either one file (Windows, macOS: the later wins) or two (Linux), and
-    // the backup is the save from before the import either way.
-    CHECK_STR(read(root + "Backups/now/SaveData/a.srm"), "mine");
-    CHECK_STR(read(root + "SaveData/A.srm"), "big");
+    CHECK(!save_transfer::install(entries, root, "", root + "Backups/now/", nullptr, &err));
+    CHECK(err.find("only in case") != std::string::npos);
+    CHECK_STR(read(root + "SaveData/a.srm"), "mine");
 }
 
 TEST(save_transfer, never_takes_names_an_import_writes_itself) {
     const std::vector<uint8_t> zip = save_transfer::write_zip(
-        {entry("SaveData/a.srm", "x"), entry("SaveData/a.srm.import", "y"), entry("SaveData/b.tmp", "z")}, 0);
+        {entry("SaveData/a.srm", "x"), entry("SaveData/a.srm.IMPORT", "y"), entry("SaveData/b.tmp", "z")}, 0);
     std::vector<save_transfer::Entry> out;
     std::string err;
     CHECK(save_transfer::read_zip(zip, out, &err));
