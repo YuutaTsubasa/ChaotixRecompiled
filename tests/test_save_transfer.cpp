@@ -102,6 +102,46 @@ TEST(save_transfer, a_save_from_another_dump_is_installed_for_this_one) {
     CHECK_STR(read(root + "SaveData/chaotix_99999999.srm"), "theirs");
 }
 
+TEST(save_transfer, a_failed_import_puts_everything_back) {
+    const std::string root = temp_root("chaotix_save_transfer_d");
+    write(root + "SaveData/a.srm", "mine");
+    // States/blocked is a folder, so the file of that name cannot be written:
+    // the import fails after SaveData/a.srm was already replaced.
+    std::error_code ec;
+    fs::create_directories(fs::u8path(root + "States/blocked"), ec);
+    const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "theirs"),
+                                                       entry("SaveData/new.srm", "new"),
+                                                       entry("States/blocked", "x")};
+    std::string err;
+    CHECK(!save_transfer::install(entries, root, "", root + "Backups/now/", nullptr, &err));
+    CHECK_STR(read(root + "SaveData/a.srm"), "mine");
+    CHECK(!fs::exists(fs::u8path(root + "SaveData/new.srm")));
+}
+
+TEST(save_transfer, the_same_name_twice_keeps_the_real_backup) {
+    const std::string root = temp_root("chaotix_save_transfer_e");
+    write(root + "SaveData/a.srm", "mine");
+    const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "first"),
+                                                       entry("SaveData/a.srm", "second")};
+    save_transfer::Summary sum;
+    std::string err;
+    CHECK(save_transfer::install(entries, root, "", root + "Backups/now/", &sum, &err));
+    CHECK_EQ(sum.files, 1);
+    CHECK_STR(read(root + "SaveData/a.srm"), "second");
+    CHECK_STR(read(root + "Backups/now/SaveData/a.srm"), "mine");
+}
+
+TEST(save_transfer, never_writes_through_a_link) {
+    const std::string root = temp_root("chaotix_save_transfer_f");
+    const std::string elsewhere = temp_root("chaotix_save_transfer_f_elsewhere");
+    std::error_code ec;
+    fs::create_directory_symlink(fs::u8path(elsewhere), fs::u8path(root + "States"), ec);
+    if (ec) return;  // Windows without the right to make links: nothing to check
+    std::string err;
+    CHECK(!save_transfer::install({entry("States/x.state", "x")}, root, "", root + "Backups/now/", nullptr, &err));
+    CHECK(!fs::exists(fs::u8path(elsewhere + "x.state")));
+}
+
 TEST(save_transfer, refuses_paths_that_leave_their_folder) {
     for (const char* bad : {"SaveData/../Game/chaotix.32x", "SaveData/a\\..\\b", "/SaveData/x", "SaveData//x",
                             "SaveData/C:x", "States/./x"}) {

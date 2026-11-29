@@ -49,6 +49,10 @@ it: they belong to the device, and the ROM must never be shared.
   `Backups/<date>_<time>/` in the user data directory, so an import can be
   undone by copying those files back. Files the archive does not have are left
   alone.
+- An import is all or nothing: if a file cannot be written (a full disk,
+  say), the files already written are put back as they were.
+- Nothing is written through a symbolic link or junction inside the user
+  data directory, which could point anywhere.
 - The cartridge save is named after the ROM's hash
   (`SaveData/chaotix_<hash>.srm`). When the archive's only cartridge save is for
   another copy of the game, it is installed for the one being played as well.

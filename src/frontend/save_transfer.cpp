@@ -144,8 +144,10 @@ bool collect(const std::string& root, std::vector<Entry>& entries, std::string* 
             std::ifstream in(file, std::ios::binary);
             if (!in) return fail(error, "cannot read " + file.u8string());
             e.data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            total += e.data.size();
-            if (total > kMaxBytes || entries.size() >= kMaxFiles)
+            // The archive as import will measure it: each file's two headers
+            // (30 and 46 bytes, each with the name) and the 22-byte end.
+            total += e.data.size() + 30 + 46 + 2 * e.path.size();
+            if (total + 22 > kMaxBytes || entries.size() >= kMaxFiles)
                 return fail(error, "the saves are too big to export (more than 256 MB)");
             entries.push_back(std::move(e));
         }
@@ -286,17 +288,61 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
         }
     }
 
+    // The same name twice in an archive: the later one wins, written once, so
+    // that the backup is of the file as it was before the import.
+    std::vector<const Entry*> unique;
     for (const Entry* e : todo) {
+        auto same = std::find_if(unique.begin(), unique.end(), [&](const Entry* u) { return u->path == e->path; });
+        if (same != unique.end()) *same = e;
+        else unique.push_back(e);
+    }
+
+    // Nothing is written through a link: a symbolic link or junction inside
+    // the progress folders could point anywhere.
+    std::error_code ec;
+    const fs::path base = fs::weakly_canonical(fs::u8path(root), ec);
+    for (const Entry* e : unique) {
+        fs::path at = fs::u8path(root);
+        for (const fs::path& part : fs::u8path(e->path)) {
+            at /= part;
+            if (fs::is_symlink(fs::symlink_status(at, ec)))
+                return fail(error, "cannot import " + e->path + ": " + at.u8string() + " is a link");
+        }
+        const fs::path real = fs::weakly_canonical(fs::u8path(root + e->path), ec);
+        const std::string inside = base.generic_u8string() + "/";
+        if (!ec && !base.empty() && real.generic_u8string().rfind(inside, 0) != 0)
+            return fail(error, "cannot import " + e->path + ": it leads outside " + base.u8string());
+    }
+
+    // What has been written so far, to put back if a later file fails (a full
+    // disk, say): an import is all or nothing.
+    struct Written { fs::path target, keep; bool replaced; };
+    std::vector<Written> written;
+    auto undo = [&] {
+        for (auto w = written.rbegin(); w != written.rend(); ++w) {
+            std::error_code ignored;
+            if (w->replaced) fs::copy_file(w->keep, w->target, fs::copy_options::overwrite_existing, ignored);
+            else fs::remove(w->target, ignored);
+        }
+    };
+    for (const Entry* e : unique) {
         const fs::path target = fs::u8path(root + e->path);
-        std::error_code ec;
-        if (fs::exists(target, ec)) {
-            const fs::path keep = fs::u8path(backup_dir + e->path);
+        const fs::path keep = fs::u8path(backup_dir + e->path);
+        const bool replaced = fs::exists(target, ec);
+        if (replaced) {
             fs::create_directories(keep.parent_path(), ec);
             fs::copy_file(target, keep, fs::copy_options::overwrite_existing, ec);
-            if (ec) return fail(error, "cannot back up " + target.u8string() + ": " + ec.message());
+            if (ec) {
+                undo();
+                return fail(error, "cannot back up " + target.u8string() + ": " + ec.message());
+            }
             ++s.replaced;
         }
-        if (!write_file(target, e->data, error)) return false;
+        if (!write_file(target, e->data, error)) {
+            undo();
+            return false;
+        }
+        written.push_back({target, keep, replaced});
         ++s.files;
         s.bytes += e->data.size();
     }
