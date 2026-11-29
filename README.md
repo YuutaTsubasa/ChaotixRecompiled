@@ -754,10 +754,12 @@ people below. Thank you all: every report here led to a fix or a feature.
   [#146](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/146),
   [#147](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/147)).
 - **[Abdouxgo](https://github.com/Abdouxgo)**: 32-bit Android, the icon
-  suggestion, and replaced music starting over when the game asks for it again
+  suggestion, replaced music starting over when the game asks for it again,
+  and moving saves between devices (OPTIONS > SAVE DATA)
   ([#19](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/19),
   [#22](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/22),
-  [#143](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/143)).
+  [#143](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/143),
+  [#157](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/157)).
 - **[ZacOnGH](https://github.com/ZacOnGH)**: the Linux build
   ([#23](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/23)).
 - **[CooliKnucx](https://github.com/CooliKnucx)**: touch control images, the
