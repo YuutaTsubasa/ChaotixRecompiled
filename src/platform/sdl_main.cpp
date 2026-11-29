@@ -1248,7 +1248,10 @@ void finish_import(App& app, const std::string& path) {
     char stamp[32] = "backup";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* t = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H%M%S", t);
-    const std::string backups = app.store.root() + "Backups/" + stamp + "/";
+    // A folder of its own even for two imports in one second.
+    std::string backups = app.store.root() + "Backups/" + stamp + "/";
+    for (int n = 2; std::filesystem::exists(std::filesystem::u8path(backups)); ++n)
+        backups = app.store.root() + "Backups/" + stamp + "_" + std::to_string(n) + "/";
     const std::string srm = "chaotix_" + app.m->rom.sha1.substr(0, 8) + ".srm";
     save_transfer::Summary sum;
     if (!save_transfer::install(entries, app.store.root(), srm, backups, &sum, &err)) {

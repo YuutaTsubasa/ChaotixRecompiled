@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -69,7 +68,14 @@ bool safe_path(const std::string& path, bool* outside) {
         for (const char c : p)
             if (c == '\\' || c == ':' || uint8_t(c) < 0x20) return false;
     }
-    if (parts.size() == 1 || !is_progress_folder(parts.front())) {
+    // Half-written files have these endings; an import writes its own
+    // ".import" beside each file, so such a name is never taken from outside.
+    const std::string& last = parts.back();
+    const auto ends = [&](const char* tail) {
+        const size_t n = std::char_traits<char>::length(tail);
+        return last.size() >= n && last.compare(last.size() - n, n, tail) == 0;
+    };
+    if (parts.size() == 1 || !is_progress_folder(parts.front()) || ends(".import") || ends(".tmp")) {
         *outside = true;
         return true;
     }
@@ -293,16 +299,12 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
     }
 
     // The same name twice in an archive: the later one wins, written once, so
-    // that the backup is of the file as it was before the import. Names that
-    // differ only in case are the same file on Windows and macOS.
-    auto folded = [](std::string p) {
-        for (char& c : p) c = char(std::tolower(static_cast<unsigned char>(c)));
-        return p;
-    };
+    // that the backup is of the file as it was before the import. (Names
+    // that differ only in case are one file on Windows and macOS but two on
+    // Linux and Android; the backup below copes with the first.)
     std::vector<const Entry*> unique;
     for (const Entry* e : todo) {
-        auto same = std::find_if(unique.begin(), unique.end(),
-                                 [&](const Entry* u) { return folded(u->path) == folded(e->path); });
+        auto same = std::find_if(unique.begin(), unique.end(), [&](const Entry* u) { return u->path == e->path; });
         if (same != unique.end()) *same = e;
         else unique.push_back(e);
     }
@@ -310,6 +312,9 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
     // Nothing is written through a link: a symbolic link or junction inside
     // the progress folders could point anywhere.
     std::error_code ec;
+    // A fresh folder: anything in it was put there by this import.
+    if (!fs::is_empty(fs::u8path(backup_dir), ec) && !ec)
+        return fail(error, "the backup folder " + backup_dir + " is already in use");
     const fs::path base = fs::weakly_canonical(fs::u8path(root), ec);
     for (const Entry* e : unique) {
         fs::path at = fs::u8path(root);
@@ -350,7 +355,10 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
     for (const Entry* e : unique) {
         const fs::path target = fs::u8path(root + e->path);
         const fs::path keep = fs::u8path(backup_dir + e->path);
-        const bool replaced = fs::exists(target, ec);
+        // A backup already there is the file this import moved under another
+        // name that is the same file here (a.srm, then A.srm on Windows):
+        // the original is safe in it, so this one only writes.
+        const bool replaced = fs::exists(target, ec) && !fs::exists(keep, ec);
         if (replaced) {
             fs::create_directories(keep.parent_path(), ec);
             fs::rename(target, keep, ec);

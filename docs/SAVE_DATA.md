@@ -55,8 +55,12 @@ it: they belong to the device, and the ROM must never be shared.
 - Nothing is written through a symbolic link or junction inside the user
   data directory, which could point anywhere, and a folder is never replaced
   by a file.
-- Names that differ only in case (`a.srm`, `A.srm`) are one file: the last one
-  in the archive is used.
+- Names that differ only in case (`a.srm`, `A.srm`) stay two files where the
+  disk keeps them apart (Linux, Android); on Windows and macOS they are one
+  file and the last one in the archive is used. Either way the backup holds
+  the file from before the import. Names ending in `.import` or `.tmp` (half
+  written files) are never taken from an archive.
+- Each import has a backup folder of its own, even two in the same second.
 - The cartridge save is named after the ROM's hash
   (`SaveData/chaotix_<hash>.srm`). When the archive's only cartridge save is for
   another copy of the game, it is installed for the one being played as well.

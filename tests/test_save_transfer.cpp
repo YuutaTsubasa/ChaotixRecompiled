@@ -130,9 +130,9 @@ TEST(save_transfer, refuses_to_replace_a_folder) {
 TEST(save_transfer, the_same_name_twice_keeps_the_real_backup) {
     const std::string root = temp_root("chaotix_save_transfer_e");
     write(root + "SaveData/a.srm", "mine");
-    // Differing only in case: the same file on Windows and macOS.
+    // The very same name twice.
     const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "first"),
-                                                       entry("SaveData/A.srm", "second")};
+                                                       entry("SaveData/a.srm", "second")};
     save_transfer::Summary sum;
     std::string err;
     CHECK(save_transfer::install(entries, root, "", root + "Backups/now/", &sum, &err));
@@ -150,6 +150,36 @@ TEST(save_transfer, never_writes_through_a_link) {
     std::string err;
     CHECK(!save_transfer::install({entry("States/x.state", "x")}, root, "", root + "Backups/now/", nullptr, &err));
     CHECK(!fs::exists(fs::u8path(elsewhere + "x.state")));
+}
+
+TEST(save_transfer, names_differing_in_case_stay_two_where_they_are_two) {
+    const std::string root = temp_root("chaotix_save_transfer_h");
+    write(root + "SaveData/a.srm", "mine");
+    const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "small"),
+                                                       entry("SaveData/A.srm", "big")};
+    std::string err;
+    CHECK(save_transfer::install(entries, root, "", root + "Backups/now/", nullptr, &err));
+    // Either one file (Windows, macOS: the later wins) or two (Linux), and
+    // the backup is the save from before the import either way.
+    CHECK_STR(read(root + "Backups/now/SaveData/a.srm"), "mine");
+    CHECK_STR(read(root + "SaveData/A.srm"), "big");
+}
+
+TEST(save_transfer, never_takes_names_an_import_writes_itself) {
+    const std::vector<uint8_t> zip = save_transfer::write_zip(
+        {entry("SaveData/a.srm", "x"), entry("SaveData/a.srm.import", "y"), entry("SaveData/b.tmp", "z")}, 0);
+    std::vector<save_transfer::Entry> out;
+    std::string err;
+    CHECK(save_transfer::read_zip(zip, out, &err));
+    CHECK_EQ(out.size(), size_t(1));
+}
+
+TEST(save_transfer, refuses_a_backup_folder_already_in_use) {
+    const std::string root = temp_root("chaotix_save_transfer_i");
+    write(root + "Backups/now/SaveData/a.srm", "an earlier import's backup");
+    std::string err;
+    CHECK(!save_transfer::install({entry("SaveData/a.srm", "x")}, root, "", root + "Backups/now/", nullptr, &err));
+    CHECK_STR(read(root + "Backups/now/SaveData/a.srm"), "an earlier import's backup");
 }
 
 TEST(save_transfer, refuses_paths_that_leave_their_folder) {
