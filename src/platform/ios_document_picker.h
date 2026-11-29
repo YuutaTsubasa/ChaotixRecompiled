@@ -13,4 +13,9 @@ namespace chaotix {
 // start_dir is where the picker opens (the app's Documents), or empty.
 std::string ios_pick_document(SDL_Window* window, const std::string& start_dir);
 
+// Issue #157: the same picker, to put a copy of the file at path where the
+// player chooses (Files, iCloud Drive, another app's folder). Waits as the
+// one above does; false when cancelled.
+bool ios_export_document(SDL_Window* window, const std::string& path);
+
 } // namespace chaotix

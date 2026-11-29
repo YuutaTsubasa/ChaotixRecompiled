@@ -95,6 +95,7 @@ add_library(chaotix_runtime STATIC
     src/frontend/backdrop.cpp
     src/frontend/portrait.cpp
     src/frontend/ghost.cpp
+    src/frontend/save_transfer.cpp
     src/input/input.cpp
     src/input/touch_controls.cpp
     src/net/rollback.cpp

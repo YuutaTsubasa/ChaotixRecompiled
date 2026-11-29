@@ -46,6 +46,7 @@ add_executable(chaotix_tests
     test_sh2_bus.cpp
     test_netplay.cpp
     test_input.cpp
+    test_save_transfer.cpp
 )
 find_package(Threads REQUIRED)  # test_game_font plays beside a backdrop thread
 target_link_libraries(chaotix_tests PRIVATE chaotix_game chaotix_runtime Threads::Threads)
@@ -102,6 +103,14 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_rom_startup.py"
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
             set_tests_properties(rom_startup PROPERTIES TIMEOUT 180)
+            # OPTIONS > SAVE DATA (issue #157): a real DATA save exported from
+            # one user data folder and imported into another, which keeps the
+            # save it replaced and starts the game again with the new one.
+            add_test(NAME save_data_exports_and_imports
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_save_transfer.py"
+                        $<TARGET_FILE:chaotix> $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}")
+            set_tests_properties(save_data_exports_and_imports PROPERTIES TIMEOUT 600
+                PASS_REGULAR_EXPRESSION "save transfer: OK")
             # MENU SIZE (issue #49) in the program itself: each size's touch
             # targets taller than the last, and all of them on the screen, in
             # a phone-shaped, a portrait and a desktop window.

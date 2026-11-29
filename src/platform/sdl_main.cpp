@@ -23,8 +23,12 @@
 #include "frontend/speedrun.h"
 #include "frontend/debug_overlay.h"
 #include "frontend/fps_counter.h"
+#include "frontend/save_transfer.h"
 #include "frontend/setup.h"
 #include "platform/sdl_setup.h"
+#ifdef SDL_PLATFORM_IOS
+#include "platform/ios_document_picker.h"
+#endif
 #include "platform/backdrops.h"
 #include "frontend/portrait.h"
 #include "frontend/update_check.h"
@@ -315,6 +319,25 @@ struct App {
     // the title.
     using Toast = toast_queue::Toast;
     std::vector<Toast> toasts;
+    // Issue #157, OPTIONS > SAVE DATA: the file dialog that is up, if any.
+    // SDL may answer it on a thread of its own, so the answer waits here
+    // for the main loop (poll_save_transfer).
+    struct SaveTransfer {
+        std::mutex lock;
+        bool open = false;       // a dialog is up
+        bool answered = false;   // and it has been answered
+        bool exporting = false;
+        std::string path;        // what was chosen; empty when cancelled
+        std::string error;       // why the dialog could not be shown
+        bool android_page = false;  // ChaotixActivity's page, asked each frame
+    };
+    std::shared_ptr<SaveTransfer> transfer = std::make_shared<SaveTransfer>();
+    std::vector<uint8_t> export_bytes;  // the archive the save dialog is for
+    int export_files = 0;
+    // --save-transfer export|import:FRAME:FILE, the dialog's answer given
+    // ahead (tests: autotests leave saves alone, so these run without one).
+    struct ScriptedTransfer { bool exporting; uint64_t frame; std::string path; bool done = false; };
+    std::vector<ScriptedTransfer> scripted_transfers;
     // Rewind (issue #40): a snapshot every kRewindInterval frames of play,
     // with the replacement music's place at each (the game does not ask for
     // music again, so a step back has to put it back too).
@@ -463,7 +486,8 @@ std::vector<std::string> rom_search_dirs(const App& app) {
 bool option_takes_value(const std::string& a) {
     static const char* with_value[] = {"--aspect", "--autotest", "--autotest-shot", "--window-size",
                                        "--press", "--user-dir", "--install", "--menu", "--keys", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
-                                       "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version"};
+                                       "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
+                                       "--save-transfer"};
     for (const char* o : with_value)
         if (a == o) return true;
     return false;
@@ -1108,6 +1132,259 @@ void save_now(App& app) {
 }
 
 // ---------------------------------------------------------------------------
+// Issue #157: OPTIONS > SAVE DATA (frontend/save_transfer.h). The archive is
+// built and read here, on the main thread; the dialogs only pick where.
+// Files are opened through SDL_IOStream, which also takes the content://
+// documents Android's picker hands back.
+// ---------------------------------------------------------------------------
+
+#ifdef SDL_PLATFORM_ANDROID
+bool android_create_saves_document(const std::string& name);
+bool android_take_created_saves_document(std::string* path);
+#endif
+
+void save_transfer_failed(App& app, const char* what, const std::string& detail) {
+    LOGW("saves", "%s: %s", what, detail.c_str());
+    notice(app, "SAVE DATA", what);
+    // The reason, in words the toast has no room for. Tests have nobody to
+    // close the box.
+    if (!app.autotest_frames) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, what, detail.c_str(), app.window);
+}
+
+void save_dialog_answered(void* userdata, const char* const* files, int) {
+    std::unique_ptr<std::shared_ptr<App::SaveTransfer>> hold(static_cast<std::shared_ptr<App::SaveTransfer>*>(userdata));
+    App::SaveTransfer& t = **hold;
+    std::lock_guard<std::mutex> guard(t.lock);
+    t.answered = true;
+    if (!files) t.error = SDL_GetError();
+    else if (files[0]) t.path = files[0];
+}
+
+bool write_through_sdl(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error) {
+    SDL_IOStream* out = SDL_IOFromFile(path.c_str(), "wb");
+    if (!out) { *error = std::string("Cannot write ") + path + ": " + SDL_GetError(); return false; }
+    const bool wrote = bytes.empty() || SDL_WriteIO(out, bytes.data(), bytes.size()) == bytes.size();
+    const bool closed = SDL_CloseIO(out);
+    if (!wrote || !closed) { *error = std::string("Cannot write ") + path + ": " + SDL_GetError(); return false; }
+    return true;
+}
+
+bool read_through_sdl(const std::string& path, std::vector<uint8_t>& bytes, std::string* error) {
+    bytes.clear();
+    SDL_IOStream* in = SDL_IOFromFile(path.c_str(), "rb");
+    if (!in) { *error = std::string("Cannot open ") + path + ": " + SDL_GetError(); return false; }
+    // Document providers need not report a size: read to the end.
+    Uint8 buffer[64 * 1024];
+    bool ok = true;
+    for (;;) {
+        const size_t n = SDL_ReadIO(in, buffer, sizeof buffer);
+        const SDL_IOStatus status = SDL_GetIOStatus(in);
+        if (status == SDL_IO_STATUS_ERROR || status == SDL_IO_STATUS_NOT_READY) {
+            *error = std::string("Cannot read ") + path + ": " + SDL_GetError();
+            ok = false;
+            break;
+        }
+        if (!n) break;
+        bytes.insert(bytes.end(), buffer, buffer + n);
+        if (bytes.size() > save_transfer::kMaxBytes) {
+            *error = "This file is too big to be a saves archive.";
+            ok = false;
+            break;
+        }
+    }
+    SDL_CloseIO(in);
+    return ok;
+}
+
+// The game starts again from the beginning, as when the app is opened, so
+// that it reads the DATA save just imported: what the game has read from the
+// cartridge is in its own memory, which no file change reaches.
+void restart_with_imported_saves(App& app) {
+    if (app.handed_over) return_to_title(app);  // ends TIME ATTACK, LEVEL SELECT, ghosts
+    app.m->reset();
+    app.store.load_sram(*app.m);
+    const RecompStatus rs = install_recompiled_code(*app.m, app.recompiled);
+    app.recompiled = rs.active;
+    app.title_snapshot.reset();
+    app.handed_over = false;
+    app.rewind.clear();
+    app.rewind_music.clear();
+    app.inject_start = 0;
+    app.stage_kick = -1;
+    app.intro_kick = -1;
+    app.sram_dirty_since = 0;
+    if (app.sprites) app.sprites->reset();
+    if (app.achievements_on) {
+        app.achievements.reset_progress();
+        app.achievements.load_progress(achievements_progress_path(app));
+    }
+    speedrun::load_best(app.run_best_path, app.run_best);
+    app.menu.open_front();
+}
+
+void finish_export(App& app, const std::string& chosen) {
+    std::string path = chosen, err;
+    // A desktop dialog may leave the extension off the name typed into it.
+    if (path.find("://") == std::string::npos && std::filesystem::u8path(path).extension().empty()) path += ".zip";
+    if (!write_through_sdl(path, app.export_bytes, &err)) {
+        save_transfer_failed(app, "EXPORT FAILED", err);
+    } else {
+        LOGI("saves", "exported %d file(s), %zu bytes, to %s", app.export_files, app.export_bytes.size(), path.c_str());
+        notice(app, "SAVE DATA", "SAVES EXPORTED", std::to_string(app.export_files) + (app.export_files == 1 ? " FILE" : " FILES"));
+    }
+}
+
+void finish_import(App& app, const std::string& path) {
+    std::vector<uint8_t> bytes;
+    std::vector<save_transfer::Entry> entries;
+    std::string err;
+    if (!read_through_sdl(path, bytes, &err) || !save_transfer::read_zip(bytes, entries, &err)) {
+        save_transfer_failed(app, "IMPORT FAILED", err);
+        return;
+    }
+    // Whatever the game has not written yet goes first, so that the backup
+    // holds the progress as it really was.
+    save_now(app);
+    char stamp[32] = "backup";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm* t = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H%M%S", t);
+    const std::string backups = app.store.root() + "Backups/" + stamp + "/";
+    const std::string srm = "chaotix_" + app.m->rom.sha1.substr(0, 8) + ".srm";
+    save_transfer::Summary sum;
+    if (!save_transfer::install(entries, app.store.root(), srm, backups, &sum, &err)) {
+        save_transfer_failed(app, "IMPORT FAILED", err + "\n\nFiles replaced so far are kept in " + backups);
+        return;
+    }
+    LOGI("saves", "imported %d file(s) from %s; %d replaced, kept in %s%s", sum.files, path.c_str(), sum.replaced,
+         backups.c_str(), sum.renamed_save ? "; the DATA save was for another ROM image" : "");
+    restart_with_imported_saves(app);
+    notice(app, "SAVE DATA", "SAVES IMPORTED", sum.replaced ? "OLD ONES ARE IN BACKUPS" : "");
+}
+
+// The archive of the saves as they are this moment, in app.export_bytes.
+bool build_export(App& app) {
+    save_now(app);  // the DATA save the game has not written out yet
+    std::vector<save_transfer::Entry> entries;
+    std::string err;
+    if (!save_transfer::collect(app.store.root(), entries, &err)) {
+        save_transfer_failed(app, "EXPORT FAILED", err);
+        return false;
+    }
+    if (entries.empty()) { notice(app, "SAVE DATA", "NOTHING TO EXPORT", "NO SAVES YET"); return false; }
+    app.export_bytes = save_transfer::write_zip(entries, std::time(nullptr));
+    app.export_files = int(entries.size());
+    return true;
+}
+
+void export_saves(App& app) {
+    {
+        std::lock_guard<std::mutex> guard(app.transfer->lock);
+        if (app.transfer->open) return;
+    }
+    if (!build_export(app)) return;
+    const std::string name = save_transfer::default_file_name(std::time(nullptr));
+    std::string err;
+#ifdef SDL_PLATFORM_IOS
+    // No SDL dialog on iOS: the system's picker exports a copy of a file.
+    const std::string staged = (std::filesystem::temp_directory_path() / name).u8string();
+    if (!write_through_sdl(staged, app.export_bytes, &err)) {
+        save_transfer_failed(app, "EXPORT FAILED", err);
+    } else if (ios_export_document(app.window, staged)) {
+        LOGI("saves", "exported %d file(s), %zu bytes", app.export_files, app.export_bytes.size());
+        notice(app, "SAVE DATA", "SAVES EXPORTED", std::to_string(app.export_files) + (app.export_files == 1 ? " FILE" : " FILES"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(std::filesystem::u8path(staged), ec);
+    app.export_bytes.clear();
+#else
+    {
+        std::lock_guard<std::mutex> guard(app.transfer->lock);
+        app.transfer->open = true;
+        app.transfer->answered = false;
+        app.transfer->exporting = true;
+        app.transfer->path.clear();
+        app.transfer->error.clear();
+        app.transfer->android_page = false;
+    }
+#ifdef SDL_PLATFORM_ANDROID
+    // The system's page with the name filled in; SDL's leaves it empty.
+    if (android_create_saves_document(name)) {
+        std::lock_guard<std::mutex> guard(app.transfer->lock);
+        app.transfer->android_page = true;
+        return;
+    }
+#endif
+    static const SDL_DialogFileFilter filters[] = {{"Saves archive", "zip"}};
+    const char* documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
+    const std::string where = documents ? std::string(documents) + name : name;
+    // Not under the lock: SDL may answer before this returns.
+    SDL_ShowSaveFileDialog(save_dialog_answered, new std::shared_ptr<App::SaveTransfer>(app.transfer), app.window,
+                           filters, 1, where.c_str());
+#endif
+}
+
+void import_saves(App& app) {
+    if (app.net.on) { notice(app, "SAVE DATA", "NOT DURING NETPLAY", "DISCONNECT FIRST."); return; }
+    {
+        std::lock_guard<std::mutex> guard(app.transfer->lock);
+        if (app.transfer->open) return;
+    }
+#ifdef SDL_PLATFORM_IOS
+    const char* documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
+    const std::string picked = ios_pick_document(app.window, documents ? documents : "");
+    if (!picked.empty()) finish_import(app, picked);
+#else
+    {
+        std::lock_guard<std::mutex> guard(app.transfer->lock);
+        app.transfer->open = true;
+        app.transfer->answered = false;
+        app.transfer->exporting = false;
+        app.transfer->path.clear();
+        app.transfer->error.clear();
+        app.transfer->android_page = false;
+    }
+    static const SDL_DialogFileFilter filters[] = {{"Saves archive", "zip"}, {"All files", "*"}};
+    SDL_ShowOpenFileDialog(save_dialog_answered, new std::shared_ptr<App::SaveTransfer>(app.transfer), app.window,
+                           filters, 2, nullptr, false);
+#endif
+}
+
+// Once a frame: a dialog that has been answered is acted on here, and so is
+// --save-transfer, which stands in for the dialog in tests.
+void poll_save_transfer(App& app) {
+    for (App::ScriptedTransfer& t : app.scripted_transfers) {
+        if (t.done || app.m->frame_count < t.frame) continue;
+        t.done = true;
+        if (!t.exporting) finish_import(app, t.path);
+        else if (build_export(app)) finish_export(app, t.path);
+        app.export_bytes.clear();
+    }
+    std::string path, error;
+    bool exporting = false;
+    {
+        std::lock_guard<std::mutex> guard(app.transfer->lock);
+#ifdef SDL_PLATFORM_ANDROID
+        if (app.transfer->open && app.transfer->android_page && !app.transfer->answered)
+            app.transfer->answered = android_take_created_saves_document(&app.transfer->path);
+#endif
+        if (!app.transfer->open || !app.transfer->answered) return;
+        path = app.transfer->path;
+        error = app.transfer->error;
+        exporting = app.transfer->exporting;
+        app.transfer->open = false;
+    }
+    if (!error.empty()) {
+        save_transfer_failed(app, exporting ? "EXPORT FAILED" : "IMPORT FAILED",
+                             "Cannot show the file dialog: " + error);
+    } else if (!path.empty()) {
+        if (exporting) finish_export(app, path);
+        else finish_import(app, path);
+    }
+    app.export_bytes.clear();
+    app.export_bytes.shrink_to_fit();
+}
+
+// ---------------------------------------------------------------------------
 // Netplay (issue #46, docs/NETPLAY.md)
 // ---------------------------------------------------------------------------
 uint32_t net_now() { return uint32_t(SDL_GetTicks()); }
@@ -1746,6 +2023,45 @@ void android_request_shared_storage() {
     if (!c) return;
     if (jmethodID m = env->GetStaticMethodID(c, "requestSharedStorage", "()V")) env->CallStaticVoidMethod(c, m);
     env->DeleteLocalRef(c);
+}
+
+// EXPORT SAVES (issue #157): ChaotixActivity's page for making a document,
+// which names the archive as SDL's save dialog cannot.
+bool android_create_saves_document(const std::string& name) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass c = env ? activity_class(env) : nullptr;
+    if (!c) return false;
+    bool ok = false;
+    if (jmethodID m = env->GetStaticMethodID(c, "createSavesDocument", "(Ljava/lang/String;)Z")) {
+        jstring s = env->NewStringUTF(name.c_str());
+        ok = env->CallStaticBooleanMethod(c, m, s);
+        env->DeleteLocalRef(s);
+    }
+    env->DeleteLocalRef(c);
+    return ok;
+}
+
+// False while that page is open; then true, with the document made, or an
+// empty path when it was cancelled.
+bool android_take_created_saves_document(std::string* path) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jclass c = env ? activity_class(env) : nullptr;
+    if (!c) { path->clear(); return true; }
+    bool done = true;
+    path->clear();
+    if (jmethodID m = env->GetStaticMethodID(c, "takeCreatedSavesDocument", "()Ljava/lang/String;")) {
+        jstring s = static_cast<jstring>(env->CallStaticObjectMethod(c, m));
+        if (!s) {
+            done = false;
+        } else {
+            const char* utf = env->GetStringUTFChars(s, nullptr);
+            *path = utf;
+            env->ReleaseStringUTFChars(s, utf);
+            env->DeleteLocalRef(s);
+        }
+    }
+    env->DeleteLocalRef(c);
+    return done;
 }
 #endif
 
@@ -2460,6 +2776,15 @@ int main(int argc, char** argv) {
             }
         }
         else if (a == "--record-input" && i + 1 < argc) app.record_path = argv[++i];
+        else if (a == "--save-transfer" && i + 1 < argc) {
+            // export|import:FRAME:FILE (issue #157)
+            const std::string spec = argv[++i];
+            const size_t c1 = spec.find(':'), c2 = c1 == std::string::npos ? c1 : spec.find(':', c1 + 1);
+            if (c2 != std::string::npos)
+                app.scripted_transfers.push_back({spec.compare(0, c1, "export") == 0,
+                                                  std::strtoull(spec.c_str() + c1 + 1, nullptr, 10),
+                                                  spec.substr(c2 + 1)});
+        }
         else if (a == "--netplay-host" && i + 1 < argc) app.cli_net_host = std::atoi(argv[++i]);
         else if (a == "--netplay-join" && i + 1 < argc) app.cli_net_join = argv[++i];
         else if (a == "--show-achievements") menu_page = "awards";
@@ -2668,6 +2993,8 @@ int main(int argc, char** argv) {
             std::error_code ec;
             std::filesystem::remove(achievements_progress_path(app), ec);
         };
+        hooks.export_saves = [&app] { if (app.m) export_saves(app); };
+        hooks.import_saves = [&app] { if (app.m) import_saves(app); };
         hooks.export_sprites = [&app] {
             // The characters' banks come from the ROM, so this works from the
             // front end without playing; the banks the scene behind has
@@ -3307,6 +3634,8 @@ int main(int argc, char** argv) {
             app.m->audio_out.clear();
             app.jukebox_audio.clear();
         }
+
+        poll_save_transfer(app);
 
         // SRAM autosave shortly after the game writes it.
         if (app.m->sram_dirty && !app.autotest_frames && sram_is_ours(app)) {

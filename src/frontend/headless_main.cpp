@@ -504,6 +504,7 @@ int main(int argc, char** argv) {
     // the pad, which changes the run.
     int six_button = -1;
     std::string sram_path;            // --sram FILE: the save the session ran with
+    std::string sram_out;             // --sram-out FILE: the save as the session left it
     bool want_audio = false;          // --audio: the frontend runs with it on
     int stage_kick = -1;              // frames since the request, while it waits
     time_attack::Run ta;              // the same run tracking the frontend uses
@@ -783,6 +784,7 @@ int main(int argc, char** argv) {
         else if (a == "--three-button") six_button = 0;
         else if (a == "--audio") { want_audio = true; }
         else if (a == "--sram") sram_path = next();
+        else if (a == "--sram-out") sram_out = next();
         else if (a == "--lobby-partner") {
             const std::string v = next();
             lobby_partner = v == "none" ? lobby::kPartnerNone : std::atoi(v.c_str());
@@ -1887,6 +1889,14 @@ int main(int argc, char** argv) {
     std::printf("save RAM changed on %llu frames", (unsigned long long)sram_frames);
     if (sram_frames) std::printf(", the last at frame %llu", (unsigned long long)sram_last);
     std::printf("\n");
+    // A real save for tests that need one (issue #157: a saves archive to
+    // import), written as the app writes SaveData/chaotix_<hash>.srm.
+    if (!sram_out.empty()) {
+        FILE* sf = std::fopen(sram_out.c_str(), "wb");
+        if (!sf || std::fwrite(m->sram, 1, sizeof m->sram, sf) != sizeof m->sram)
+            std::fprintf(stderr, "cannot write %s\n", sram_out.c_str());
+        if (sf) std::fclose(sf);
+    }
     if (hot_blocks) print_hot_blocks(*m, hot_blocks);
     if (profile) {
 
