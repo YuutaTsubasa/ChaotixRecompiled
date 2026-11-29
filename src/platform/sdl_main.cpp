@@ -1252,8 +1252,9 @@ void finish_import(App& app, const std::string& path) {
     const std::string srm = "chaotix_" + app.m->rom.sha1.substr(0, 8) + ".srm";
     save_transfer::Summary sum;
     if (!save_transfer::install(entries, app.store.root(), srm, backups, &sum, &err)) {
-        // install() puts back whatever it had written: nothing changed.
-        save_transfer_failed(app, "IMPORT FAILED", err + "\n\nYour saves were left as they were.");
+        // install() has put back what it wrote, and says so (or where the
+        // saves from before are, if it could not).
+        save_transfer_failed(app, "IMPORT FAILED", err);
         return;
     }
     LOGI("saves", "imported %d file(s) from %s; %d replaced, kept in %s%s", sum.files, path.c_str(), sum.replaced,

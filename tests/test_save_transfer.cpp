@@ -105,24 +105,34 @@ TEST(save_transfer, a_save_from_another_dump_is_installed_for_this_one) {
 TEST(save_transfer, a_failed_import_puts_everything_back) {
     const std::string root = temp_root("chaotix_save_transfer_d");
     write(root + "SaveData/a.srm", "mine");
-    // States/blocked is a folder, so the file of that name cannot be written:
+    // States is a file, so no folder of that name can be made for the state:
     // the import fails after SaveData/a.srm was already replaced.
-    std::error_code ec;
-    fs::create_directories(fs::u8path(root + "States/blocked"), ec);
+    write(root + "States", "in the way");
     const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "theirs"),
                                                        entry("SaveData/new.srm", "new"),
-                                                       entry("States/blocked", "x")};
+                                                       entry("States/s.state", "x")};
     std::string err;
     CHECK(!save_transfer::install(entries, root, "", root + "Backups/now/", nullptr, &err));
+    CHECK(err.find("left as they were") != std::string::npos);
     CHECK_STR(read(root + "SaveData/a.srm"), "mine");
     CHECK(!fs::exists(fs::u8path(root + "SaveData/new.srm")));
+}
+
+TEST(save_transfer, refuses_to_replace_a_folder) {
+    const std::string root = temp_root("chaotix_save_transfer_g");
+    std::error_code ec;
+    fs::create_directories(fs::u8path(root + "States/blocked"), ec);
+    std::string err;
+    CHECK(!save_transfer::install({entry("States/blocked", "x")}, root, "", root + "Backups/now/", nullptr, &err));
+    CHECK(fs::is_directory(fs::u8path(root + "States/blocked")));
 }
 
 TEST(save_transfer, the_same_name_twice_keeps_the_real_backup) {
     const std::string root = temp_root("chaotix_save_transfer_e");
     write(root + "SaveData/a.srm", "mine");
+    // Differing only in case: the same file on Windows and macOS.
     const std::vector<save_transfer::Entry> entries = {entry("SaveData/a.srm", "first"),
-                                                       entry("SaveData/a.srm", "second")};
+                                                       entry("SaveData/A.srm", "second")};
     save_transfer::Summary sum;
     std::string err;
     CHECK(save_transfer::install(entries, root, "", root + "Backups/now/", &sum, &err));

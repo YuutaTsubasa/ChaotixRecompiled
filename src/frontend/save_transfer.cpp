@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -85,6 +86,9 @@ bool write_file(const fs::path& target, const std::vector<uint8_t>& data, std::s
     fs::create_directories(target.parent_path(), ec);
     fs::path tmp = target;
     tmp += ".import";
+    // Left over from an import cut short, or a link: removing it removes the
+    // link itself, never what it points to.
+    fs::remove(tmp, ec);
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) return fail(error, "cannot write " + tmp.u8string());
@@ -289,10 +293,16 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
     }
 
     // The same name twice in an archive: the later one wins, written once, so
-    // that the backup is of the file as it was before the import.
+    // that the backup is of the file as it was before the import. Names that
+    // differ only in case are the same file on Windows and macOS.
+    auto folded = [](std::string p) {
+        for (char& c : p) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return p;
+    };
     std::vector<const Entry*> unique;
     for (const Entry* e : todo) {
-        auto same = std::find_if(unique.begin(), unique.end(), [&](const Entry* u) { return u->path == e->path; });
+        auto same = std::find_if(unique.begin(), unique.end(),
+                                 [&](const Entry* u) { return folded(u->path) == folded(e->path); });
         if (same != unique.end()) *same = e;
         else unique.push_back(e);
     }
@@ -308,22 +318,34 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
             if (fs::is_symlink(fs::symlink_status(at, ec)))
                 return fail(error, "cannot import " + e->path + ": " + at.u8string() + " is a link");
         }
+        const fs::file_status st = fs::symlink_status(at, ec);
+        if (fs::exists(st) && !fs::is_regular_file(st))
+            return fail(error, "cannot import " + e->path + ": " + at.u8string() + " is not a file");
         const fs::path real = fs::weakly_canonical(fs::u8path(root + e->path), ec);
         const std::string inside = base.generic_u8string() + "/";
         if (!ec && !base.empty() && real.generic_u8string().rfind(inside, 0) != 0)
             return fail(error, "cannot import " + e->path + ": it leads outside " + base.u8string());
     }
 
-    // What has been written so far, to put back if a later file fails (a full
-    // disk, say): an import is all or nothing.
+    // An import is all or nothing. Each file it replaces is moved, not
+    // copied, into the backup (the same disk, so it needs no room even when
+    // the disk is full), and a file that cannot be written (a full disk, say)
+    // has every file before it moved back.
     struct Written { fs::path target, keep; bool replaced; };
     std::vector<Written> written;
-    auto undo = [&] {
+    auto undo = [&](const std::string& why) {
+        bool clean = true;
         for (auto w = written.rbegin(); w != written.rend(); ++w) {
-            std::error_code ignored;
-            if (w->replaced) fs::copy_file(w->keep, w->target, fs::copy_options::overwrite_existing, ignored);
-            else fs::remove(w->target, ignored);
+            std::error_code e1;
+            fs::remove(w->target, e1);
+            if (w->replaced) {
+                fs::rename(w->keep, w->target, e1);
+                clean = clean && !e1;
+            }
         }
+        return fail(error, why + (clean ? std::string("\n\nYour saves were left as they were.")
+                                        : "\n\nSome saves could not be put back; the ones from before the import are in " +
+                                              backup_dir));
     };
     for (const Entry* e : unique) {
         const fs::path target = fs::u8path(root + e->path);
@@ -331,18 +353,13 @@ bool install(const std::vector<Entry>& entries, const std::string& root, const s
         const bool replaced = fs::exists(target, ec);
         if (replaced) {
             fs::create_directories(keep.parent_path(), ec);
-            fs::copy_file(target, keep, fs::copy_options::overwrite_existing, ec);
-            if (ec) {
-                undo();
-                return fail(error, "cannot back up " + target.u8string() + ": " + ec.message());
-            }
+            fs::rename(target, keep, ec);
+            if (ec) return undo("cannot back up " + target.u8string() + ": " + ec.message());
             ++s.replaced;
         }
-        if (!write_file(target, e->data, error)) {
-            undo();
-            return false;
-        }
         written.push_back({target, keep, replaced});
+        std::string why;
+        if (!write_file(target, e->data, &why)) return undo(why);
         ++s.files;
         s.bytes += e->data.size();
     }

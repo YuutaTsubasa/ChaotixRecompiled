@@ -45,14 +45,18 @@ it: they belong to the device, and the ROM must never be shared.
 
 ## Importing
 
-- Every file the archive replaces is copied first to
+- Every file the archive replaces is moved first to
   `Backups/<date>_<time>/` in the user data directory, so an import can be
   undone by copying those files back. Files the archive does not have are left
   alone.
 - An import is all or nothing: if a file cannot be written (a full disk,
-  say), the files already written are put back as they were.
+  say), the files already written are removed and the ones they replaced are
+  moved back. Moving needs no room on the disk, so this works when it is full.
 - Nothing is written through a symbolic link or junction inside the user
-  data directory, which could point anywhere.
+  data directory, which could point anywhere, and a folder is never replaced
+  by a file.
+- Names that differ only in case (`a.srm`, `A.srm`) are one file: the last one
+  in the archive is used.
 - The cartridge save is named after the ROM's hash
   (`SaveData/chaotix_<hash>.srm`). When the archive's only cartridge save is for
   another copy of the game, it is installed for the one being played as well.

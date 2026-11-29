@@ -64,7 +64,8 @@ bool read_zip(const std::vector<uint8_t>& zip, std::vector<Entry>& entries, std:
 // being played ("chaotix_1234abcd.srm"): when the archive has no save of
 // that name but exactly one other, that one is installed under it as well,
 // so a friend's save from another dump of the game still loads. Each file
-// replaced is copied to backup_dir (ending in '/') first.
+// replaced is moved to backup_dir (ending in '/') first; on any failure
+// everything is put back.
 bool install(const std::vector<Entry>& entries, const std::string& root, const std::string& srm_name,
              const std::string& backup_dir, Summary* summary, std::string* error);
 
