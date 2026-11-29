@@ -115,6 +115,11 @@ Settings live in the user data directory (`Config/chaotix.ini`), saves in
 `~/Library/Application Support/ChaotixRecompiled/ChaotixRecompiled` on macOS
 and the app's Documents on iOS (the Files app's On My iPhone > Chaotix).
 
+To move saves to another device or give them to a friend, use OPTIONS > SAVE
+DATA: EXPORT SAVES writes your progress (DATA saves, awards, save states,
+ghosts, splits) to one `.zip` file, and IMPORT SAVES reads one back, keeping
+the saves it replaces under `Backups/`. See [docs/SAVE_DATA.md](docs/SAVE_DATA.md).
+
 | Key | Action |
 |---|---|
 | Arrows | D-pad |

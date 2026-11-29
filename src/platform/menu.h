@@ -54,6 +54,12 @@ public:
         // Writes every frame of the characters' sprite banks as sheets to
         // Mods/Textures/Sheets.
         std::function<void()> export_sprites;
+        // Issue #157 (frontend/save_transfer.h, OPTIONS > SAVE DATA): the
+        // progress as one file, written where the player picks, and such a
+        // file read back over the progress here (which restarts the game).
+        // Null where there is no way to pick a file.
+        std::function<void()> export_saves;
+        std::function<void()> import_saves;
         // Starts a level straight away, the way the game's own stage select
         // would: TIME ATTACK.
         std::function<void(const stage_select::Request&)> start_stage;
@@ -226,7 +232,8 @@ private:
     // OPTIONS is a list of categories; each category is a page of its own, so
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
-                      Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect };
+                      Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
+                      SaveData };
 
     struct Item {
         std::string label;
@@ -263,6 +270,7 @@ private:
     void build_cheats();
     void build_lobby();
     void build_tether();
+    void build_save_data();
     void build_speedrun();
     void build_controls();
     void build_time_attack();

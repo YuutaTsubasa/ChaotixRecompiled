@@ -61,6 +61,63 @@ public class ChaotixActivity extends SDLActivity {
         });
     }
 
+    // EXPORT SAVES (issue #157, src/platform/sdl_main.cpp): the system's page
+    // for making a document, with the archive's name already filled in (SDL's
+    // own save dialog leaves the name empty, for the player to type).
+    private static final int CREATE_SAVES_REQUEST = 157;
+    private static final Object sCreateLock = new Object();
+    private static boolean sCreatePending = false;
+    private static String sCreated = null;
+
+    /** Opens the page; false when there is no activity to open it from. */
+    public static boolean createSavesDocument(final String name) {
+        final Context c = SDLActivity.getContext();
+        if (!(c instanceof Activity)) return false;
+        final Activity a = (Activity) c;
+        synchronized (sCreateLock) {
+            sCreatePending = true;
+            sCreated = null;
+        }
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            try {
+                a.startActivityForResult(i, CREATE_SAVES_REQUEST);
+            } catch (Exception e) {
+                synchronized (sCreateLock) {
+                    sCreatePending = false;
+                    sCreated = "";
+                }
+            }
+        });
+        return true;
+    }
+
+    /** Null while the page is open; then the document made ("content://..."), or "" when cancelled. */
+    public static String takeCreatedSavesDocument() {
+        synchronized (sCreateLock) {
+            if (sCreatePending) return null;
+            String r = sCreated == null ? "" : sCreated;
+            sCreated = null;
+            return r;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == CREATE_SAVES_REQUEST) {
+            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            synchronized (sCreateLock) {
+                sCreated = uri != null ? uri.toString() : "";
+                sCreatePending = false;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
     /**
      * The new version notice (issue #90, src/platform/http_get.cpp): one HTTPS
      * GET, the body of a 200 answer (at most 1 MB) or null. Called from a

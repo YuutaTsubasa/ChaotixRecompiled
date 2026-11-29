@@ -22,6 +22,42 @@
 
 namespace chaotix {
 
+namespace {
+
+UIViewController* top_controller(SDL_Window* window) {
+    UIWindow* ui_window = (__bridge UIWindow*)SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
+    UIViewController* parent = ui_window.rootViewController;
+    while (parent.presentedViewController) parent = parent.presentedViewController;
+    return parent;
+}
+
+void wait_for(ChaotixPickerDelegate* delegate) {
+    while (!delegate.done) {
+        @autoreleasepool {
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
+                                   beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        }
+    }
+}
+
+} // namespace
+
+bool ios_export_document(SDL_Window* window, const std::string& path) {
+    @autoreleasepool {
+        UIViewController* parent = top_controller(window);
+        if (!parent) return false;
+        NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()] isDirectory:NO];
+        UIDocumentPickerViewController* picker =
+            [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
+        ChaotixPickerDelegate* delegate = [ChaotixPickerDelegate new];
+        picker.delegate = delegate;
+        [parent presentViewController:picker animated:YES completion:nil];
+        wait_for(delegate);
+        return delegate.picked != nil;
+    }
+}
+
 std::string ios_pick_document(SDL_Window* window, const std::string& start_dir) {
     @autoreleasepool {
         UIWindow* ui_window = (__bridge UIWindow*)SDL_GetPointerProperty(

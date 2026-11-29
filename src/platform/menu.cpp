@@ -61,7 +61,7 @@ bool Menu::is_list_page(Page p) {
            p == Page::TimeAttack || p == Page::Cheats || p == Page::Video || p == Page::Sound ||
            p == Page::Input || p == Page::Extras || p == Page::Lobby || p == Page::Mods || p == Page::ModInfo ||
            p == Page::Music || p == Page::Speedrun || p == Page::Netplay ||
-           p == Page::Tether || p == Page::LevelSelect;
+           p == Page::Tether || p == Page::LevelSelect || p == Page::SaveData;
 }
 
 // Where BACK and Escape go from a page below another one.
@@ -70,6 +70,7 @@ Menu::Page Menu::parent_of(Page p) {
     case Page::Video: case Page::Sound: case Page::Input: case Page::Extras: return Page::Options;
     case Page::Cheats: case Page::Lobby: return Page::Extras;
     case Page::Tether: return Page::Options;
+    case Page::SaveData: return Page::Options;
     case Page::Speedrun: return Page::Extras;
     case Page::Mods: return Page::Extras;
     case Page::ModInfo: return Page::Mods;
@@ -107,6 +108,7 @@ void Menu::set_page(Page p) {
     else if (p == Page::Cheats) build_cheats();
     else if (p == Page::Lobby) build_lobby();
     else if (p == Page::Tether) build_tether();
+    else if (p == Page::SaveData) build_save_data();
     else if (p == Page::Speedrun) build_speedrun();
     else if (p == Page::Netplay) build_netplay();
     else if (p == Page::Mods) {
@@ -158,6 +160,7 @@ bool Menu::show_page(const std::string& name) {
     else if (name == "cheats") set_page(Page::Cheats);
     else if (name == "lobby") set_page(Page::Lobby);
     else if (name == "gameplay") set_page(Page::Tether);
+    else if (name == "savedata") set_page(Page::SaveData);
     else if (name == "speedrun") set_page(Page::Speedrun);
     else if (name == "netplay") set_page(Page::Netplay);
     else if (name == "controls") set_page(Page::Controls);
@@ -200,6 +203,7 @@ std::string Menu::page_name() const {
     case Page::StateKeys: return "statekeys";
     case Page::Lobby: return "lobby";
     case Page::Tether: return "gameplay";
+    case Page::SaveData: return "savedata";
     case Page::Speedrun: return "speedrun";
     case Page::Netplay: return "netplay";
     case Page::Mods: return "mods";
@@ -857,7 +861,37 @@ void Menu::build_options() {
     // Issue #43: how the game plays. A category of its own, as EXTRAS is as
     // long as a phone's screen allows.
     items_.push_back({"GAMEPLAY", {}, [this](int) { set_page(Page::Tether); }});
+    // Issue #157: the progress as a file, to keep or to take elsewhere.
+    if (hooks_.export_saves || hooks_.import_saves)
+        items_.push_back({"SAVE DATA", {}, [this](int) { set_page(Page::SaveData); }});
     items_.push_back({"BACK", {}, [this](int) { const Page back = return_to_; set_page(back); }});
+}
+
+// Issue #157 (frontend/save_transfer.h): EXPORT writes the DATA saves,
+// awards, save states, ghosts and splits to one file; IMPORT reads one back,
+// keeping what it replaces under Backups/, and starts the game again so that
+// it reads the imported DATA save, as it would after turning the console on.
+void Menu::build_save_data() {
+    items_.clear();
+    if (hooks_.export_saves)
+        items_.push_back({"EXPORT SAVES", {}, [this](int step) { if (step == 0) hooks_.export_saves(); },
+                          "all your progress as one file to keep or share"});
+    if (hooks_.import_saves) {
+        Item import{"IMPORT SAVES",
+                    [this] { return confirm_reset_ ? std::string("SURE? PRESS AGAIN") : std::string("..."); },
+                    [this](int step) {
+                        // As RESET AWARDS: confirmed in place, and left and
+                        // right must not trip it.
+                        if (step != 0) return;
+                        if (!confirm_reset_) { confirm_reset_ = true; return; }
+                        confirm_reset_ = false;
+                        hooks_.import_saves();
+                    },
+                    "replaces the saves here and restarts the game"};
+        import.pressed = true;
+        items_.push_back(std::move(import));
+    }
+    items_.push_back({"BACK", {}, [this](int) { set_page(Page::Options); }});
 }
 
 void Menu::build_video() {
@@ -2243,6 +2277,7 @@ void Menu::draw_options(ui::Ui& g) {
                         : page_ == Page::Mods ? "MODS"
                         : page_ == Page::Music ? "MUSIC PLAYER"
                         : page_ == Page::Netplay ? "NETPLAY"
+                        : page_ == Page::SaveData ? "SAVE DATA"
                         : "OPTIONS";
     std::string pack_heading = heading;
     if (page_ == Page::ModInfo) {
