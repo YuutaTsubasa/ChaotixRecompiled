@@ -1143,6 +1143,18 @@ bool android_create_saves_document(const std::string& name);
 bool android_take_created_saves_document(std::string* path);
 #endif
 
+// save_now, and whether the cartridge save really reached the disk: an
+// export would carry an older save, and an import's restart would load one.
+bool flush_cartridge_save(App& app, std::string* error) {
+    save_now(app);
+    if (app.m->sram_dirty && sram_is_ours(app) && !app.autotest_frames) {
+        *error = "Cannot write the cartridge save to " + app.store.save_dir() +
+                 " (is the disk full?). Nothing was exported or imported.";
+        return false;
+    }
+    return true;
+}
+
 void save_transfer_failed(App& app, const char* what, const std::string& detail) {
     LOGW("saves", "%s: %s", what, detail.c_str());
     notice(app, "SAVE DATA", what);
@@ -1243,8 +1255,12 @@ void finish_import(App& app, const std::string& path) {
         return;
     }
     // Whatever the game has not written yet goes first, so that the backup
-    // holds the progress as it really was.
-    save_now(app);
+    // holds the progress as it really was, and the restart does not load an
+    // older save than the one being played.
+    if (!flush_cartridge_save(app, &err)) {
+        save_transfer_failed(app, "IMPORT FAILED", err);
+        return;
+    }
     char stamp[32] = "backup";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* t = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H%M%S", t);
@@ -1268,9 +1284,12 @@ void finish_import(App& app, const std::string& path) {
 
 // The archive of the saves as they are this moment, in app.export_bytes.
 bool build_export(App& app) {
-    save_now(app);  // the DATA save the game has not written out yet
     std::vector<save_transfer::Entry> entries;
     std::string err;
+    if (!flush_cartridge_save(app, &err)) {  // the DATA save the game has not written out yet
+        save_transfer_failed(app, "EXPORT FAILED", err);
+        return false;
+    }
     if (!save_transfer::collect(app.store.root(), entries, &err)) {
         save_transfer_failed(app, "EXPORT FAILED", err);
         return false;
