@@ -28,7 +28,25 @@
 // bank (kCardBank in the bank table, which holds the card's graphics in
 // every zone and nothing else in a level) and the axis-aligned rectangles
 // the polygon rasterizer draws (the box and the plaque's edges). A picture
-// whose card has no sprite in it has no card pieces.
+// whose card has no sprite in it has no card pieces. A rectangle is taken
+// for the card's only by when it is drawn, so one is carried only if it is
+// filled from the palette block the card's sprites draw with (0x3C..0x5F,
+// the card's own colours, in every zone): a level polygon that happened to
+// be an axis-aligned rectangle in those frames is not carried.
+//
+// Pieces are matched from picture to picture by their graphic (or a
+// rectangle's word and size), the nearest to where the last step would have
+// taken them; a piece whose graphic changed is still the same piece if one
+// of its kind is drawn within kNear px of there, so it is not taken for
+// deleted.
+//
+// The pixels carried are the margins as the picture shows them: with
+// replacement graphics, the sprite layer's composed picture (sprite_record.h),
+// at the bytes the game's own card drew. A carried pixel whose palette entry
+// the game has not changed since is shown through the displayed palette,
+// with the character mods' and Chaos Forms' colours. Loading a state (a rewind, a netplay rollback) in
+// the middle of a card forgets what is followed, so that card's pieces
+// vanish in the margins as before; nothing wrong is drawn.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -72,6 +90,8 @@ struct Carried {
 
 struct State {
     bool running = false;            // the card is on (set at the start of each frame)
+    bool was_running = false;
+    uint8_t colour_lo = 0xFF, colour_hi = 0;  // palette indices the card's sprites drew with
     int current = 0;                 // the card's sprite being drawn: its index + 1 in drawn[back]
     std::vector<Piece> drawn[2];     // the card's draws into each frame buffer
     bool has_sprite[2] = {};
@@ -81,7 +101,8 @@ struct State {
     uint16_t shown_pal[256] = {};
     std::vector<Carried> carried;
     std::vector<uint32_t> frames;    // the card bank's graphics, this frame
-    // What the compositor draws over the margins this frame: 0x10000 | colour.
+    // What the compositor draws over the margins this frame:
+    // palette index << 17 | 0x10000 | the colour it was drawn in.
     bool overlay_on = false;
     std::vector<uint32_t> overlay;
     std::vector<uint32_t> overlay_set;

@@ -553,6 +553,9 @@ bool fill_clears_margins(const Machine& m, uint32_t line_off, uint32_t words, ui
 }
 
 void level_polygon_margins(Machine& m, const sh2::State& c) {
+    // Whatever this draws is not the title card's last sprite (card_exit.h),
+    // even when it returns before card_exit::polygon looks at it.
+    m.card_exit.current = 0;
     const int e = m.level_poly_margin;
     if (!m.level_poly_on || m.wide_special || c.id != 0 || sdram16(m, kSh2Polygon & 0x3FFFF) != kSh2PolygonCode) return;
     m.level_poly_valid = false;

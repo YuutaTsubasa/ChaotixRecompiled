@@ -150,6 +150,9 @@ void Machine::fb_write(uint32_t off, uint32_t v, int size, bool overwrite) {
 // of a 512-byte frame buffer line go to the host-side margin shadow.
 void Machine::fb_write_wide(uint8_t* fb, uint32_t off, uint32_t v, int size) {
     uint8_t* shadow = fb_margin[mars.fb_display ^ 1];
+    // The title card's sprites are drawn by the master SH-2 (card_exit.h):
+    // a write by the slave or the 68K is never theirs.
+    const int card_piece = sh2_slice_[0].running ? card_exit.current : 0;
     for (int i = 0; i < size; ++i) {
         uint8_t b = uint8_t(v >> (8 * (size - 1 - i)));
         if (!b) continue;
@@ -159,10 +162,10 @@ void Machine::fb_write_wide(uint8_t* fb, uint32_t off, uint32_t v, int size) {
         const bool off_line = fline < 0 || fline >= kActiveLines;
         if (off_line || (uint32_t(rel) & (patches::kFbLineStride - 1)) >= uint32_t(kNativeWidth)) {
             shadow[o] = b;
-            if (card_exit.running) card_exit::wrote(*this, o, card_exit.current);
+            if (card_exit.running) card_exit::wrote(*this, o, card_piece);
         } else {
             fb[o] = b;
-            if (card_exit.running && card_exit.current) card_exit::wrote_native(*this, o);
+            if (card_exit.running && card_piece) card_exit::wrote_native(*this, o);
         }
     }
 }

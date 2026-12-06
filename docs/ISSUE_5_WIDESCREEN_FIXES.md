@@ -274,6 +274,32 @@ the game runs on, so it is not in save states either (the format is
 unchanged); loading a state forgets it, as it does the sprite recorder's
 lists. In 4:3 nothing is followed.
 
+What it relies on, and where it stops:
+
+- Pieces are matched by their graphic (a rectangle by its fill word and
+  size), the nearest to where the last step would have taken them, so two
+  identical pieces (the plaque's two edges) are not swapped. A piece whose
+  graphic changes is still the same piece if one of its kind is drawn within
+  8 px of there; it is not taken for deleted and copied.
+- A rectangle is the card's only by being drawn while the card is on. It is
+  carried only if it is filled from the palette block the card's sprites
+  draw with (0x3C to 0x5F in every zone), so a level polygon that is an
+  axis-aligned rectangle at that moment is not. In a widened WORLD ENTRANCE
+  (the lobby walk and a LEVEL SELECT start at 80 px) nothing is carried.
+- Only the master SH-2's writes are counted, and a polygon, even one the
+  hook does not draw, ends the last sprite's run, so nothing is put down to
+  a piece that did not draw it.
+- What is carried is taken from the margins as the picture shows them:
+  with replacement graphics (or the start glide) that is the sprite layer's
+  picture, so a replaced card goes on in its replacement's art, inside the
+  bytes the game's own card drew. A carried pixel whose palette entry the
+  game has not changed since is shown through the displayed palette, so
+  character mods' and Chaos Forms' colours apply to it as to the rest of
+  the picture.
+- A rewind or a netplay rollback in the middle of a card loads a state,
+  which forgets what is followed: that card's pieces vanish as before.
+  Nothing wrong is drawn.
+
 **Verification.** `widescreen_title_card_leaves_the_margin` (SPEED SLIDER
 at 53 px: the plaque at 2430, the bar's strip at 2442, nothing left at 2444,
 which is 0.15.27's picture) and `widescreen_title_card_leaves_the_margin_64`

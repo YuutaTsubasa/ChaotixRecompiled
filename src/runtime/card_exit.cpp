@@ -2,8 +2,10 @@
 #include "runtime/card_exit.h"
 #include "cpu/sh2/sh2.h"
 #include "runtime/patches.h"
+#include "runtime/sprite_record.h"
 #include "runtime/system.h"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace chaotix::card_exit {
@@ -14,6 +16,9 @@ constexpr uint32_t kBankTable = 0x3614;  // SDRAM: 128 frame table pointers (spr
 constexpr int kBanks = 128;
 constexpr int kMaxFrames = 64;
 constexpr int kMaxPieces = 255;          // owner bytes hold index + 1
+// How far (in px, either axis) from where a piece's last step would take it a
+// piece drawn with another graphic is taken for the same one changed.
+constexpr int kNear = 8;
 
 static_assert(kOverlayLeft == patches::kMaxWideExtra && kOverlayCols == kNativeWidth + 2 * patches::kMaxWideExtra &&
                   kOverlayRows == kActiveLines + patches::kMaxWideExtraBottom,
@@ -140,6 +145,24 @@ void note_native(Piece& p, int x0, int x1, int y0, int y1) {
     p.ny1 = std::max(p.ny1, y1);
 }
 
+// The palette indices the card's sprites draw with: the card's own block of
+// the palette (0x3C..0x5F in every zone). Its rectangles are filled from it.
+inline void sprite_colour(State& k, const Piece& p, uint8_t index) {
+    if (p.key >> 63) return;
+    k.colour_lo = std::min(k.colour_lo, index);
+    k.colour_hi = std::max(k.colour_hi, index);
+}
+// Whether a piece is drawn in the card's colours: a sprite of its bank is;
+// a rectangle, taken for the card's only by when it is drawn, must be
+// filled from the block its sprites use (a level polygon that happened to
+// be an axis-aligned rectangle then is not).
+bool in_card_colours(const State& k, const Piece& p) {
+    if (!(p.key >> 63)) return true;
+    const uint8_t a = uint8_t(p.key >> 8), b = uint8_t(p.key);
+    return k.colour_lo <= k.colour_hi && a >= k.colour_lo && a <= k.colour_hi && b >= k.colour_lo &&
+           b <= k.colour_hi;
+}
+
 void clear_overlay(State& k) {
     for (uint32_t i : k.overlay_set) k.overlay[i] = 0;
     k.overlay_set.clear();
@@ -156,7 +179,7 @@ void build_overlay(Machine& m) {
         if (!index || !visible(m, x, y)) return;
         const uint32_t i = uint32_t(y * kOverlayCols + x + kOverlayLeft);
         if (!k.overlay[i]) k.overlay_set.push_back(i);
-        k.overlay[i] = 0x10000u | pal[index];
+        k.overlay[i] = 0x10000u | uint32_t(index) << 17 | pal[index];
     };
     // The card's last picture, still on screen after the card is done: in
     // the colours it was drawn in.
@@ -173,8 +196,9 @@ void build_overlay(Machine& m) {
 
 void reset(Machine& m) {
     State& k = m.card_exit;
-    k.running = false;
+    k.running = k.was_running = false;
     k.current = 0;
+    k.colour_lo = 0xFF, k.colour_hi = 0;
     for (int b = 0; b < 2; ++b) {
         k.drawn[b].clear();
         k.has_sprite[b] = false;
@@ -196,6 +220,9 @@ void begin_frame(Machine& m) {
         return;
     }
     k.running = m.wram[kCardDone] == 0;
+    // A new card: the colours its sprites draw with are gathered afresh.
+    if (k.running && !k.was_running) k.colour_lo = 0xFF, k.colour_hi = 0;
+    k.was_running = k.running;
     if (k.running) card_frames(m, k.frames);
     else k.frames.clear();
     build_overlay(m);
@@ -244,6 +271,9 @@ void wrote(Machine& m, uint32_t o, int piece) {
         own.assign(0x20000, 0);
     }
     own[o & 0x1FFFF] = uint8_t(piece);
+    const std::vector<Piece>& list = k.drawn[(m.mars.fb_display ^ 1) & 1];
+    if (piece > 0 && piece <= int(list.size()))
+        sprite_colour(k, list[size_t(piece - 1)], m.fb_margin[(m.mars.fb_display ^ 1) & 1][o & 0x1FFFF]);
 }
 
 void wrote_native(Machine& m, uint32_t o) {
@@ -254,6 +284,7 @@ void wrote_native(Machine& m, uint32_t o) {
     if (rel < 0) return;
     const int x = rel & int(patches::kFbLineStride - 1), y = rel / int(patches::kFbLineStride);
     note_native(list[size_t(k.current - 1)], x, x, y, y);
+    sprite_colour(k, list[size_t(k.current - 1)], m.mars.fb[(m.mars.fb_display ^ 1) & 1][o]);
 }
 
 void flipped(Machine& m) {
@@ -267,7 +298,14 @@ void flipped(Machine& m) {
     // What each piece left in the margins and on the rows below the screen.
     const std::vector<uint8_t>& own = k.owner[d];
     if (!now.empty() && !own.empty()) {
+        // The margins as the picture shows them: with replacement graphics
+        // (or the start glide's moves) that is the sprite layer's picture,
+        // composed again from the emulated one (sprite_record.h). The
+        // recorder has already been told of this flip; it composes a picture
+        // once, so the compositor's lines then find it done.
+        const uint8_t* fb = m.mars.fb[d];
         const uint8_t* shadow = m.fb_margin[d];
+        if (m.sprites) m.sprites->shown(m, fb, shadow);
         for (int y = 0; y < kOverlayRows; ++y)
             for (int x = -kOverlayLeft; x < kNativeWidth + kOverlayLeft; ++x) {
                 if (y < kActiveLines && x == 0) x = kNativeWidth;
@@ -282,23 +320,47 @@ void flipped(Machine& m) {
         c.oy += c.dy;
         ++c.steps;
     }
-    // Each piece of the picture before is found again in this one (the same
-    // graphic or rectangle, in order), and its step is how far it moved; one
-    // missing was deleted by the game.
-    std::vector<bool> found(now.size(), false);
-    std::vector<Piece*> deleted;
-    for (Piece& q : k.shown) {
-        size_t i = 0;
-        while (i < now.size() && (found[i] || now[i].key != q.key)) ++i;
-        if (i == now.size()) {
-            deleted.push_back(&q);
-            continue;
+    // Each piece of the picture before is found again in this one, and its
+    // step is how far it moved; one missing was deleted by the game. First
+    // by the same graphic or rectangle, nearest to where its last step would
+    // have taken it (not by draw order: the plaque's two edges are the same
+    // rectangle). Then a piece whose graphic, flags, scale or size changed
+    // is still the same piece if a new one of its kind (sprite or rectangle)
+    // is drawn near there: otherwise a copy would slide on beside the piece
+    // the game still draws.
+    std::vector<bool> found(now.size(), false), kept(k.shown.size(), false);
+    auto match = [&](bool same_key) {
+        struct Pair {
+            int d;
+            size_t q, i;
+        };
+        std::vector<Pair> pairs;
+        for (size_t s = 0; s < k.shown.size(); ++s) {
+            if (kept[s]) continue;
+            const Piece& q = k.shown[s];
+            const int px = q.x + q.dx, py = q.y + q.dy;
+            for (size_t i = 0; i < now.size(); ++i) {
+                if (found[i]) continue;
+                if (same_key ? now[i].key != q.key : (now[i].key >> 63) != (q.key >> 63)) continue;
+                const int d = std::max(std::abs(now[i].x - px), std::abs(now[i].y - py));
+                if (same_key || d <= kNear) pairs.push_back({d, s, i});
+            }
         }
-        found[i] = true;
-        now[i].dx = now[i].x - q.x;
-        now[i].dy = now[i].y - q.y;
-        now[i].moving = true;
-    }
+        std::stable_sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.d < b.d; });
+        for (const Pair& p : pairs) {
+            if (kept[p.q] || found[p.i]) continue;
+            kept[p.q] = found[p.i] = true;
+            Piece& n = now[p.i];
+            n.dx = n.x - k.shown[p.q].x;
+            n.dy = n.y - k.shown[p.q].y;
+            n.moving = true;
+        }
+    };
+    match(true);
+    match(false);
+    std::vector<Piece*> deleted;
+    for (size_t s = 0; s < k.shown.size(); ++s)
+        if (!kept[s]) deleted.push_back(&k.shown[s]);
     // The pieces deleted together that moved together, side by side, are
     // one part of the card (the box and its frame, the plaque and its
     // edges): the same step, and rows (or, moving up or down, columns) in
@@ -334,7 +396,7 @@ void flipped(Machine& m) {
                 if (part[j] == part[i]) stays[j] = true;
     for (size_t i = 0; i < movers.size(); ++i) {
         Piece* q = movers[i];
-        if (stays[i] || q->px.empty()) continue;
+        if (stays[i] || !in_card_colours(k, *q) || q->px.empty()) continue;
         Carried c;
         c.px = std::move(q->px);
         c.dx = c.ox = q->dx;
