@@ -257,8 +257,9 @@ struct Shipped {
 TEST(achievements, shipped_definitions_are_sound) {
     Shipped s;
     const auto& all = s.t.list();
-    // Issue #95: 16 that came for nothing went, 6 that take some doing came.
-    CHECK_EQ(int(all.size()), 28);
+    // Issue #95: 16 that came for nothing went, 6 that take some doing came;
+    // issue #160 added ZONE TOUR's three.
+    CHECK_EQ(int(all.size()), 31);
     for (size_t i = 0; i < all.size(); ++i) {
         // Every id is its own: it is what a save file keeps.
         for (size_t j = i + 1; j < all.size(); ++j) CHECK(all[i].id != all[j].id);
@@ -285,6 +286,44 @@ TEST(achievements, shipped_definitions_are_sound) {
     for (const char* id : {"clear_every_attraction", "clear_as_everyone", "clear_with_everyone", "clear_30s",
                            "clear_100_rings", "ending"})
         CHECK(has(id));
+}
+
+TEST(achievements, shipped_zone_tour_awards_are_the_tours) {
+    auto ending = [](bool tour, int chaos, int combi, Shipped& s) {
+        s.t.set_host("tour", tour);
+        s.ram.word(0xE01A, uint16_t(chaos));
+        s.ram.word(0xE03A, uint16_t(combi));
+        s.ram.word(0xDFDE, 0x0018);
+        s.frame();
+        s.frame();
+        s.ram.word(0xDFDE, 0x0028);
+        s.frame();
+    };
+    Shipped story;  // the game's own ending is not a tour's
+    ending(false, 6, 28, story);
+    CHECK(!story.got("tour_finish"));
+    CHECK(!story.got("tour_all_rings"));
+    Shipped s;
+    ending(true, 5, 28, s);
+    CHECK(s.got("tour_finish"));
+    CHECK(!s.got("tour_all_rings"));
+    ending(true, 6, 0, s);
+    CHECK(s.got("tour_all_rings"));
+    for (int combi : {8, 12, 16, 20}) ending(true, 0, combi, s);
+    CHECK(!s.got("tour_every_partner"));
+    ending(true, 0, 24, s);
+    CHECK(s.got("tour_every_partner"));
+    // Starting an attraction at its fourth level is not reaching the third.
+    Shipped start;
+    start.t.set_host("tour", 1);
+    start.ram.word(0xDFF2, 0);
+    start.ram.word(0xDFF4, 5);
+    start.frame();
+    start.frame();
+    CHECK(!start.got("level_3") && !start.got("level_5"));
+    start.t.set_host("tour", 0);
+    start.frame();
+    CHECK(start.got("level_3") && start.got("level_5"));
 }
 
 TEST(achievements, shipped_attractions_count_their_own_progress) {

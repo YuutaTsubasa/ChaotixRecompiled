@@ -1856,7 +1856,7 @@ TEST(front_end, the_selected_entry_covers_push_start) {
                         CHECK(before && after);
                         // ...and a phone has the room for all of them up to
                         // LARGE.
-                        if (win.w >= 1000 && z <= 1) CHECK_EQ(others, 8);
+                        if (win.w >= 1000 && z <= 1) CHECK_EQ(others, 9);
                     }
                     m.on_key(SDLK_DOWN);
                 }
@@ -1879,14 +1879,14 @@ TEST(front_end, a_tap_selects_an_entry_and_a_second_starts_it) {
     m.set_hooks(h);
     m.open_front();
     d.draw(m);
-    // TIME ATTACK is right under START GAME: one tap brings it into the box.
+    // ZONE TOUR is right under START GAME: one tap brings it into the box.
     // (The plaque's target is drawn last, so it comes last.)
     SDL_FRect below{};
     for (const auto& [index, r] : m.drawn_rows())
         if (index == 1) below = r;
     CHECK(below.w > 0);
     d.tap(m, below.x + below.w * 0.5f, below.y + below.h * 0.5f);
-    CHECK_STR(m.selected_label(), "TIME ATTACK");
+    CHECK_STR(m.selected_label(), "ZONE TOUR");
     CHECK_STR(m.page_name(), "front");
     // The entries come round: QUIT's successor, START GAME, is listed after
     // the others, never above the box.
@@ -1948,7 +1948,7 @@ TEST(front_end, before_push_start_only_the_hint_shows_and_a_press_skips_to_it) {
         d.draw(m);
         CHECK(!m.drawn_rows().empty());
         CHECK(m.on_key(SDLK_DOWN));
-        CHECK_STR(m.selected_label(), "TIME ATTACK");
+        CHECK_STR(m.selected_label(), "ZONE TOUR");
         CHECK_EQ(skips, expected);
     }
     // Opening the front end again starts over; Escape closes it before the
@@ -1972,6 +1972,188 @@ TEST(front_end, before_push_start_only_the_hint_shows_and_a_press_skips_to_it) {
 // ---------------------------------------------------------------------------
 // LEVEL SELECT (issue #51)
 // ---------------------------------------------------------------------------
+
+// ZONE TOUR (issue #160, frontend/zone_tour.h): its pages, on slots of the
+// test's own.
+namespace {
+
+struct TourMenu {
+    Config cfg;
+    Menu m;
+    zone_tour::File slots;
+    int started = -1, kept = 0;
+    bool netplay = false;
+    TourMenu() {
+        cfg.set_defaults();
+        m.bind(cfg);
+        Menu::Hooks h;
+        h.tour_slots = [this] { return &slots; };
+        h.tour_changed = [this] { ++kept; };
+        h.start_tour = [this](int s) { started = s; };
+        h.netplay_active = [this] { return netplay; };
+        m.set_hooks(h);
+        m.open_front();
+        CHECK(m.on_key(SDLK_DOWN));
+        CHECK_STR(m.selected_label(), "ZONE TOUR");
+        CHECK(m.on_key(SDLK_RETURN));
+        CHECK_STR(m.page_name(), "zonetour");
+    }
+};
+
+} // namespace
+
+TEST(zone_tour_menu, a_new_slot_picks_its_characters_and_starts) {
+    TourMenu t;
+    CHECK(select_row(t.m, "SLOT 2"));
+    CHECK_STR(t.m.selected_value(), "NEW");
+    CHECK(t.m.on_key(SDLK_RIGHT));  // left and right do not open it
+    CHECK_STR(t.m.page_name(), "zonetour");
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_STR(t.m.page_name(), "tourslot");
+    CHECK_STR(t.m.selected_label(), "PLAYER");
+    CHECK(t.m.on_key(SDLK_RIGHT));  // KNUCKLES -> CHARMY BEE
+    CHECK(select_row(t.m, "COMBI"));
+    CHECK(t.m.on_key(SDLK_RIGHT));  // ESPIO -> NONE, after the last
+    CHECK_STR(t.m.selected_value(), "NONE");
+    // Backing out keeps nothing.
+    CHECK(!t.slots.slots[1].used);
+    CHECK(select_row(t.m, "START"));
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_EQ(t.started, 1);
+    CHECK_EQ(t.kept, 1);
+    CHECK(!t.m.open());
+    const zone_tour::Slot& s = t.slots.slots[1];
+    CHECK(s.used);
+    CHECK_EQ(s.stop, 0);
+    CHECK_EQ(s.player, 3);
+    CHECK_EQ(s.combi, 7);
+    CHECK(s.solo());
+}
+
+TEST(zone_tour_menu, a_slot_shows_its_progress_and_goes_on_in_two_presses) {
+    TourMenu t;
+    zone_tour::Slot& s = t.slots.slots[0];
+    s.used = true;
+    s.stop = 4;
+    s.chaos = 3;
+    CHECK(t.m.show_page("zonetour"));
+    CHECK_STR(t.m.selected_label(), "SLOT 1");
+    CHECK_STR(t.m.selected_value(), "SPEED SLIDER 2/2");
+    CHECK_STR(t.m.selected_note(), "KNUCKLES - ESPIO - 3 CHAOS RINGS");
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_STR(t.m.selected_label(), "START");
+    stage_select::Request shown;
+    CHECK(t.m.shown_stage(&shown));
+    CHECK_EQ(int(shown.place), 1);
+    CHECK_EQ(int(shown.level), 5);
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_EQ(t.started, 0);
+    CHECK_EQ(s.stop, 4);
+    CHECK_EQ(s.chaos, 3);
+}
+
+TEST(zone_tour_menu, deleting_a_slot_asks_first) {
+    TourMenu t;
+    t.slots.slots[0].used = t.slots.slots[1].used = true;
+    CHECK(t.m.show_page("zonetour"));
+    CHECK(select_row(t.m, "DELETE SLOT 1"));
+    CHECK(t.m.on_key(SDLK_LEFT));
+    CHECK_STR(t.m.selected_value(), "...");
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_STR(t.m.selected_value(), "SURE? PRESS AGAIN");
+    // Moving off it takes the question back, and the next row asks its own.
+    CHECK(t.m.on_key(SDLK_DOWN));
+    CHECK_STR(t.m.selected_label(), "DELETE SLOT 2");
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK(t.slots.slots[0].used && t.slots.slots[1].used);
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK(t.slots.slots[0].used && !t.slots.slots[1].used);
+    CHECK_EQ(t.kept, 1);
+    CHECK_STR(t.m.selected_label(), "SLOT 2");
+    CHECK(!select_row(t.m, "DELETE SLOT 2"));
+}
+
+TEST(zone_tour_menu, any_button_goes_on_from_the_route_and_escape_leaves) {
+    TourMenu t;
+    zone_tour::Slot& s = t.slots.slots[2];
+    s.used = true;
+    s.stop = 2;
+    for (SDL_Keycode key : {SDLK_RETURN, SDLK_SPACE, SDLK_X, SDLK_LEFT}) {
+        t.started = -1;
+        t.m.open_front();
+        t.m.show_tour_route(2, zone_tour::Event::Cleared);
+        CHECK_STR(t.m.page_name(), "tourroute");
+        CHECK(t.m.on_key(SDLK_LALT));  // for the window, perhaps
+        CHECK_EQ(t.started, -1);
+        CHECK(t.m.on_key(key));
+        CHECK_EQ(t.started, 2);
+        CHECK(!t.m.open());
+    }
+    for (Uint8 button : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_START}) {
+        t.started = -1;
+        t.m.open_front();
+        t.m.show_tour_route(2, zone_tour::Event::Again);
+        CHECK(t.m.on_pad(button));
+        CHECK_EQ(t.started, 2);
+    }
+    t.started = -1;
+    t.m.open_front();
+    t.m.show_tour_route(2, zone_tour::Event::Cleared);
+    CHECK(t.m.on_key(SDLK_ESCAPE));
+    CHECK_STR(t.m.page_name(), "zonetour");
+    CHECK_STR(t.m.selected_label(), "SLOT 3");
+    CHECK_EQ(t.started, -1);
+    // A finished tour has nowhere to go on to: back to the slots.
+    s.stop = zone_tour::kFinished;
+    t.m.show_tour_route(2, zone_tour::Event::Over);
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_STR(t.m.page_name(), "zonetour");
+    CHECK_EQ(t.started, -1);
+}
+
+TEST(zone_tour_menu, not_during_netplay) {
+    TourMenu t;
+    t.netplay = true;
+    CHECK(t.m.show_page("zonetour"));
+    CHECK_STR(t.m.selected_note(), "not during netplay");
+    CHECK(t.m.on_key(SDLK_RETURN));
+    CHECK_STR(t.m.page_name(), "zonetour");
+}
+
+TEST(zone_tour_menu, the_route_is_drawn_and_tapped_at_every_size) {
+    for (const auto& [w, h] : {std::pair<int, int>{1280, 720}, {960, 720}, {640, 448}, {720, 1280}, {2400, 1080}}) {
+        Drawn d(w, h);
+        CHECK(d.ok);
+        if (!d.ok) return;
+        TourMenu t;
+        t.slots.slots[0].used = true;
+        for (int size = 0; size < 3; ++size) {
+            t.cfg.menu_size = parse_menu_size(size == 0 ? "normal" : size == 1 ? "large" : "extralarge");
+            for (int stop = 0; stop <= zone_tour::kFinished; ++stop) {
+                t.slots.slots[0].stop = stop;
+                t.m.open_front();
+                t.m.show_tour_route(0, stop ? zone_tour::Event::Cleared : zone_tour::Event::None);
+                d.draw(t.m);
+            }
+            // A tap anywhere goes on; LEAVE, top right, goes to the slots.
+            t.slots.slots[0].stop = 1;
+            t.m.show_tour_route(0, zone_tour::Event::Cleared);
+            d.draw(t.m);
+            t.started = -1;
+            d.tap(t.m, float(w) * 0.5f, float(h) * 0.5f);
+            CHECK_EQ(t.started, 0);
+            int leave = 0;  // taps along the top right that found it, a finger's width of them
+            for (float x = float(w) * 0.8f; x < float(w); x += 4) {
+                t.m.open_front();
+                t.m.show_tour_route(0, zone_tour::Event::Cleared);
+                d.draw(t.m);
+                t.m.on_touch_down(x, std::min(float(w) * 0.03f, d.g.px(24)) + d.g.px(8));
+                if (t.m.page_name() == "zonetour") ++leave;
+            }
+            CHECK(leave * 4 >= std::min(w, h) / 20);
+        }
+    }
+}
 
 TEST(level_select, the_page_starts_the_level_chosen) {
     Config cfg;

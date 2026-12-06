@@ -115,6 +115,19 @@ as someone, so there is nothing to carry it over to. Its line stays in the
 progress file as it was (`Tracker` writes back lines it has no award for), so
 it comes back if the award ever does.
 
+### The program's own variables: `host`
+
+ZONE TOUR's awards (issue #160, [ZONE_TOUR.md](ZONE_TOUR.md)) need to know
+that a tour is being played, which the game's memory does not say:
+
+```ini
+[vars]
+tour = host tour     ; 0 until the program says otherwise (Tracker::set_host)
+```
+
+They make 31 awards, 815 points. As with issue #95's, nothing is carried over:
+what a player has earned stays earned, and the new ones start locked.
+
 ### Icons
 
 `icon` names the emblem drawn for an award in the notification and on the

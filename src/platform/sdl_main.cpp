@@ -18,6 +18,7 @@
 #include "frontend/jukebox.h"
 #include "frontend/time_attack.h"
 #include "frontend/level_select.h"
+#include "frontend/zone_tour.h"
 #include "frontend/input_display.h"
 #include "frontend/livesplit.h"
 #include "frontend/speedrun.h"
@@ -226,6 +227,16 @@ struct App {
     // A LEVEL SELECT session (issue #51): not timed; watched only to bring
     // the player back to the page when the level is over.
     level_select::Session ls;
+    // ZONE TOUR (issue #160, frontend/zone_tour.h): its slots and their file
+    // (--tour-file PATH, for testing: autotests keep none otherwise), and the
+    // stop being played.
+    zone_tour::File tour_slots;
+    std::string tour_path;
+    zone_tour::Session tour;
+    // --poke FRAME:ADDR:BYTE, for testing, as chaotix_headless has it: once,
+    // before the first frame from FRAME on (hexadecimal but for FRAME).
+    struct Poke { uint64_t frame; uint32_t addr; uint8_t value; bool done = false; };
+    std::vector<Poke> pokes;
     // Speedrun tools (issue #47): the run being timed, and its best splits
     // (Splits/ in the user data folder, per ROM).
     speedrun::Tracker run;
@@ -420,11 +431,16 @@ void write_recording(const App& app, const std::string& path, int result_frames 
     // What this session produced, so a replay can say at once whether it
     // reproduced the session or drifted off somewhere else.
     if (result_frames >= 0) std::fprintf(f, "result %d\n", result_frames);
-    for (const auto& e : app.recorded_stages)
+    for (const auto& e : app.recorded_stages) {
         std::fprintf(f, "stage %llu %u %u %u %u %u %d %d %d %d\n", (unsigned long long)e.frame,
                      e.request.place, e.request.level, e.request.attime, e.request.player,
                      e.request.combi, int(e.request.two_players), e.wide, e.wide_bottom,
                      int(e.six_button));
+        // ZONE TOUR's: whether it is the new game, the Chaos Rings, the score.
+        if (e.request.new_game || e.request.story)
+            std::fprintf(f, "tour %llu %d %u %u\n", (unsigned long long)e.frame, int(e.request.new_game),
+                         unsigned(e.request.chaos), unsigned(e.request.score));
+    }
     for (const auto& e : app.recorded_lobby)
         std::fprintf(f, "lobby %llu %d %d\n", (unsigned long long)e.frame, e.partner, e.time);
     for (const auto& e : app.recorded_tether)
@@ -487,7 +503,7 @@ bool option_takes_value(const std::string& a) {
     static const char* with_value[] = {"--aspect", "--autotest", "--autotest-shot", "--window-size",
                                        "--press", "--user-dir", "--install", "--menu", "--keys", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
                                        "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
-                                       "--save-transfer"};
+                                       "--save-transfer", "--tour-file", "--poke"};
     for (const char* o : with_value)
         if (a == o) return true;
     return false;
@@ -730,6 +746,7 @@ bool return_to_title(App& app) {
     app.intro_kick = -1;
     app.ta.cancel();
     app.ls.cancel();
+    app.tour.cancel();
     stop_ghost(app);
     app.m->remap_m68k();
     app.m->remap_sh2();
@@ -941,11 +958,15 @@ void load_state(App& app, int slot) {
     // on as it was: a LEVEL SELECT session does not send it back to the
     // page. One saved in practice (NO SAVE, 0xFFFF) keeps the session.
     if (app.ls.running && (app.m->wram[0xE01C] << 8 | app.m->wram[0xE01D]) != 0xFFFF) app.ls.cancel();
+    // ZONE TOUR goes on from a state of the stop being played; any other is a
+    // game of its own, and the tour waits in its slot.
+    const bool tour_left = app.tour.running && !app.tour.still_there(*app.m);
+    if (tour_left) app.tour.cancel();
     app.rewind.clear();
     app.rewind_music.clear();
     after_time_jump(app);
     LOGI("state", "slot %d loaded (frame %llu)", slot, (unsigned long long)app.m->frame_count);
-    notice(app, "LOAD STATE", name + " LOADED");
+    notice(app, "LOAD STATE", name + " LOADED", tour_left ? "NOT OF THIS STOP: THE ZONE TOUR WAITS IN ITS SLOT" : "");
 }
 
 // What a slot holds, for the menu.
@@ -1080,9 +1101,10 @@ void apply_cheats(App& app) {
 
 // Issue #44: the lobby shortcuts, set before each frame like the cheats. A
 // TIME ATTACK run picks its own characters and time, so they are off for it,
-// as they are for LEVEL SELECT (issue #51), which does too.
+// as they are for LEVEL SELECT (issue #51) and ZONE TOUR (issue #160), which
+// do too.
 void apply_lobby_shortcuts(App& app) {
-    const bool on = app.cfg.lobby_shortcuts && !app.ta.running && !app.ls.running;
+    const bool on = app.cfg.lobby_shortcuts && !app.ta.running && !app.ls.running && !app.tour.running;
     const int partner = on ? app.cfg.lobby_partner : -1;
     const int time = on ? app.cfg.lobby_time : -1;
     if (partner == app.m->lobby_partner && time == app.m->lobby_time) return;
@@ -1101,7 +1123,7 @@ void apply_lobby_shortcuts(App& app) {
 // worked out afresh every frame and the setting itself is never changed.
 void apply_tether(App& app) {
     const bool on = !app.ta.running;
-    const bool picked_none = app.ls.solo_now() || app.m->lobby_partner == lobby::kPartnerNone;
+    const bool picked_none = app.ls.solo_now() || app.tour.solo_now() || app.m->lobby_partner == lobby::kPartnerNone;
     const int strength = on ? std::clamp(app.cfg.tether_strength, 0, tether::kStrengthCount - 1) : 0;
     const int partner = int(tether::partner_in_force(app.cfg.tether_partner, !on, picked_none));
     if (strength == app.m->tether_strength && partner == app.m->tether_partner) return;
@@ -1211,6 +1233,22 @@ bool read_through_sdl(const std::string& path, std::vector<uint8_t>& bytes, std:
 // The game starts again from the beginning, as when the app is opened, so
 // that it reads the DATA save just imported: what the game has read from the
 // cartridge is in its own memory, which no file change reaches.
+void load_tour(App& app) {
+    if (app.tour_path.empty()) return;
+    const zone_tour::Loaded how = zone_tour::load(app.tour_path, app.tour_slots);
+    if (how == zone_tour::Loaded::Damaged)
+        LOGW("tour", "%s is damaged; what could be read is kept, and the file as %s.bad", app.tour_path.c_str(),
+             app.tour_path.c_str());
+}
+
+// Straight to disk after every level, as an unlocked award is.
+void keep_tour(App& app) {
+    if (app.tour_path.empty()) return;
+    if (zone_tour::save(app.tour_path, app.tour_slots)) return;
+    LOGW("tour", "cannot write %s", app.tour_path.c_str());
+    notice(app, "ZONE TOUR", "SLOT NOT SAVED", "The file could not be written.");
+}
+
 void restart_with_imported_saves(App& app) {
     if (app.handed_over) return_to_title(app);  // ends TIME ATTACK, LEVEL SELECT, ghosts
     app.m->reset();
@@ -1231,6 +1269,7 @@ void restart_with_imported_saves(App& app) {
         app.achievements.load_progress(achievements_progress_path(app));
     }
     speedrun::load_best(app.run_best_path, app.run_best);
+    load_tour(app);
     app.menu.open_front();
 }
 
@@ -1426,6 +1465,7 @@ void netplay_begin(App& app, bool host) {
     App::Net& n = app.net;
     if (n.on) { notice(app, "NETPLAY", "ALREADY IN A SESSION", "DISCONNECT FIRST."); return; }
     if (app.ta.running) { notice(app, "NETPLAY", "NOT IN TIME ATTACK"); return; }
+    if (app.tour.running) { notice(app, "NETPLAY", "NOT IN ZONE TOUR"); return; }
     auto socket = std::make_unique<net::UdpSocket>();
     std::string why;
     net::Endpoint at;
@@ -1616,6 +1656,7 @@ int netplay_pass(App& app, uint16_t local, int frames) {
 }
 
 double host_seconds();
+void speedrun_reset(App& app);
 
 void follow_time_attack(App& app) {
     if (!app.ta.update(*app.m)) return;
@@ -1672,6 +1713,64 @@ void follow_level_select(App& app) {
     app.menu.open_front();
     app.menu.show_page("levelselect");
     notice(app, "LEVEL SELECT", "LEVEL OVER", "Pick the next one, or press BACK.");
+}
+
+// Plays the stop a ZONE TOUR slot is at (issue #160): LEVEL SELECT's
+// hand-over, with the slot's Chaos Rings and score in the request.
+void start_tour(App& app, int slot) {
+    if (slot < 0 || slot >= zone_tour::kSlotCount) return;
+    // Starting a stage on one side only would split the two games.
+    if (app.net.on) { notice(app, "NETPLAY", "NOT DURING NETPLAY", "DISCONNECT FIRST."); return; }
+    const zone_tour::Slot& s = app.tour_slots.slots[slot];
+    if (!s.used || s.finished()) return;
+    if (app.handed_over) return_to_title(app);
+    if (!app.title_snapshot) app.title_snapshot = std::make_unique<Machine>();
+    *app.title_snapshot = *app.m;
+    const stage_select::Request r = zone_tour::request(s);
+    app.m->stage_request = r;
+    app.m->stage_pending = true;
+    app.handed_over = true;
+    app.rewind.clear();
+    app.rewind_music.clear();
+    app.inject_start = 0;
+    app.stage_kick = 0;  // Start is tapped until the request is taken
+    app.ta.cancel();
+    app.ls.cancel();
+    stop_ghost(app);
+    speedrun_reset(app);  // a speedrun is a game from DATA LOAD
+    app.tour.begin(slot, s);
+    LOGI("tour", "slot %d: %s, %d Chaos Rings%s", slot + 1, zone_tour::stop_label(s.stop).c_str(), s.rings(),
+         app.tour.solo ? ", no partner" : "");
+    app.recorded_stages.push_back({app.m->frame_count, r, app.m->wide_extra, app.m->wide_extra_bottom,
+                                   app.cfg.six_button});
+}
+
+// When a stop is over: what was won goes into the slot, the slot to disk, and
+// the route screen comes up over the title screen. The ending plays on first.
+void follow_zone_tour(App& app) {
+    const zone_tour::Event e = app.tour.update(*app.m);
+    if (e == zone_tour::Event::None) return;
+    const int slot = app.tour.slot;
+    const bool lights_out = app.tour.lights_out;
+    if (e != zone_tour::Event::Over) {
+        zone_tour::Slot& s = app.tour_slots.slots[slot];
+        s.chaos = app.tour.chaos;
+        s.score = app.tour.score;
+        if (e != zone_tour::Event::Again) zone_tour::advance(s, uint32_t(SDL_rand_bits()));
+        keep_tour(app);
+        LOGI("tour", "slot %d: %s at frame %llu, next %s, %d Chaos Rings", slot + 1,
+             e == zone_tour::Event::Again ? "not cleared" : "cleared", (unsigned long long)app.m->frame_count,
+             zone_tour::stop_label(s.stop).c_str(), s.rings());
+    }
+    if (e == zone_tour::Event::Finished) {
+        // No rewinding from the ending back into the battle.
+        app.rewind.clear();
+        app.rewind_music.clear();
+        return;
+    }
+    if (!return_to_title(app)) return;
+    app.menu.open_front();
+    app.menu.show_tour_route(slot, e, lights_out);
 }
 
 // The ghost being raced, once a pass: its end, its time at the goal, and a
@@ -2809,6 +2908,13 @@ int main(int argc, char** argv) {
                                                   std::strtoull(spec.c_str() + c1 + 1, nullptr, 10),
                                                   spec.substr(c2 + 1)});
         }
+        else if (a == "--tour-file" && i + 1 < argc) app.tour_path = argv[++i];
+        else if (a == "--poke" && i + 1 < argc) {
+            unsigned long long f = 0;
+            unsigned addr = 0, value = 0;
+            if (std::sscanf(argv[++i], "%llu:%x:%x", &f, &addr, &value) == 3)
+                app.pokes.push_back({uint64_t(f), addr & 0xFFFF, uint8_t(value)});
+        }
         else if (a == "--netplay-host" && i + 1 < argc) app.cli_net_host = std::atoi(argv[++i]);
         else if (a == "--netplay-join" && i + 1 < argc) app.cli_net_join = argv[++i];
         else if (a == "--show-achievements") menu_page = "awards";
@@ -2928,6 +3034,7 @@ int main(int argc, char** argv) {
             app.inject_start = 0;
             app.stage_kick = 0;
             app.ls.cancel();
+            app.tour.cancel();
             app.ta.begin(r);
             app.ta_cheated = false;
             // The speedrun timer times it too (its timer only; no best).
@@ -2972,12 +3079,16 @@ int main(int argc, char** argv) {
             stop_ghost(app);
             // A speedrun going on is over: practice is not part of it.
             speedrun_reset(app);
+            app.tour.cancel();
             app.ls.begin(r, solo);
             LOGI("stage", "level select: place %u level %u%s", unsigned(r.place), unsigned(r.level),
                  app.ls.solo ? ", no partner" : "");
             app.recorded_stages.push_back({app.m->frame_count, r, app.m->wide_extra,
                                            app.m->wide_extra_bottom, app.cfg.six_button});
         };
+        hooks.tour_slots = [&app] { return &app.tour_slots; };
+        hooks.tour_changed = [&app] { keep_tour(app); };
+        hooks.start_tour = [&app](int slot) { if (app.m) start_tour(app, slot); };
         hooks.speedrun_start = [&app] { if (app.m) speedrun_start(app); };
         hooks.speedrun_reset = [&app] { if (app.m) speedrun_reset(app); };
         hooks.back_to_title = [&app] {
@@ -3097,9 +3208,11 @@ int main(int argc, char** argv) {
     start_update_check(app);
     // The menu is the front end, so it is up from the start: the game boots
     // behind it and its title screen and attract demo are the backdrop.
+    if (app.tour_path.empty() && !app.autotest_frames) app.tour_path = zone_tour::file_path(app.store.save_dir());
+    load_tour(app);
     app.menu.open_front();
     if (!menu_page.empty() && !app.menu.show_page(menu_page))
-        LOGW("app", "--menu: unknown page '%s' (front, main, options, video, sound, input, extras, gameplay, controls, cheats, awards, music, timeattack, levelselect)",
+        LOGW("app", "--menu: unknown page '%s' (front, main, options, video, sound, input, extras, gameplay, controls, cheats, awards, music, timeattack, levelselect, zonetour, tourslot, tourroute)",
              menu_page.c_str());
 
     // An explicit ROM (including an Explorer drop onto the EXE) is installed
@@ -3192,14 +3305,10 @@ int main(int argc, char** argv) {
             SDL_Delay(20);
         }
     }
-    if (app.autotest_frames && app.ui.ready() &&
-        (app.menu.page_name() == "timeattack" || app.menu.page_name() == "levelselect")) {
-        // Likewise TIME ATTACK and LEVEL SELECT's picture of the stage chosen
-        // (issue #53), whatever MENU BACKGROUND is.
-        const bool ta = app.menu.page_name() == "timeattack";
-        const uint16_t place = uint16_t(ta ? app.cfg.ta_place : app.cfg.ls_place);
-        const uint16_t level = uint16_t(ta ? app.cfg.ta_level : app.cfg.ls_level);
-        const uint16_t attime = uint16_t(ta ? app.cfg.ta_time : app.cfg.ls_time);
+    if (stage_select::Request shown_at; app.autotest_frames && app.ui.ready() && app.menu.shown_stage(&shown_at)) {
+        // Likewise TIME ATTACK, LEVEL SELECT and ZONE TOUR's picture of the
+        // stage chosen (issue #53), whatever MENU BACKGROUND is.
+        const uint16_t place = shown_at.place, level = shown_at.level, attime = shown_at.attime;
         const Uint64 give_up = SDL_GetTicks() + 60000;
         MenuBackdrops::Shown shown;
         bool exact = false;
@@ -3541,6 +3650,11 @@ int main(int argc, char** argv) {
             app.m->input.pad[0] = uint16_t(buttons | scripted);
             app.recorded.push_back(uint32_t(uint16_t(buttons | scripted)) | uint32_t(raw2) << 16);
             app.m->input.pad[1] = raw2;
+            for (App::Poke& p : app.pokes) {
+                if (p.done || app.m->frame_count < p.frame) continue;
+                p.done = true;
+                app.m->wram[p.addr] = p.value;
+            }
             apply_cheats(app);
             apply_lobby_shortcuts(app);
             apply_tether(app);
@@ -3576,6 +3690,10 @@ int main(int argc, char** argv) {
             app.samples.after_frame(*app.m, first_sample);
             follow_time_attack(app);
             follow_level_select(app);
+            // While its frame is the tour's, for the tour's awards; the ending
+            // begins with the tour still running.
+            app.achievements.set_host("tour", app.tour.running);
+            follow_zone_tour(app);
             follow_speedrun(app);
             if (app.cfg.rewind && states_locked(app).empty() && app.m->frame_count % kRewindInterval == 0)
                 rewind_push(app);

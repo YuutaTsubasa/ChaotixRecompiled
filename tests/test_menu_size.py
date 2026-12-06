@@ -80,7 +80,7 @@ class MenuSize(unittest.TestCase):
                 self.assertGreater(larger, smaller + 1.0, f"{page} {window}: {heights}")
 
     def test_a_phone_in_landscape(self):
-        self.check("800x360", ["front", "main", "video", "levelselect", "timeattack"])
+        self.check("800x360", ["front", "main", "video", "levelselect", "timeattack", "zonetour", "tourslot"])
 
     def test_a_portrait_window(self):
         self.check("412x860", ["front", "main", "video", "timeattack"])

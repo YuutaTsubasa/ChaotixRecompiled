@@ -61,7 +61,8 @@ bool Menu::is_list_page(Page p) {
            p == Page::TimeAttack || p == Page::Cheats || p == Page::Video || p == Page::Sound ||
            p == Page::Input || p == Page::Extras || p == Page::Lobby || p == Page::Mods || p == Page::ModInfo ||
            p == Page::Music || p == Page::Speedrun || p == Page::Netplay ||
-           p == Page::Tether || p == Page::LevelSelect || p == Page::SaveData;
+           p == Page::Tether || p == Page::LevelSelect || p == Page::SaveData ||
+           p == Page::Tour || p == Page::TourSlot;
 }
 
 // Where BACK and Escape go from a page below another one.
@@ -71,6 +72,7 @@ Menu::Page Menu::parent_of(Page p) {
     case Page::Cheats: case Page::Lobby: return Page::Extras;
     case Page::Tether: return Page::Options;
     case Page::SaveData: return Page::Options;
+    case Page::TourSlot: case Page::TourRoute: return Page::Tour;
     case Page::Speedrun: return Page::Extras;
     case Page::Mods: return Page::Extras;
     case Page::ModInfo: return Page::Mods;
@@ -91,6 +93,7 @@ void Menu::set_page(Page p) {
     awaiting_.clear();
     editing_ = nullptr;
     confirm_reset_ = false;
+    confirm_slot_ = -1;
     info_lines_.clear();
     if (p == Page::Front) build_front();
     else if (p == Page::Main) build_main();
@@ -111,6 +114,10 @@ void Menu::set_page(Page p) {
     else if (p == Page::SaveData) build_save_data();
     else if (p == Page::Speedrun) build_speedrun();
     else if (p == Page::Netplay) build_netplay();
+    else if (p == Page::Tour) {
+        build_tour();
+        if (from == Page::TourSlot || from == Page::TourRoute) selected_ = std::clamp(tour_slot_, 0, int(items_.size()) - 1);
+    } else if (p == Page::TourSlot) build_tour_slot();
     else if (p == Page::Mods) {
         build_mods();
         // Back from a pack's page: on that pack again. The built-in mods are
@@ -157,6 +164,9 @@ bool Menu::show_page(const std::string& name) {
     if (name == "front") { revealed_ = true; set_page(Page::Front); }  // asked for: shown at once
     else if (name == "timeattack") set_page(Page::TimeAttack);
     else if (name == "levelselect") set_page(Page::LevelSelect);
+    else if (name == "zonetour") set_page(Page::Tour);
+    else if (name == "tourslot") { tour_slot_ = 0; set_page(Page::TourSlot); }
+    else if (name == "tourroute") show_tour_route(0, zone_tour::Event::None);
     else if (name == "cheats") set_page(Page::Cheats);
     else if (name == "lobby") set_page(Page::Lobby);
     else if (name == "gameplay") set_page(Page::Tether);
@@ -197,6 +207,9 @@ std::string Menu::page_name() const {
     case Page::Keys: return "keys";
     case Page::TimeAttack: return "timeattack";
     case Page::LevelSelect: return "levelselect";
+    case Page::Tour: return "zonetour";
+    case Page::TourSlot: return "tourslot";
+    case Page::TourRoute: return "tourroute";
     case Page::Achievements: return "awards";
     case Page::Cheats: return "cheats";
     case Page::States: return "states";
@@ -245,8 +258,10 @@ void Menu::build_front() {
         close();
         if (hooks_.start_game) hooks_.start_game();
     }});
-    // Issue #90: a newer release, when the check at start found one, right
-    // under START GAME where the title screen shows it. Its page opens in the
+    // Issue #160: the game as one straight road (frontend/zone_tour.h).
+    items_.push_back({"ZONE TOUR", {}, [this](int) { set_page(Page::Tour); }});
+    // Issue #90: a newer release, when the check at start found one, under
+    // the two ways to play where the title screen shows it. Its page opens in the
     // browser, with the downloads.
     if (const std::string v = hooks_.new_version ? hooks_.new_version() : std::string(); !v.empty())
         items_.push_back({"NEW VERSION " + v, {}, [this](int) { if (hooks_.open_new_version) hooks_.open_new_version(); }});
@@ -632,8 +647,7 @@ void Menu::add_character_rows(int* player, int* combi, bool* no_partner) {
                       [this, combi, name_of] { return showcase_no_partner() ? std::string("NONE") : name_of(*combi); },
                       [this, combi, no_partner, step_character](int s) {
                           if (!s) return;
-                          const bool offered = sc_.place && sc_.two_players &&
-                                               level_select::partner_none_offered(*sc_.place, *sc_.two_players);
+                          const bool offered = showcase_none_offered();
                           if (offered && *no_partner) {
                               *no_partner = false;
                               *combi = s > 0 ? kCharacterCount - 1 : 0;
@@ -675,8 +689,13 @@ stage_select::Request Menu::showcase_request() const {
 }
 
 bool Menu::showcase_no_partner() const {
-    return sc_.no_partner && *sc_.no_partner && !sc_.timed && sc_.place && sc_.two_players &&
-           level_select::partner_none_offered(*sc_.place, *sc_.two_players);
+    return sc_.no_partner && *sc_.no_partner && !sc_.timed && showcase_none_offered();
+}
+
+bool Menu::showcase_none_offered() const {
+    if (!sc_.place || !sc_.two_players) return false;
+    // ZONE TOUR's choice is for the whole road, most of it attractions.
+    return sc_.tour ? !*sc_.two_players : level_select::partner_none_offered(*sc_.place, *sc_.two_players);
 }
 
 std::vector<int> Menu::showcase_levels() const {
@@ -741,6 +760,134 @@ void Menu::build_level_select() {
     }, "practice: no clock, records or saving"});
     sc_.back_row = int(items_.size());
     items_.push_back({"BACK", {}, [this](int) { const Page back = return_to_; set_page(back); }});
+}
+
+// ZONE TOUR (issue #160): its three slots, each with how far it has come, and
+// a row to delete each one in use.
+void Menu::build_tour() {
+    items_.clear();
+    zone_tour::File* f = tour_file();
+    const bool netplay = hooks_.netplay_active && hooks_.netplay_active();
+    for (int i = 0; f && i < zone_tour::kSlotCount; ++i) {
+        const zone_tour::Slot& s = f->slots[i];
+        std::string note = "a new tour";
+        if (s.used) {
+            auto name = [this](int who) {
+                const size_t w = size_t(who);
+                return w < characters_.size() ? characters_[w] : std::string(stage_select::kCharacters[w]);
+            };
+            note = name(s.player) + " - " + (s.solo() ? std::string("ALONE") : name(s.combi)) + " - " +
+                   std::to_string(s.rings()) + (s.rings() == 1 ? " CHAOS RING" : " CHAOS RINGS");
+        }
+        // The tour starts stages, which would split two linked games.
+        if (netplay) note = "not during netplay";
+        Item it{"SLOT " + std::to_string(i + 1),
+                [f, i] { return f->slots[i].used ? zone_tour::stop_label(f->slots[i].stop) : std::string("NEW"); },
+                [this, f, i, netplay](int step) {
+                    if (step != 0 || netplay) return;
+                    tour_slot_ = i;
+                    if (f->slots[i].used && f->slots[i].finished()) show_tour_route(i, zone_tour::Event::None);
+                    else set_page(Page::TourSlot);
+                },
+                note};
+        it.pressed = true;
+        items_.push_back(std::move(it));
+    }
+    for (int i = 0; f && i < zone_tour::kSlotCount; ++i) {
+        if (!f->slots[i].used) continue;
+        Item del{"DELETE SLOT " + std::to_string(i + 1),
+                 [this, i] { return std::string(confirm_slot_ == i ? "SURE? PRESS AGAIN" : "..."); },
+                 [this, f, i](int step) {
+                     // As RESET AWARDS: confirmed in place.
+                     if (step != 0) return;
+                     if (confirm_slot_ != i) { confirm_slot_ = i; return; }
+                     f->slots[i] = zone_tour::Slot{};
+                     if (hooks_.tour_changed) hooks_.tour_changed();
+                     tour_slot_ = i;
+                     confirm_slot_ = -1;
+                     build_tour();
+                     selected_ = i;  // now a new tour, to start over
+                 },
+                 "to start it over"};
+        del.pressed = true;
+        items_.push_back(std::move(del));
+    }
+    items_.push_back({"BACK", {}, [this](int) { const Page back = return_to_; set_page(back); }});
+}
+
+void Menu::show_tour_stop(const zone_tour::Slot& s) {
+    const zone_tour::Stop& at = zone_tour::kStops[std::clamp(s.stop, 0, zone_tour::kStopCount - 1)];
+    tour_place_ = at.place;
+    // The island's first picture is its opening, in the dark, and the final
+    // battle's is too: the beach and the gates stand in for them.
+    tour_level_ = at.acts > 1 ? at.level : 1;
+    tour_time_ = at.acts > 1 ? s.time : 0;
+}
+
+void Menu::build_tour_slot() {
+    items_.clear();
+    sc_ = Showcase{};
+    zone_tour::File* f = tour_file();
+    tour_draft_ = f ? f->slots[tour_slot_] : zone_tour::Slot{};
+    if (!tour_draft_.used || tour_draft_.finished()) tour_draft_ = zone_tour::Slot{};
+    const bool fresh = !tour_draft_.used;
+    show_tour_stop(tour_draft_);
+    sc_.tour = true;
+    sc_.place = &tour_place_;
+    sc_.level = &tour_level_;
+    sc_.time = &tour_time_;
+    add_character_rows(&tour_draft_.player, &tour_draft_.combi, &tour_draft_.no_partner);
+    add_players_row(&tour_draft_.two_players);
+    sc_.start_row = int(items_.size());
+    items_.push_back({"START", {}, [this](int) {
+        zone_tour::File* file = tour_file();
+        if (!file || (hooks_.netplay_active && hooks_.netplay_active())) return;
+        tour_draft_.used = true;
+        file->slots[tour_slot_] = tour_draft_;
+        if (hooks_.tour_changed) hooks_.tour_changed();
+        const int slot = tour_slot_;
+        close();
+        if (hooks_.start_tour) hooks_.start_tour(slot);
+    }, "kept in the slot after every level"});
+    sc_.back_row = int(items_.size());
+    items_.push_back({"BACK", {}, [this](int) { set_page(Page::Tour); }});
+    // Going on with a tour is one press; a new one picks its characters.
+    if (!fresh) selected_ = sc_.start_row;
+}
+
+void Menu::show_tour_route(int slot, zone_tour::Event how, bool lights_out) {
+    tour_slot_ = std::clamp(slot, 0, zone_tour::kSlotCount - 1);
+    tour_how_ = how;
+    tour_lights_out_ = lights_out;
+    if (zone_tour::File* f = tour_file()) show_tour_stop(f->slots[tour_slot_]);
+    set_page(Page::TourRoute);
+    tour_shown_ms_ = SDL_GetTicks();
+}
+
+void Menu::tour_go_on() {
+    // The buttons still being pressed as the level ended are not an answer.
+    constexpr uint64_t kSettleMs = 500;
+    if (transitions_ && SDL_GetTicks() - tour_shown_ms_ < kSettleMs) return;
+    zone_tour::File* f = tour_file();
+    if (!f || !f->slots[tour_slot_].used || f->slots[tour_slot_].finished()) {
+        set_page(Page::Tour);
+        return;
+    }
+    const int slot = tour_slot_;
+    close();
+    if (hooks_.start_tour) hooks_.start_tour(slot);
+}
+
+bool Menu::shown_stage(stage_select::Request* r) const {
+    if (page_ == Page::TourRoute) {
+        r->place = uint16_t(tour_place_);
+        r->level = uint16_t(tour_level_);
+        r->attime = uint16_t(tour_time_);
+        return true;
+    }
+    if (!is_showcase() || !sc_.place) return false;
+    *r = showcase_request();
+    return true;
 }
 
 // TIME ATTACK: the fields the game's own stage select offers, so the choices
@@ -1642,6 +1789,7 @@ void Menu::build_music() {
 
 void Menu::move(int delta) {
     confirm_reset_ = false;
+    confirm_slot_ = -1;
     if (items_.empty()) return;
     const int n = int(items_.size());
     const int step = delta < 0 ? -1 : 1;
@@ -1729,6 +1877,14 @@ bool Menu::on_key(SDL_Keycode key) {
             break;
         }
     }
+    if (page_ == Page::TourRoute && key != SDLK_ESCAPE) {
+        // Any button: a letter, the arrows, Enter. Not Alt, Shift or a
+        // function key, which may be for the window.
+        if (!(key & SDLK_SCANCODE_MASK) || key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_UP ||
+            key == SDLK_DOWN || key == SDLK_KP_ENTER)
+            tour_go_on();
+        return true;
+    }
     switch (key) {
     case SDLK_ESCAPE:
         back_out();
@@ -1802,6 +1958,10 @@ bool Menu::on_pad(Uint8 button) {
         default:
             break;
         }
+    }
+    if (page_ == Page::TourRoute) {  // any button (the menu button, above, leaves)
+        tour_go_on();
+        return true;
     }
     switch (button) {
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
@@ -1967,6 +2127,8 @@ void Menu::draw(ui::Ui& g, achievements::Tracker& ach) {
         draw_row_page(g, "Left/Right choose  Enter select  Esc close");
     else if (is_showcase())
         draw_showcase(g);
+    else if (page_ == Page::TourRoute)
+        draw_tour_route(g);
     else if (is_list_page(page_))
         draw_options(g);
     else
@@ -2072,8 +2234,8 @@ void Menu::draw_front(ui::Ui& g) {
     // The entries after it, all as wide as the longest.
     // A portrait column is a little closer set, so that a phone holds all of
     // it at LARGE.
-    const float pitch = lp + g.px(portrait ? 12.0f : 16.0f) + extra;
-    const float row_h = lp + g.px(10) + extra * 0.5f;
+    float pitch = lp + g.px(portrait ? 12.0f : 16.0f) + extra;
+    float row_h = lp + g.px(10) + extra * 0.5f;
     const float nlean = row_h * 0.4f;
     float nw = 0;
     for (const Item& it : items_) nw = std::max(nw, g.text_width(Font::Pixel, it.label));
@@ -2082,6 +2244,14 @@ void Menu::draw_front(ui::Ui& g) {
     const float gap = g.px(6) + extra * 0.5f;
     float list_y = plaque.y + plaque.h + gap;
     if (portrait) list_y = std::max(list_y, picture_rect(g).y + picture_rect(g).h + gap);
+    if (portrait) {
+        // A little closer still where that is what it takes to show them all.
+        const float all = (bottom - list_y) / float(n) - 0.01f;
+        if (all < pitch && all >= lp + g.px(8) + extra) {
+            pitch = all;
+            row_h = std::min(row_h, pitch - g.px(2));
+        }
+    }
     const int room = int(std::max(0.0f, bottom - list_y) / pitch);
     auto entry = [&](int i, float slot_y, uint8_t a, bool here) {
         const SDL_FRect slot{cx - nw * 0.5f, slot_y, nw, pitch};
@@ -2263,6 +2433,7 @@ void Menu::draw_options(ui::Ui& g) {
     const float pad = narrow ? g.px(28) : g.px(34);
     const char* heading = page_ == Page::TimeAttack ? "TIME ATTACK"
                         : page_ == Page::LevelSelect ? "LEVEL SELECT"
+                        : page_ == Page::Tour ? "ZONE TOUR"
                         : page_ == Page::Cheats ? "CHEATS"
                         : page_ == Page::Video ? "VIDEO"
                         : page_ == Page::Sound ? "SOUND"
@@ -2381,6 +2552,7 @@ void Menu::draw_options(ui::Ui& g) {
     const char* hint = page_ == Page::Keys || page_ == Page::StateKeys
                            ? "Up/Down choose  Enter rebind  Esc back"
                        : page_ == Page::Mods ? "Up/Down choose  Left/Right on/off  Enter details"
+                       : page_ == Page::Tour ? "Up/Down choose  Enter select  Esc back"
                        : page_ == Page::Music ? "Up/Down choose  Enter play  Esc back"
                                              : "Up/Down choose  Left/Right change  Esc back";
     const float hint_room = column - marker_w - g.px(12);
@@ -2709,7 +2881,7 @@ void Menu::draw_showcase(ui::Ui& g) {
     const float back_w = g.text_width(Font::Pixel, back_label) + g.px(28);
     const float back_h = std::min(head_h, lh_p + g.px(14) + g.px(2.0f * float(zoom)));
     const SDL_FRect back_r{W - M - back_w, head_y + (head_h - back_h) * 0.5f, back_w, back_h};
-    const char* title = s.timed ? "TIME ATTACK" : "LEVEL SELECT";
+    const char* title = s.timed ? "TIME ATTACK" : s.tour ? "ZONE TOUR" : "LEVEL SELECT";
     // The large letters, or the smaller ones on a narrow window at a larger
     // MENU SIZE rather than cut short.
     // (The banner it is on takes its lean twice and some room besides.)
@@ -2768,8 +2940,14 @@ void Menu::draw_showcase(ui::Ui& g) {
         std::vector<std::function<void()>> set;
         int current = -1;
     };
-    std::vector<int> levels = showcase_levels();
+    // ZONE TOUR's act and time of day are the road's: shown, not picked.
+    std::vector<int> levels = s.tour ? std::vector<int>{} : showcase_levels();
     Choices act{s.level_row, act_caption, {}, {}, -1};
+    if (s.tour) {
+        const zone_tour::Stop& at = zone_tour::kStops[std::clamp(tour_draft_.stop, 0, zone_tour::kStopCount - 1)];
+        for (int i = 1; i <= at.acts; ++i) act.labels.push_back(std::to_string(i));
+        act.current = at.act - 1;
+    }
     for (size_t i = 0; i < levels.size(); ++i) {
         const int l = levels[i];
         act.labels.push_back(showcase_level_label(l));
@@ -2781,7 +2959,7 @@ void Menu::draw_showcase(ui::Ui& g) {
     for (int i = 0; i < stage_select::kTimeCount; ++i) {
         times.labels.push_back(stage_select::kTimes[i]);
         int* t = s.time;
-        times.set.push_back([t, i] { *t = i * 2; });
+        if (!s.tour) times.set.push_back([t, i] { *t = i * 2; });
     }
     Choices players{s.players_row, "PLAYERS", {"1 PLAYER", "2 PLAYERS"}, {}, *s.two_players ? 1 : 0};
     {
@@ -2889,7 +3067,7 @@ void Menu::draw_showcase(ui::Ui& g) {
     // --- Where everything goes. -----------------------------------------
     // Each piece in its column's own coordinates (y from the column's top);
     // the columns scroll on their own when taller than the window.
-    const std::string place_name = stage_select::kPlaces[std::clamp(*s.place, 0, stage_select::kPlaceCount - 1)].name;
+    const std::string place_name = s.tour ? zone_tour::zone_name(*s.place) : stage_select::kPlaces[std::clamp(*s.place, 0, stage_select::kPlaceCount - 1)].name;
     bool band_below = false;
     Font below_font = Font::Pixel;
     SDL_FRect pic_box{};
@@ -3275,10 +3453,10 @@ void Menu::draw_showcase(ui::Ui& g) {
                 const float ay = band.y + (band_h - lh_p) * 0.5f;
                 const float lx = band.x + g.px(14);
                 const float room = std::max(g.px(20), band.w - g.px(28) - (aw + g.px(14)) * 2);
-                g.text(Font::Pixel, lx, ay, "<", sel ? acc : ui::theme::text_dim);
+                if (s.place_row >= 0) g.text(Font::Pixel, lx, ay, "<", sel ? acc : ui::theme::text_dim);
                 const float nw = g.text_fit(nf, lx + aw + g.px(14), ny, room, name, ui::theme::text);
                 const float rx = lx + aw + g.px(14) + nw + g.px(14);
-                g.text(Font::Pixel, rx, ay, ">", sel ? acc : ui::theme::text_dim);
+                if (s.place_row >= 0) g.text(Font::Pixel, rx, ay, ">", sel ? acc : ui::theme::text_dim);
                 const float hw = std::max(g.px(44), aw + g.px(28));
                 const int row = s.place_row;
                 add_hit({band.x, band.y, std::max(hw, lx + aw + g.px(8) - band.x), band.h}, row, step_tap(row, -1));
@@ -3324,6 +3502,19 @@ void Menu::draw_showcase(ui::Ui& g) {
                         add_hit(cr, s.ghost_row, ghosts.set[i]);
                     }
                     add_hit(gr, s.ghost_row);
+                } else if (s.tour) {
+                    // The slot, and what the choices come to.
+                    g.rect(r, ui::theme::background.alpha(150), g.px(6));
+                    g.outline(r, ui::theme::outline, g.px(6), g.px(1.5f));
+                    const int won = tour_draft_.rings();
+                    g.text_fit(Font::Pixel, r.x + rp + mark, r.y + rp, r.w - rp * 2 - mark,
+                               "SLOT " + std::to_string(tour_slot_ + 1) + " - " + std::to_string(won) +
+                                   (won == 1 ? " CHAOS RING" : " CHAOS RINGS"), acc);
+                    g.text_fit(Font::Small, r.x + rp + mark, r.y + rp + lh_p + g.px(4), r.w - rp * 2 - mark,
+                               showcase_no_partner()                  ? "No partner: played as PARTNER SOLO, no awards."
+                               : tour_draft_.stop == 0 ? "Knuckles and Espio play the island."
+                                                       : "Kept after every level.",
+                               ui::theme::text_dim);
                 } else {
                     // LEVEL SELECT keeps nothing: it says so where the
                     // records would be.
@@ -3377,6 +3568,252 @@ void Menu::draw_showcase(ui::Ui& g) {
             hits_.insert(hits_.begin() + std::ptrdiff_t(first_hit), Hit{m, kScrollDown});
         }
     }
+}
+
+// ZONE TOUR's route screen (issue #160), in the awards' shapes
+// (award_art.h): the road from the island to WORLD ENTRANCE with a medallion
+// for each zone, gold once it is done, and a ring over the one that comes
+// next; below it (after it on a portrait screen) that stop's picture, name,
+// act and time of day, and the Chaos Rings won.
+void Menu::draw_tour_route(ui::Ui& g) {
+    namespace art = award_art;
+    namespace col = award_art::color;
+    using ui::Font;
+    const zone_tour::File* f = tour_file();
+    const zone_tour::Slot slot = f ? f->slots[tour_slot_] : zone_tour::Slot{};
+    const bool done = slot.finished();
+    const int here = zone_tour::zone_of(slot.stop);
+    const float W = g.width(), H = g.height();
+    const bool portrait = H > W;
+    const float M = std::clamp(W * 0.03f, g.px(6), g.px(24));
+    const float lh_p = g.line_height(Font::Pixel), lh_b = g.line_height(Font::PixelBig);
+    const float edge = std::max(2.0f, std::round(g.px(3)));
+    fill(g, {0, 0, W, H}, ui::theme::background.alpha(238), 205);
+
+    // LEAVE, for a finger, which has no Escape; a tap anywhere else goes on.
+    // An X where the page's name needs the room.
+    auto head_need = [&](Font f) { return g.text_width(f, "ZONE TOUR") + (g.line_height(f) + g.px(18)) * 0.9f + g.px(50); };
+    std::string leave_label = "LEAVE";
+    if (W - M * 2 - g.text_width(Font::Pixel, leave_label) - g.px(40) < head_need(Font::Pixel)) leave_label = "X";
+    const float lw = g.text_width(Font::Pixel, leave_label) + g.px(28), lh = lh_p + g.px(14);
+    const SDL_FRect leave{W - M - lw, M, lw, lh};
+    g.rect(leave, ui::theme::background.alpha(160), g.px(4));
+    g.outline(leave, ui::theme::outline_strong, g.px(4), g.px(2));
+    g.text(Font::Pixel, leave.x + g.px(14), leave.y + (lh - lh_p) * 0.5f, leave_label, ui::theme::text_dim);
+    hits_.push_back({leave, -1, 0, 0, [this] { set_page(Page::Tour); }});
+    hits_.push_back({{0, 0, W, H}, -1, 0, 0, [this] { tour_go_on(); }});
+
+    const float head_room = leave.x - M - g.px(12);
+    const SDL_FRect head = art::heading(g, M, M, head_need(Font::PixelBig) <= head_room ? Font::PixelBig : Font::Pixel,
+                                        "ZONE TOUR", head_room);
+
+    // How the last stop went.
+    std::string how;
+    switch (tour_how_) {
+    case zone_tour::Event::Cleared: how = zone_tour::stop_label(slot.stop - 1) + " CLEAR!"; break;
+    case zone_tour::Event::Again: how = tour_lights_out_ ? "THE LIGHTS ARE STILL OUT" : "TRY AGAIN!"; break;
+    case zone_tour::Event::Finished: case zone_tour::Event::Over: how = "THE TOUR IS COMPLETE!"; break;
+    case zone_tour::Event::None: break;
+    }
+    float y = std::max(head.y + head.h, leave.y + leave.h) + g.px(14);
+    if (!how.empty()) {
+        g.tint_game_font(true);
+        const float w = std::min(g.text_width(Font::Pixel, how), W - M * 2);
+        g.text_fit(Font::Pixel, (W - w) * 0.5f, y, W - M * 2, how, ui::theme::highlight);
+        g.tint_game_font(false);
+    }
+    y += lh_p + g.px(8);
+
+    // Small letters at the largest scale that takes a line no wider than room.
+    auto small_scale = [&](const std::string& t, float room) {
+        int k = g.small_game_scale();
+        for (;; --k) {
+            g.cap_small_game_scale(k);
+            if (k <= 1 || g.text_width(Font::PixelSmall, t) <= room) break;
+        }
+        g.cap_small_game_scale(0);
+        return k;
+    };
+    const char* hint = "Any button goes on  Esc leave";
+    g.cap_small_game_scale(small_scale(hint, W - M * 2));
+    const float hint_h = g.line_height(kHintFont) + g.px(12);
+    const float hw = std::min(g.text_width(kHintFont, hint), W - M * 2);
+    g.text_fit(kHintFont, (W - hw) * 0.5f, H - hint_h, W - M * 2, hint, faint());
+    g.cap_small_game_scale(0);
+    const float bottom = H - hint_h - g.px(8);
+
+    // The panel of what comes next, and the road in what is left: both in
+    // full, or (a larger MENU SIZE on a small screen) a shorter panel, and
+    // then a road without its names.
+    const int n = zone_tour::kZoneCount;
+    // A zone's name on two lines, "BOTANIC" over "BASE".
+    auto halves = [](int zone) {
+        const std::string name = zone_tour::zone_name(zone_tour::kZones[zone]);
+        const size_t sp = name.find(' ');
+        return std::pair<std::string, std::string>(name.substr(0, sp), sp == std::string::npos ? "" : name.substr(sp + 1));
+    };
+    const float pip = g.px(5);
+    const float pitch_x = (W - M * 2) / float(n);
+    Font label = Font::Pixel;
+    int label_scale = 0;
+    bool labels_fit = true;
+    if (portrait) {
+        for (int i = 0; i < n; ++i)
+            if (g.text_width(Font::Pixel, zone_tour::zone_name(zone_tour::kZones[i])) > W - M * 2 - g.px(150))
+                labels_fit = false;
+    } else {
+        for (int i = 0; i < n; ++i)
+            for (const std::string& w : {halves(i).first, halves(i).second})
+                if (g.text_width(Font::Pixel, w) > pitch_x - g.px(6)) label = Font::PixelSmall;
+        if (label == Font::PixelSmall) {
+            label_scale = g.small_game_scale();
+            for (int i = 0; i < n; ++i)
+                for (const std::string& w : {halves(i).first, halves(i).second})
+                    label_scale = std::min(label_scale, small_scale(w, pitch_x - g.px(6)));
+        }
+    }
+    g.cap_small_game_scale(label_scale);
+    const float label_h = label == Font::PixelSmall && g.uses_game_font(label, "WORLD") ? g.letter_height(label) + g.px(4)
+                                                                                         : g.line_height(label);
+    if (!portrait)
+        for (int i = 0; i < n; ++i)
+            for (const std::string& w : {halves(i).first, halves(i).second})
+                labels_fit = labels_fit && g.text_width(label, w) <= pitch_x;
+    g.cap_small_game_scale(0);
+    const float names_h = label_h * 2 + pip * 2 + g.px(14);
+    const float named_road = portrait ? (lh_p + pip * 2 + g.px(10)) * float(n) : names_h + g.px(16) * 3.2f;
+    const float pad = g.px(10), gap = g.px(12);
+    const float ring_r = std::min(g.px(15), (W - M * 2 - pad * 2) / 16.0f);
+    const float full_words = lh_p + g.px(8) + lh_b + g.px(8) + lh_p + g.px(12) + ring_r * 2;
+    const float short_words = lh_p + g.px(4) + lh_p + g.px(6) + ring_r * 2;
+    const float space = bottom - y;
+    const bool names = labels_fit && short_words + pad * 2 + gap + named_road <= space;
+    const bool compact = full_words + pad * 2 + gap + (names ? named_road : g.px(90)) > space;
+    const float words_h = compact ? short_words : full_words;
+    const float panel_h = words_h + pad * 2;
+    const SDL_FRect panel{portrait ? M : std::max(M, W * 0.5f - g.px(400)), bottom - panel_h,
+                          portrait ? W - M * 2 : std::min(W - M * 2, g.px(800)), panel_h};
+    const SDL_FRect road{M, y, W - M * 2, std::max(g.px(20), panel.y - gap - y)};
+
+    std::vector<SDL_FPoint> at;
+    float r;
+    const bool column = portrait && names;
+    if (column) {
+        // Down the screen, swinging from side to side, the names beside.
+        const float pitch = road.h / float(n);
+        r = std::min(pitch * 0.36f, g.px(26));
+        for (int i = 0; i < n; ++i)
+            at.push_back({road.x + r * 2.2f + (i % 2 ? r * 1.2f : 0.0f), road.y + pitch * (float(i) + 0.5f)});
+    } else {
+        // Across it, up and down, the names under.
+        const float words = names ? names_h : pip * 2 + g.px(10);
+        const float swing = std::min(g.px(34), std::max(0.0f, road.h - words) * 0.2f);
+        r = std::min({(road.h - words - swing) * 0.31f, g.px(46), pitch_x * 0.36f});
+        r = std::max(r, g.px(6));
+        const float need = r * 3.2f + swing + words;
+        const float top = road.y + std::max(0.0f, road.h - need) * 0.5f + r * 2.2f;
+        for (int i = 0; i < n; ++i) at.push_back({road.x + pitch_x * (float(i) + 0.5f), top + (i % 2 ? 0.0f : swing)});
+    }
+    const float strip_w = std::min(g.px(5), r * 0.16f), dot = std::min(pip, r * 0.3f);
+    for (int i = 0; i + 1 < n; ++i) {
+        const SDL_FPoint a = at[size_t(i)], b = at[size_t(i) + 1];
+        const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+        auto strip = [&](float half, ui::Color c) {
+            const float nx = -dy / len * half, ny = dx / len * half;
+            const SDL_FPoint q[4] = {{a.x + nx, a.y + ny}, {b.x + nx, b.y + ny}, {b.x - nx, b.y - ny}, {a.x - nx, a.y - ny}};
+            g.poly(q, 4, c);
+        };
+        strip(strip_w + edge, col::ink);
+        strip(strip_w, i < here ? col::gold : col::locked);
+    }
+    for (int i = 0; i < n; ++i) {
+        const SDL_FPoint c = at[size_t(i)];
+        const bool next = i == here;
+        const float halo = std::min(edge * 2.5f, r * 0.25f);
+        if (next) g.ellipse(c.x, c.y, r + halo, r + halo, col::magenta);
+        art::emblem(g, c.x, c.y, r, i == n - 1 ? "boss" : "place", i < here, 0, 0);
+        const auto words = halves(i);
+        const ui::Color tc = next ? ui::theme::text : i < here ? ui::theme::text_dim : ui::theme::text_faint;
+        // A dot for each act, gold once it is cleared.
+        int acts = 0, cleared = 0;
+        for (int s = 0; s < zone_tour::kStopCount; ++s)
+            if (zone_tour::zone_of(s) == i) { ++acts; cleared += s < slot.stop; }
+        auto pips = [&](float x, float py) {
+            for (int k = 0; k < acts; ++k) {
+                const float px = x + (dot * 2 + g.px(6)) * float(k) + dot;
+                g.ellipse(px, py, dot + edge * 0.6f, dot + edge * 0.6f, col::ink);
+                g.ellipse(px, py, dot, dot, k < cleared ? col::gold : col::locked);
+            }
+        };
+        const float pips_w = (dot * 2 + g.px(6)) * float(acts) - g.px(6);
+        if (column) {
+            const float tx = road.x + r * 5.0f;
+            const std::string name = words.first + " " + words.second;
+            const float room = road.x + road.w - tx;
+            g.text_fit(Font::Pixel, tx, c.y - lh_p * 0.5f - pip, room, name, tc);
+            pips(tx, c.y + lh_p * 0.5f + pip * 0.6f);
+            if (next) art::ring(g, road.x + r * 0.6f, c.y, r * 0.55f, anim_ * 0.12f);
+        } else {
+            float ty = c.y + r + halo + g.px(6);
+            if (names) {
+                g.cap_small_game_scale(label_scale);
+                for (const std::string& w : {words.first, words.second}) {
+                    g.text(label, c.x - g.text_width(label, w) * 0.5f, ty, w, tc);
+                    ty += label_h;
+                }
+                g.cap_small_game_scale(0);
+            }
+            pips(c.x - pips_w * 0.5f, ty + pip + g.px(4));
+            if (next) art::ring(g, c.x, c.y - r * 1.75f + std::sin(anim_ * 3.0f) * g.px(2), r * 0.5f, anim_ * 0.12f);
+        }
+    }
+
+    // What comes next.
+    g.rect(panel, ui::theme::background.alpha(190), g.px(6));
+    g.outline(panel, accent(), g.px(6), g.px(2));
+    float x = panel.x + pad;
+    const float pic_h = panel.h - pad * 2, pic_w = pic_h * 320.0f / 224.0f;
+    const float words_w = std::max({g.text_width(Font::Pixel, "WORLD ENTRANCE"),
+                                    g.text_width(Font::Pixel, "ACT 1/2 - MORNING"),
+                                    (ring_r * 2 + g.px(8)) * float(zone_tour::kAllRings)});
+    if (pic_w + g.px(16) + words_w <= panel.w - pad * 2) {
+        const SDL_FRect pr{x, panel.y + pad, pic_w, pic_h};
+        stage_select::Request req;
+        shown_stage(&req);
+        float tw = 0, th = 0;
+        int state = kPictureNone;
+        SDL_Texture* tex = hooks_.stage_picture ? hooks_.stage_picture(req, &tw, &th, &state) : nullptr;
+        g.rect(pr, ui::theme::surface);
+        if (tex && tw > 0 && th > 0) g.image_cover(tex, tw, th, pr);
+        g.outline(pr, ui::theme::outline_strong, 0, g.px(2));
+        x += pic_w + g.px(16);
+    }
+    const float room = panel.x + panel.w - pad - x;
+    const zone_tour::Stop& stop = zone_tour::kStops[std::clamp(slot.stop, 0, zone_tour::kStopCount - 1)];
+    float ty = panel.y + pad;
+    const std::string name = done ? "TOUR COMPLETE" : zone_tour::zone_name(stop.place);
+    if (compact) {
+        g.text_fit(Font::Pixel, x, ty, room, name, ui::theme::text);
+        ty += lh_p + g.px(4);
+    } else {
+        g.text_fit(Font::Pixel, x, ty, room, done ? "SLOT " + std::to_string(tour_slot_ + 1) : std::string("NEXT"),
+                   accent());
+        ty += lh_p + g.px(8);
+        const Font nf = g.text_width(Font::PixelBig, name) <= room ? Font::PixelBig : Font::Pixel;
+        g.text_fit(nf, x, ty + (lh_b - g.line_height(nf)) * 0.5f, room, name, ui::theme::text);
+        ty += lh_b + g.px(8);
+    }
+    const std::string line =
+        done ? (slot.rings() == zone_tour::kAllRings ? "ALL CHAOS RINGS FOUND" : "CHAOS RINGS FOUND")
+        : stop.place == zone_tour::kWorldEntrance ? "THE FINAL BATTLE"
+        : stop.acts > 1 ? "ACT " + std::to_string(stop.act) + "/" + std::to_string(stop.acts) + " - " +
+                              stage_select::kTimes[(slot.time >> 1) & 3]
+                        : std::string("WHERE IT BEGINS");
+    g.text_fit(Font::Pixel, x, ty, room, line, ui::theme::text_dim);
+    ty += lh_p + (compact ? g.px(6) : g.px(12));
+    for (int i = 0; i < zone_tour::kAllRings; ++i)
+        art::emblem(g, x + ring_r + float(i) * (ring_r * 2 + g.px(8)), ty + ring_r, ring_r, "chaos", i < slot.rings(), 0,
+                    unsigned(i));
 }
 
 // AWARDS (issue #3): in the manner of the game's own screens rather than a

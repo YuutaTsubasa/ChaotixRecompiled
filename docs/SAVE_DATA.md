@@ -35,7 +35,7 @@ directory that are progress:
 
 | Folder | What |
 |---|---|
-| `SaveData/` | the cartridge save (the game's DATA slots), awards earned, the last run's input |
+| `SaveData/` | the cartridge save (the game's DATA slots), ZONE TOUR's slots, awards earned, the last run's input |
 | `States/` | save states |
 | `Ghosts/` | TIME ATTACK ghosts |
 | `Splits/` | speedrun best splits |
