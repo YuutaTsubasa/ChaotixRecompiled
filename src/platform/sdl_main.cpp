@@ -233,7 +233,7 @@ struct App {
     zone_tour::File tour_slots;
     std::string tour_path;
     zone_tour::Session tour;
-    // --poke FRAME:ADDR:BYTE, for testing, as chaotix_headless has it: once,
+    // --poke FRAME:ADDR:BYTE, for autotests, as chaotix_headless has it: once,
     // before the first frame from FRAME on (hexadecimal but for FRAME).
     struct Poke { uint64_t frame; uint32_t addr; uint8_t value; bool done = false; };
     std::vector<Poke> pokes;
@@ -1230,9 +1230,7 @@ bool read_through_sdl(const std::string& path, std::vector<uint8_t>& bytes, std:
     return ok;
 }
 
-// The game starts again from the beginning, as when the app is opened, so
-// that it reads the DATA save just imported: what the game has read from the
-// cartridge is in its own memory, which no file change reaches.
+// ZONE TOUR's slots, read at the start and after an import.
 void load_tour(App& app) {
     if (app.tour_path.empty()) return;
     const zone_tour::Loaded how = zone_tour::load(app.tour_path, app.tour_slots);
@@ -1249,6 +1247,9 @@ void keep_tour(App& app) {
     notice(app, "ZONE TOUR", "SLOT NOT SAVED", "The file could not be written.");
 }
 
+// The game starts again from the beginning, as when the app is opened, so
+// that it reads the DATA save just imported: what the game has read from the
+// cartridge is in its own memory, which no file change reaches.
 void restart_with_imported_saves(App& app) {
     if (app.handed_over) return_to_title(app);  // ends TIME ATTACK, LEVEL SELECT, ghosts
     app.m->reset();
@@ -3651,7 +3652,7 @@ int main(int argc, char** argv) {
             app.recorded.push_back(uint32_t(uint16_t(buttons | scripted)) | uint32_t(raw2) << 16);
             app.m->input.pad[1] = raw2;
             for (App::Poke& p : app.pokes) {
-                if (p.done || app.m->frame_count < p.frame) continue;
+                if (!autotest || p.done || app.m->frame_count < p.frame) continue;
                 p.done = true;
                 app.m->wram[p.addr] = p.value;
             }
