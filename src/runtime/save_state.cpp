@@ -98,6 +98,8 @@ template <class A> void transfer(A& a, Machine& m, unsigned flags) {
     a(m.special_shift); a(m.cull_shift); a(m.plane_fill_clamped);
     a(m.stage_request.place); a(m.stage_request.level); a(m.stage_request.attime);
     a(m.stage_request.player); a(m.stage_request.combi); a(m.stage_request.two_players);
+    a(m.stage_request.story); a(m.stage_request.chaos); a(m.stage_request.score);  // ZONE TOUR (format 4)
+    a(m.stage_request.new_game);
     a(m.stage_pending);
     a(m.tether_called);  // runtime/tether.h (format 2)
     a(m.chaos_forms); a(m.chaos_jump_prev); a(m.chaos_drain); a(m.chaos_last_tick);  // runtime/chaos_forms.h (format 3)

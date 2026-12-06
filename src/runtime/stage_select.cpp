@@ -34,12 +34,52 @@ enum : uint32_t {
     kSpecialLevel = 0xE01A,
     kSpecialPlayer = 0xE048,
     kSaveSlot = 0xE01C,    // DATA slot the level end saves to; -1 is NO SAVE
+    kProgress = 0xDFFE,    // one byte per attraction: the level it is up to
+    kScore = 0xE00A,       // long
+    kClock = 0xE010,
+    kPlayTime = 0xE016,    // long
+    kTraining = 0xFCC0,    // byte: DATA LOAD is for TRAINING ($8BE5E2 clears it)
+    kIntroScene = 0xFDE2,  // which scene of INTRODUCTION mode 0x58 starts
 };
 
 constexpr uint16_t kModeLevel = 0x18;
 constexpr uint16_t kModeSpecial = 0x20;
 constexpr uint16_t kModeUnused = 0x28;
 constexpr uint16_t kModeBonus = 0x50;
+constexpr uint16_t kModeIntro = 0x58;
+
+void wr32(Machine& m, uint32_t off, uint32_t v) {
+    wr16(m, off, uint16_t(v >> 16));
+    wr16(m, off + 2, uint16_t(v));
+}
+
+// Every attraction's progress as a new game has it.
+void fresh_progress(Machine& m) {
+    for (uint32_t i = 0; i < 5; ++i) m.wram[kProgress + i] = 1;
+}
+
+// $8BEF6C transcribed (START on an empty slot, or on NO SAVE, in DATA LOAD),
+// less the sound it plays. $8BE6F8 clears the scene number when DATA LOAD
+// opens, and the title screen the scene flag, which the stage select sets.
+void new_game(Machine& m, bool two_players) {
+    wr16(m, kSaveSlot, 0xFFFF);
+    wr16(m, kSceneFlag, 0);
+    wr16(m, kSceneStep, 0);
+    wr16(m, kIntroScene, 0);
+    m.wram[kTraining] = 0;
+    fresh_progress(m);
+    wr32(m, kScore, 0);
+    wr16(m, kSpecialLevel, 0);
+    wr16(m, kAtTime, 0);
+    wr32(m, kPlayTime, 0);
+    wr16(m, kRings, 0);
+    wr16(m, kClock, 0);
+    wr16(m, kPlayer, uint16_t(kKnuckles << 2));
+    wr16(m, kCombi, uint16_t(kEspio << 2));
+    m.wram[kPlayers] = 0;
+    m.wram[kPadOffset] = two_players ? 0x10 : 0xFE;
+    wr16(m, kMode, kModeIntro);
+}
 
 } // namespace
 
@@ -119,6 +159,10 @@ bool valid(const Request& r) {
 }
 
 void apply(Machine& m, const Request& r) {
+    if (r.new_game) {
+        new_game(m, r.two_players);
+        return;
+    }
     // The stage select's own set-up ($8F6FD8) makes the run NO SAVE before
     // anything is chosen. Skipping it left the slot at the 0 the title
     // screen has, which is DATA 1: the end of every level reached this way
@@ -165,6 +209,12 @@ void apply(Machine& m, const Request& r) {
         wr16(m, 0xE000, 0x0606);
         wr16(m, 0xE002, 0x0600);
         wr16(m, kLevel, 0);
+    }
+    if (r.story) {
+        fresh_progress(m);
+        if (r.place < 5) m.wram[kProgress + r.place] = uint8_t(r.level);
+        wr16(m, kSpecialLevel, r.chaos);
+        wr32(m, kScore, r.score);
     }
     wr16(m, kMode, kModeLevel);
 }

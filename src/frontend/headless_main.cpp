@@ -11,6 +11,7 @@
 //                    [--lobby-partner ID|none] [--lobby-time 0-3]   (issue #44, runtime/lobby.h)
 //                    [--tether-strength weak|normal|strong] [--tether-partner normal|follow|solo]
 //                    [--tether-at FRAME:STRENGTH:PARTNER]   (issue #43, runtime/tether.h)
+//                    [--zone-tour STOP[:TIME:PLAYER:PARTNER:CHAOS[:none]]]   (issue #160, frontend/zone_tour.h)
 //                    [--hold-title FROM:TO]   (the front end's hold, issue #3, runtime/title_hold.h)
 //                    [--mods-dir DIR [--mods-order A,B] [--mods-disable C] [--mods-no-loose]]
 //                                 (mod packs as the app loads them, issue #42, runtime/mod_packs.h)
@@ -49,6 +50,7 @@
 #include "frontend/jukebox.h"
 #include "frontend/time_attack.h"
 #include "frontend/level_select.h"
+#include "frontend/zone_tour.h"
 #include "frontend/input_display.h"
 #include "frontend/livesplit.h"
 #include "frontend/netplay_headless.h"
@@ -512,6 +514,14 @@ int main(int argc, char** argv) {
     // the session is followed as the frontend follows it, and where it
     // reaches and ends is printed.
     bool level_select_on = false;
+    // --zone-tour: the tour from a stop on, as the front end plays it. The
+    // title screen is kept when a stop is asked for and put back when it is
+    // over (with the frame count going on), for the next one.
+    bool tour_on = false;
+    zone_tour::Slot tour_slot;
+    zone_tour::Session tour;
+    std::unique_ptr<Machine> tour_title, tour_title_ref;
+    bool tour_title_back = false;
     level_select::Session ls;
     // --level-select-none: and with PARTNER NONE (issue #55), so each session
     // plays with the ring tether's PARTNER SOLO, as the app does it.
@@ -897,6 +907,17 @@ int main(int argc, char** argv) {
                         tether_events[lf] = {lp, lt};
                         continue;
                     }
+                    unsigned chaos = 0, score = 0;
+                    if (std::sscanf(line, "tour %llu %d %u %u", &lf, &lp, &chaos, &score) == 4) {
+                        // ZONE TOUR's side of the stage line for that frame,
+                        // which comes after it.
+                        stage_select::Request& r = replay_stages[lf].request;
+                        r.new_game = lp == 1;
+                        r.story = lp == 0;
+                        r.chaos = uint16_t(chaos);
+                        r.score = score;
+                        continue;
+                    }
                     if (std::sscanf(line, "title_hold %llu %d", &lf, &lp) == 2) {
                         title_hold_events[lf] = lp != 0;
                         continue;
@@ -907,7 +928,7 @@ int main(int argc, char** argv) {
                 int two = 0, wd = 0, wdb = 0, six = 0;
                 if (std::sscanf(line, "stage %llu %u %u %u %u %u %d %d %d %d", &fr, &pl, &lv, &at,
                                 &py, &cb, &two, &wd, &wdb, &six) >= 7) {
-                    ReplayStage q;
+                    ReplayStage q = replay_stages[fr];
                     q.request.place = uint16_t(pl);
                     q.request.level = uint16_t(lv);
                     q.request.attime = uint16_t(at);
@@ -927,6 +948,20 @@ int main(int argc, char** argv) {
             std::fclose(rf);
             std::printf("replay: %zu frames, %zu stage requests\n", replay.size(),
                         replay_stages.size());
+        }
+        else if (a == "--zone-tour") {
+            auto parts = split(next(), ':');
+            auto num = [&](size_t i, int otherwise) { return parts.size() > i ? std::atoi(parts[i].c_str()) : otherwise; };
+            tour_slot.used = true;
+            tour_slot.stop = num(0, 0);
+            tour_slot.time = num(1, 0);
+            tour_slot.player = num(2, stage_select::kKnuckles);
+            tour_slot.combi = num(3, stage_select::kEspio);
+            tour_slot.chaos = num(4, 0);
+            tour_slot.no_partner = parts.size() > 5 && parts[5] == "none";
+            if (!zone_tour::valid(tour_slot) || tour_slot.finished()) { std::fprintf(stderr, "bad --zone-tour\n"); return 2; }
+            tour_on = stage_set = true;
+            stage_frame = 300;
         }
         else if (a == "--level-select") level_select_on = true;
         else if (a == "--level-select-none") level_select_on = ls_solo = true;
@@ -1276,7 +1311,7 @@ int main(int argc, char** argv) {
     };
     set_tether(tether_strength, tether_partner);
     auto partner_in_force = [&](uint64_t frame) {
-        const bool picked_none = ls.solo_now() || (!ls.running && m->lobby_partner == lobby::kPartnerNone);
+        const bool picked_none = ls.solo_now() || tour.solo_now() || (!ls.running && m->lobby_partner == lobby::kPartnerNone);
         const int want = int(tether::partner_in_force(gameplay_partner, false, picked_none));
         if (want == m->tether_partner) return;
         for (Machine* x : {m.get(), ref.get(), nat.get()})
@@ -1397,7 +1432,35 @@ int main(int argc, char** argv) {
         uint16_t btn = 0;
         for (const auto& p : presses)
             if (f >= p.frame && f < p.frame + p.duration) btn |= p.buttons;
+        if (tour_title_back) {
+            tour_title_back = false;
+            // As the front end puts the title screen back
+            // (return_to_title in platform/sdl_main.cpp).
+            auto put_back = [](Machine& to, const Machine& title) {
+                const std::vector<uint8_t> sram(to.sram, to.sram + sizeof to.sram);
+                const uint64_t frame = to.frame_count;
+                const uint32_t epoch = to.sdram_code_epoch;
+                const uint32_t cache[2] = {to.cache_code_epoch[0], to.cache_code_epoch[1]};
+                to = title;
+                std::copy(sram.begin(), sram.end(), to.sram);
+                to.frame_count = frame;
+                to.sdram_code_epoch = std::max(epoch, to.sdram_code_epoch) + 1;
+                for (int c = 0; c < 2; ++c) to.cache_code_epoch[c] = std::max(cache[c], to.cache_code_epoch[c]) + 1;
+                to.remap_m68k();
+                to.remap_sh2();
+            };
+            put_back(*m, *tour_title);
+            if (ref && tour_title_ref) put_back(*ref, *tour_title_ref);
+        }
         if (stage_set && f == stage_frame) {
+            if (tour_on) {
+                stage = zone_tour::request(tour_slot);
+                tour_title = std::make_unique<Machine>(*m);
+                if (ref) tour_title_ref = std::make_unique<Machine>(*ref);
+                tour.begin(0, tour_slot);
+                std::printf("zone tour: %s asked for at frame %llu\n", zone_tour::stop_label(tour_slot.stop).c_str(),
+                            (unsigned long long)f);
+            }
             // Both machines, so lockstep still compares like with like.
             m->stage_request = stage;
             m->stage_pending = true;
@@ -1642,6 +1705,33 @@ int main(int argc, char** argv) {
                 std::printf("level select: reached scene %04X:%04X:%04X at frame %llu, save slot %04X\n",
                             unsigned(ls.scene >> 32), unsigned((ls.scene >> 16) & 0xFFFF), unsigned(ls.scene & 0xFFFF),
                             (unsigned long long)m->frame_count, unsigned(m->wram[0xE01C] << 8 | m->wram[0xE01D]));
+        }
+        if (tour_on) tracker.set_host("tour", tour.running);
+        if (tour_on && tour.running) {
+            const bool was_reached = tour.reached;
+            const zone_tour::Event e = tour.update(*m);
+            if (tour.reached && !was_reached)
+                std::printf("zone tour: reached mode %04X zone %u level %u at frame %llu, save slot %04X\n",
+                            unsigned(m->wram[0xDFDE] << 8 | m->wram[0xDFDF]), unsigned(m->wram[0xDFF3]),
+                            unsigned(m->wram[0xDFF5]), (unsigned long long)m->frame_count,
+                            unsigned(m->wram[0xE01C] << 8 | m->wram[0xE01D]));
+            if (e != zone_tour::Event::None) {
+                tour_slot.chaos = tour.chaos;
+                tour_slot.score = tour.score;
+                const char* what = e == zone_tour::Event::Cleared    ? "cleared"
+                                   : e == zone_tour::Event::Finished ? "finished"
+                                   : e == zone_tour::Event::Over     ? "over"
+                                   : tour.lights_out                 ? "again, the lights are out"
+                                                                     : "again";
+                if (e == zone_tour::Event::Cleared || e == zone_tour::Event::Finished) zone_tour::advance(tour_slot, 1);
+                std::printf("zone tour: %s at frame %llu, next %s, time %d, Chaos Rings %d, score %u\n", what,
+                            (unsigned long long)m->frame_count, zone_tour::stop_label(tour_slot.stop).c_str(),
+                            tour_slot.time, tour_slot.rings(), unsigned(tour_slot.score));
+                if (e == zone_tour::Event::Cleared || e == zone_tour::Event::Again) {
+                    tour_title_back = true;  // at the start of the next frame
+                    stage_frame = f + 1;
+                }
+            }
         }
         if (ta.update(*m)) {
             if (!ghost_record_path.empty()) {
