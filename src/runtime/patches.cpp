@@ -1,5 +1,6 @@
 // Runtime game patches (see patches.h).
 #include "runtime/patches.h"
+#include "runtime/card_exit.h"
 #include "runtime/chaos_forms.h"
 #include "runtime/lobby.h"
 #include "runtime/sprite_record.h"
@@ -552,6 +553,9 @@ bool fill_clears_margins(const Machine& m, uint32_t line_off, uint32_t words, ui
 }
 
 void level_polygon_margins(Machine& m, const sh2::State& c) {
+    // Whatever this draws is not the title card's last sprite (card_exit.h),
+    // even when it returns before card_exit::polygon looks at it.
+    m.card_exit.current = 0;
     const int e = m.level_poly_margin;
     if (!m.level_poly_on || m.wide_special || c.id != 0 || sdram16(m, kSh2Polygon & 0x3FFFF) != kSh2PolygonCode) return;
     m.level_poly_valid = false;
@@ -571,6 +575,8 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
         xmin = std::min(xmin, vx[i]), xmax = std::max(xmax, vx[i]);
         ymin = std::min(ymin, vy[i]), ymax = std::max(ymax, vy[i]);
     }
+    // The title card's box and plaque edges are such polygons (card_exit.h).
+    const int piece = card_exit::polygon(m, n, vx, vy, uint16_t(c.r[13]));
     // Its spans, for fill_clears_margins.
     m.level_poly_valid = true;
     m.level_poly_word = uint16_t(c.r[13]);
@@ -602,6 +608,7 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
             const uint32_t o = (line + uint32_t(x)) & 0x1FFFF;
             const uint8_t b = fill[o & 1];
             shadow[o] = b;
+            if (m.card_exit.running) card_exit::wrote(m, o, piece);
             if (m.sprites && m.sprites->tracks_writes()) m.sprites->margin_write(m, o, b);
         }
     }
@@ -609,6 +616,8 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
 
 void sh2_hook(Machine& m, sh2::State& c, uint32_t pc) {
     if (pc == kSh2Polygon) { level_polygon_margins(m, c); return; }
+    // The title card's sprites (card_exit.h).
+    if (m.card_exit.running) card_exit::blit(m, c, pc);
     if (pc != kSh2BlitScaled || c.id != 0 || c.pr != kBonusItemReturn) return;
     if (!m.wide_special || PolyScene(m.poly_scene) != PolyScene::Bonus) return;
     // As far right as the centre the handler was given.
@@ -1068,6 +1077,7 @@ void install(Machine& m) {
     m.level_poly_valid = false;
     m.plane_fill_clamped = true;
     m.tether_called = false;
+    card_exit::reset(m);
 }
 
 } // namespace chaotix::patches

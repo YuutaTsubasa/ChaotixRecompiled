@@ -237,6 +237,8 @@ bool deserialize(Machine& m, const uint8_t* data, size_t n, unsigned flags, std:
     m.remap_sh2();
     // The recorded sprite lists described the frame buffers just replaced.
     if (m.sprites) m.sprites->reset();
+    // So did what the title card left in the margins (card_exit.h).
+    card_exit::reset(m);
     return true;
 }
 

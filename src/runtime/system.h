@@ -13,6 +13,7 @@
 #include "audio/sn76489.h"
 #include "audio/ym2612.h"
 #include "input/input.h"
+#include "runtime/card_exit.h"
 #include "runtime/rom.h"
 #include "runtime/stage_select.h"
 #include "runtime/vdp.h"
@@ -234,6 +235,9 @@ public:
     bool level_poly_valid = false;
     uint16_t level_poly_word = 0;
     int level_poly_y0 = 0, level_poly_y1 = 0;
+    // The title card's pieces in a widened level's margins, carried on when
+    // the game deletes them there (runtime/card_exit.h); render only.
+    card_exit::State card_exit;
     int cull_shift = 0;                // pending d2 offset inside the ring cull patch
     bool plane_fill_clamped = true;    // last plane fill used the unmasked (clamped) form
     // A stage the host has asked the game to start (TIME ATTACK). A game mode

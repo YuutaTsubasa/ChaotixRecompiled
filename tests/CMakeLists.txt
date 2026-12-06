@@ -683,12 +683,36 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # once when the bar left the 4:3 picture (0.15.24 frames 2420 and 2438:
     # 499728ea93a27f96, 79c860083781fe1e). Now only a fill covering the
     # whole line clears the margins, and the bar slides on through the left
-    # margin (its part there drawn by the host as for any polygon).
+    # margin (its part there drawn by the host as for any polygon). Frame 2420
+    # also has the act's plaque in the right margin, which the game has
+    # already deleted (the next test; 0.15.27: 395533abfe231660).
     add_test(NAME widescreen_title_card_slides_into_the_margin
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2439 --wide 53
                 --stage 300:7:0:0:2:7:0 --press 600:right:2600
-                --expect-hash 2420:395533abfe231660 --expect-hash 2438:bc6eca0056271667)
+                --expect-hash 2420:144262a5ccfde4c7 --expect-hash 2438:bc6eca0056271667)
     set_tests_properties(widescreen_title_card_slides_into_the_margin PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # Issue #5: the game deletes the card's pieces on a timer, not when they
+    # have left the screen, so in a widened level they vanished in the
+    # margins: the act's plaque whole from the right one (frame 2430), the
+    # box's last strip from the left one (2442; on 0.15.27 drawn in the
+    # level's colours, 0.15.27 hashes caaff57ef30f8e83, 5c583e2916b5d05a).
+    # The host carries them on at their last step (runtime/card_exit.h) until
+    # they are off the widened screen: at 2444 nothing is left (the hash is
+    # 0.15.27's). MARINA MADNESS at 64 px: the box's strip at 799 and 801,
+    # gone at 803 (0.15.27: 31c68643ab368dd3, 3641e66ba341096e).
+    add_test(NAME widescreen_title_card_leaves_the_margin
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2445 --wide 53
+                --stage 300:7:0:0:2:7:0 --press 600:right:2600
+                --expect-hash 2430:8e6b5b6b5dd10061 --expect-hash 2442:013de96f03aeca8a
+                --expect-hash 2444:0b26e88913036660)
+    set_tests_properties(widescreen_title_card_leaves_the_margin PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME widescreen_title_card_leaves_the_margin_64
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 804 --wide 64 --stage 300:4:1:0:2:7:0
+                --expect-hash 799:d07637f5793c4ac8 --expect-hash 801:47fddf2e6c110636
+                --expect-hash 803:3c1933ff7f3624c2)
+    set_tests_properties(widescreen_title_card_leaves_the_margin_64 PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
     add_test(NAME lockstep_widescreen_hud_flies_in
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2460 --wide 53 --wide-bottom 16 --hud-edges --lockstep

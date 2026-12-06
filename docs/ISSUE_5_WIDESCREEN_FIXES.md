@@ -236,12 +236,79 @@ and 2438 of the SPEED SLIDER landing; both hashes differ on 0.15.24). The
 lobby walk's centre check (`widescreen_lobby_centre_matches_4_3`, which
 lands in SPEED SLIDER and shows its card) still passes.
 
-**Left as it is.** The card's pieces are removed on a timer (each piece's
-routine counts down at `$28` of its object, then deletes itself, `$8AC8E4`),
-not when they leave the screen. When the bar goes, its right end is about
-25 px into a 53 px margin, so the last strip of it still vanishes there at
-once. Taking it further would mean moving the pieces faster or keeping them
-longer than the game does, which changes the game's objects.
+### The card leaving the margins
+
+![title card leaving](images/issue-5-title-card-exit.png)
+
+Left 0.15.27, right after. The left margin at frames 2438, 2440, 2442 and
+2444 of the same landing, then the right margin at 2412 and 2426 (all 2x).
+
+**Cause.** The card's pieces are removed on a timer (each piece's routine
+counts down at `$28` of its object, then deletes itself, `$8AC8E4`), not
+when they leave the screen. On a 4:3 screen they are off it by then; in a
+widened level they are still in the margins. The bar's last strip, about
+20 px of a 53 px margin, vanished at once (at frame 2442, drawn in the
+level's colours for a picture, since the card's palette entries are put
+back as it ends), and the act's plaque vanished whole from the right margin
+about 30 frames earlier. Other zones and starts are the same: in BOTANIC
+BASE, AMAZING ARENA and TECHNO TOWER started from TIME ATTACK, the plaque
+and a black box beside it go from the right margin, and in MARINA MADNESS
+the bar's last strip from the left one.
+
+**Fix, host-side.** Keeping the pieces longer or moving them faster would
+change the game's objects, so the game is left as it is: its timers, its
+68K work RAM and its frame buffers are its own, and a widened run stays the
+4:3 one. The host follows the card's draws instead (`runtime/card_exit.h`):
+while the card is on (`$FFFDC0` clear in a widened level), the sprites of
+the card's graphics bank and the rectangles the polygon rasterizer draws,
+and which margin bytes each of them wrote. At each new picture each piece is
+matched with the one before, which gives its step. A piece missing from the
+new picture was deleted by the game; if it was moving, and its next step
+would have taken it wholly out of the 4:3 picture (so the 4:3 screen does
+not see it go), its last margin pixels are kept, in the colours they were
+drawn in, and moved on by that step at each picture until nothing of them is
+left on the widened screen. Pieces deleted together that moved together
+(the box, its frame and the zone's name) go on as one. The compositor draws
+them over the margins (`render_line32x`). Nothing of this is in the machine
+the game runs on, so it is not in save states either (the format is
+unchanged); loading a state forgets it, as it does the sprite recorder's
+lists. In 4:3 nothing is followed.
+
+What it relies on, and where it stops:
+
+- Pieces are matched by their graphic (a rectangle by its fill word and
+  size), the nearest to where the last step would have taken them, so two
+  identical pieces (the plaque's two edges) are not swapped. A piece whose
+  graphic changes is still the same piece if one of its kind is drawn within
+  8 px of there; it is not taken for deleted and copied.
+- A rectangle is the card's only by being drawn while the card is on. It is
+  carried only if it is filled from the palette block the card's sprites
+  draw with (0x3C to 0x5F in every zone), so a level polygon that is an
+  axis-aligned rectangle at that moment is not. In a widened WORLD ENTRANCE
+  (the lobby walk and a LEVEL SELECT start at 80 px) nothing is carried.
+- Only the master SH-2's writes are counted, and a polygon, even one the
+  hook does not draw, ends the last sprite's run, so nothing is put down to
+  a piece that did not draw it.
+- What is carried is taken from the margins as the picture shows them:
+  with replacement graphics (or the start glide) that is the sprite layer's
+  picture, so a replaced card goes on in its replacement's art, inside the
+  bytes the game's own card drew. A carried pixel whose palette entry the
+  game has not changed since is shown through the displayed palette, so
+  character mods' and Chaos Forms' colours apply to it as to the rest of
+  the picture.
+- A rewind or a netplay rollback in the middle of a card loads a state,
+  which forgets what is followed: that card's pieces vanish as before.
+  Nothing wrong is drawn.
+
+**Verification.** `widescreen_title_card_leaves_the_margin` (SPEED SLIDER
+at 53 px: the plaque at 2430, the bar's strip at 2442, nothing left at 2444,
+which is 0.15.27's picture) and `widescreen_title_card_leaves_the_margin_64`
+(MARINA MADNESS at 64 px: the strip at 799 and 801, gone at 803).
+`widescreen_title_card_slides_into_the_margin`'s frame 2420 now has the
+plaque in the right margin (its only change). Checked by eye at 53, 64 and
+80 px and with 16 rows below the screen, in all five zones; the 4:3 picture
+is unchanged, and `lockstep_widescreen_hud_flies_in` and the lockstep sweep
+still agree bit for bit.
 
 ## 8. Final boss: red Metal Sonic on both sides at once
 

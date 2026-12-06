@@ -15,6 +15,7 @@
 #include "runtime/same_bytes.h"
 #include "runtime/sprite_record.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace chaotix {
@@ -99,6 +100,25 @@ void Machine::render_line32x(int ln, uint32_t* all, int extra, bool wide_src, co
             else for (int x = 0; x < kNativeWidth; ++x) out[x] = enc[src[x]];
         } else {
             for (int x = 0; x < kNativeWidth; ++x) put(extra + x, enc[center[(p + uint32_t(x)) & 0x1FFFF]]);
+        }
+        // The title card's pieces the game has deleted in the margins, still
+        // leaving (runtime/card_exit.h), in the colours they were drawn in.
+        // An entry the game has not changed since is shown as the picture
+        // shows it, with the character mods' and Chaos Forms' colours.
+        if (wide_src && card_exit.overlay_on && ln >= 0 && ln < card_exit::kOverlayRows) {
+            const uint32_t* ov = card_exit.overlay.data() + ln * card_exit::kOverlayCols + card_exit::kOverlayLeft;
+            auto over = [&](int x) {
+                const uint32_t v = ov[x];
+                if (!v) return;
+                const uint16_t colour = uint16_t(v);
+                const uint8_t index = uint8_t(v >> 17);
+                put(x + extra, mars.pal[index] == colour ? enc[index] : encode(colour, pri));
+            };
+            const int e = std::min(extra, card_exit::kOverlayLeft);
+            for (int x = -e; x < 0; ++x) over(x);
+            for (int x = kNativeWidth; x < kNativeWidth + e; ++x) over(x);
+            if (ln >= kActiveLines)
+                for (int x = 0; x < kNativeWidth; ++x) over(x);
         }
         break;
     }
