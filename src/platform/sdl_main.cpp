@@ -3694,7 +3694,6 @@ int main(int argc, char** argv) {
             // While its frame is the tour's, for the tour's awards; the ending
             // begins with the tour still running.
             app.achievements.set_host("tour", app.tour.running);
-            follow_zone_tour(app);
             follow_speedrun(app);
             if (app.cfg.rewind && states_locked(app).empty() && app.m->frame_count % kRewindInterval == 0)
                 rewind_push(app);
@@ -3719,6 +3718,10 @@ int main(int argc, char** argv) {
                 app.achievements.forget_previous();
                 app.achievements_paused = true;
             }
+            // After the awards: the end of a level moves its progress on and
+            // goes to the lobby within one frame, and this puts the title
+            // screen back, so it is the only frame they can see it in.
+            follow_zone_tour(app);
             if (autotest && !app.fast_forward) accumulator -= frame_ticks;
             ++steps;
         }

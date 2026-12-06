@@ -315,15 +315,32 @@ TEST(achievements, shipped_zone_tour_awards_are_the_tours) {
     CHECK(s.got("tour_every_partner"));
     // Starting an attraction at its fourth level is not reaching the third.
     Shipped start;
+    auto to = [&start](int zone, int level) {
+        start.ram.word(0xDFF2, uint16_t(zone));
+        start.ram.word(0xDFF4, uint16_t(level));
+        start.frame();
+    };
     start.t.set_host("tour", 1);
-    start.ram.word(0xDFF2, 0);
-    start.ram.word(0xDFF4, 5);
-    start.frame();
-    start.frame();
+    to(7, 0);
+    to(0, 5);
+    to(0, 5);
     CHECK(!start.got("level_3") && !start.got("level_5"));
+    // Nor is a save state of that level loaded in the ordinary game, even
+    // through the bonus stage and back.
     start.t.set_host("tour", 0);
-    start.frame();
-    CHECK(start.got("level_3") && start.got("level_5"));
+    start.t.forget_previous();
+    to(0, 5);
+    to(0, 5);
+    to(7, 3);
+    to(0, 5);
+    CHECK(!start.got("level_3") && !start.got("level_5"));
+    // Walking in from the lobby is.
+    to(7, 0);
+    to(0, 3);
+    CHECK(start.got("level_3") && !start.got("level_5"));
+    to(7, 0);
+    to(1, 5);
+    CHECK(start.got("level_5"));
 }
 
 TEST(achievements, shipped_attractions_count_their_own_progress) {

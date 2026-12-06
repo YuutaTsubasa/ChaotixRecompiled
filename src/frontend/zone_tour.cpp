@@ -219,7 +219,11 @@ Event Session::update(const Machine& m) {
     running = false;
     if (!lobby) return Event::Again;  // the title screen: the island's clock ran out
     note_winnings(m);
-    if (!battle && !island && m.wram[kProgress + uint32_t(stop.place)] == stop.level + 1) return Event::Cleared;
+    // The island too can end in the lobby: finished in under a minute, it
+    // leaves the choice between the two to a register nobody set ($890F5C).
+    // Its clock running out goes to the title ($8AB768), so this is the goal.
+    if (island) return Event::Cleared;
+    if (!battle && m.wram[kProgress + uint32_t(stop.place)] == stop.level + 1) return Event::Cleared;
     // The goal was passed ($890882 sets FFFDC5, which the lobby clears some
     // frames later) and the progress stayed: the arena's lights. The clock
     // running out sets the flag too ($8AB042), with the clock at ten minutes.

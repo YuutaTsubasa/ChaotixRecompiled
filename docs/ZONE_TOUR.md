@@ -24,8 +24,9 @@ are left out.
   opened from here. ISOLATED ISLAND is always Knuckles, who finds Espio there:
   the choice counts from BOTANIC BASE on.
 - **PARTNER NONE** (1 player) plays the attractions alone, as PARTNER SOLO does
-  (RING_TETHER.md); no awards then. The island and the final battle keep a
-  partner.
+  (RING_TETHER.md). The island and the final battle keep a partner, but awards
+  are paused at every stop while NONE is picked, the final battle and the ending
+  included: a tour finished with NONE earns none of the tour's awards.
 - **The route screen** comes up after each level: how it went, where you are,
   what comes next. Any button goes on; Escape or the menu button (LEAVE on a
   touch screen) goes to the slots.
@@ -70,7 +71,7 @@ The request (`stage_select::Request`) gained two things:
 
 | The stop | is over, cleared | is over, not cleared |
 | --- | --- | --- |
-| ISOLATED ISLAND | mode `0x48`, PLAYER SELECT ($890FF0) | the title screen (its clock ran out, $8AB770) |
+| ISOLATED ISLAND | mode `0x48`, PLAYER SELECT ($890FF0), or the lobby (under a minute, $890F5C leaves the choice to a stale register) | the title screen (its clock ran out, $8AB770) |
 | an attraction's level | the lobby (mode `0x18`, WORLD ENTRANCE 0) with the progress byte moved on | the lobby with the byte as it was |
 | the final battle | mode `0x28`, the ending ($894472); the slot is COMPLETE from here | the lobby |
 
@@ -111,7 +112,11 @@ slot empty, and the file as it was is kept as `zone_tour.sav.bad`.
 The conditions need to know that a tour is being played, which the game's
 memory does not say: a variable can now be `host KEY`, a value the program
 gives (`Tracker::set_host`). HALFWAY THROUGH THE RIDE and LAST STOP ("reach the
-third / fifth level") are not earned on the tour, which starts at the fourth.
+third / fifth level") are not earned on the tour, which starts at the fourth,
+nor from a save state taken in such a level: they count on the way in from the
+lobby (or the title, for TIME ATTACK). The awards look at each frame before the
+front end puts the title back, as a level's end moves the progress on and
+leaves for the lobby in one frame.
 The others count as in story mode.
 
 ## Checks
@@ -125,7 +130,8 @@ The others count as in story mode.
   from the menu through a level and the route screen into the next
   (`tests/test_zone_tour.py`). No script plays a level to its goal, so an
   object of the level is made the goal where the player stands.
-- The fourth level of all five attractions was cleared that way. The fifth
-  levels end through the same code, but their bosses were not beaten in a test,
-  and the island was not played through by hand.
+- The fourth level of all five attractions was cleared that way. For a fifth
+  level the program's test runs the game's own level end in BOTANIC BASE 5 (and
+  expects WEED KILLER); the bosses themselves were not beaten in a test, and the
+  island was not played through by hand.
 - `tests/test_zone_tour.cpp`, `zone_tour_menu.*` in `tests/test_menu.cpp`.

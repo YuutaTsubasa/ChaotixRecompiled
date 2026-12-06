@@ -194,6 +194,9 @@ TEST(zone_tour, the_island_is_cleared_at_player_select) {
     CHECK(g.s.reached);
     CHECK(g.at(0x58, 6, 3) == Event::None);
     CHECK(g.at(0x48, 6, 3) == Event::Cleared);
+    Game quick(0);  // done in under a minute, the game may go to the lobby
+    quick.at(0x58, 6, 0);
+    CHECK(quick.at(0x18, 7, 0) == Event::Cleared);
     Game late(0);  // its clock ran out: the game goes to its title
     late.at(0x58, 6, 0);
     CHECK(late.at(0x08, 6, 0) == Event::Again);

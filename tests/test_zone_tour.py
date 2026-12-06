@@ -21,6 +21,11 @@ from pathlib import Path
 OBJECT = 0x813C
 GOAL = {0x06: 0x01, 0x07: 0xC8, 0x08: 0x01, 0x09: 0x38, 0x0A: 0, 0x0B: 0, 0x0C: 0x08, 0x0D: 0x4C, 0x0E: 0, 0x0F: 0}
 GOAL.update({i: 0 for i in range(0x24, 0x32)})
+# BOTANIC BASE 5 has a boss before its goal, so there the object is the goal
+# already passed (+28), fading out after the tally (+2A: state 10, $890E88)
+# with 0x40 frames to go (+26): the game's own end of a level ($890EB4).
+OBJECT_5 = 0x82BC
+END = {**GOAL, 0x26: 0x00, 0x27: 0x40, 0x28: 0xFF, 0x2A: 0x00, 0x2B: 0x10}
 
 
 def main():
@@ -36,6 +41,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="chaotix-tour-") as tmp:
         tmp = Path(tmp)
         slots = tmp / "tour.sav"
+        # One frame a pass would wait for the screen every frame.
+        for user in ("user", "user5"):
+            (tmp / user / "Config").mkdir(parents=True)
+            (tmp / user / "Config" / "chaotix.ini").write_text("[Video]\nVSync = false\n")
         # Slot 1: stop 1, VECTOR and CHARMY, SUNSET, two Chaos Rings.
         slots.write_text("chaotix-zone-tour 1\nslot 1 1 4 3 0 0 4 2 1000\n")
         pokes = [a for off, v in GOAL.items() for a in ("--poke", f"1900:{OBJECT + off:X}:{v:X}")]
@@ -59,6 +68,22 @@ def main():
         line = [l.split() for l in slots.read_text().splitlines() if l.startswith("slot")]
         check(len(line) == 1 and line[0][:9] == "slot 1 2 4 3 0 0 6 2".split() and int(line[0][9]) > 1000,
               "the slot is on disk, at NIGHT, with the score")
+
+        # The fifth level's end earns the attraction's award, though the
+        # title screen is put back on the very frame its progress moves on;
+        # starting at the fifth level is not "reaching" it.
+        slots.write_text("chaotix-zone-tour 1\nslot 1 2 4 3 0 0 4 2 1000\n")
+        pokes = [a for off, v in END.items() for a in ("--poke", f"1900:{OBJECT_5 + off:X}:{v:X}")]
+        r = subprocess.run([app, "--user-dir", str(tmp / "user5"), "--windowed", "--window-size", "320x240",
+                            "--autotest", "2400", "--tour-file", str(slots), "--hold", "5:mode:1", "--keys",
+                            "700:Down,1200:Down,1210:Return,1220:Return,1230:Return", *pokes, rom],
+                           cwd=tmp, env=env, capture_output=True, text=True, errors="replace", timeout=600)
+        out = r.stdout + r.stderr
+        print("\n".join(re.findall(r"\[tour\] .*|unlocked: .*", out)))
+        check(re.search(r"slot 1: cleared at frame \d+, next SPEED SLIDER 1/2", out) is not None,
+              "the fifth level's end clears it")
+        check("unlocked: WEED KILLER" in out, "and earns the attraction's award")
+        check("LAST STOP" not in out and "HALFWAY" not in out, "but not the ones for reaching it")
 
     if failures:
         print(f"{len(failures)} check(s) failed")
