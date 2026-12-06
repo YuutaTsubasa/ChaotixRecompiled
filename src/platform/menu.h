@@ -334,6 +334,7 @@ private:
     // it is at with the characters to pick; and the route screen.
     void build_tour();
     void build_tour_slot();
+    void delete_tour_slot(int slot);
     void draw_tour_route(ui::Ui& g);
     void tour_go_on();
     // Sets tour_place_ .. tour_time_ to a stop's picture.

@@ -797,22 +797,27 @@ void Menu::build_tour() {
         if (!f->slots[i].used) continue;
         Item del{"DELETE SLOT " + std::to_string(i + 1),
                  [this, i] { return std::string(confirm_slot_ == i ? "SURE? PRESS AGAIN" : "..."); },
-                 [this, f, i](int step) {
+                 [this, i](int step) {
                      // As RESET AWARDS: confirmed in place.
                      if (step != 0) return;
                      if (confirm_slot_ != i) { confirm_slot_ = i; return; }
-                     f->slots[i] = zone_tour::Slot{};
-                     if (hooks_.tour_changed) hooks_.tour_changed();
-                     tour_slot_ = i;
-                     confirm_slot_ = -1;
-                     build_tour();
-                     selected_ = i;  // now a new tour, to start over
+                     delete_tour_slot(i);  // rebuilds the page, and this row with it
                  },
                  "to start it over"};
         del.pressed = true;
         items_.push_back(std::move(del));
     }
     items_.push_back({"BACK", {}, [this](int) { const Page back = return_to_; set_page(back); }});
+}
+
+void Menu::delete_tour_slot(int slot) {
+    zone_tour::File* f = tour_file();
+    if (!f) return;
+    f->slots[slot] = zone_tour::Slot{};
+    if (hooks_.tour_changed) hooks_.tour_changed();
+    confirm_slot_ = -1;
+    build_tour();
+    selected_ = tour_slot_ = slot;  // now a new tour, to start over
 }
 
 void Menu::show_tour_stop(const zone_tour::Slot& s) {
