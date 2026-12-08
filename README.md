@@ -830,6 +830,8 @@ people below. Thank you all: every report here led to a fix or a feature.
 - **[CaptainLibrary](https://github.com/CaptainLibrary)**: binding the
   triggers to the game's buttons, for pads that report C and Z as triggers
   ([#113](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/113)).
+- **[BrochachoTheBro](https://github.com/BrochachoTheBro)**: ZONE TOUR, the zones as
+  one straight route ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
 
 ### Thanks also to
 
