@@ -89,6 +89,7 @@ add_library(chaotix_runtime STATIC
     src/frontend/update_check.cpp
     src/frontend/time_attack.cpp
     src/frontend/level_select.cpp
+    src/frontend/zone_tour.cpp
     src/frontend/speedrun.cpp
     src/frontend/livesplit.cpp
     src/frontend/input_display.cpp

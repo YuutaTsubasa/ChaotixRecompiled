@@ -27,6 +27,9 @@
   history is cleared on both trips, and a state cannot be saved during a run,
   so no state or rewind step can reach into one: a record is always one
   unbroken run at the game's own speed.
+- **ZONE TOUR** ([ZONE_TOUR.md](ZONE_TOUR.md)) allows them, as story mode does. A state that is
+  not of the stop being played leaves the tour, which waits in its slot, and a
+  state cannot bring in another tour's Chaos Rings.
 - **Awards** stay earnable after a load or a rewind. They are local and
   personal (nothing leaves the machine), and retrying a hard part from a
   state is practice rather than a cheat, as in RetroAchievements' softcore
@@ -89,7 +92,7 @@ app: where the replacement music was, which the game will not ask for again).
 | Offset | Size | |
 |---|---|---|
 | 0 | 8 | `CHXSTATE` |
-| 8 | 4 | format version (2; 1 before the ring tether options of issue #43) |
+| 8 | 4 | format version (4; 2 the ring tether options of issue #43, 3 Chaos Forms, 4 ZONE TOUR's stage requests) |
 | 12 | 4 | header size (164) |
 | 16 | 16 | program version (`0.7.1`) |
 | 32 | 48 | ROM SHA-1 |

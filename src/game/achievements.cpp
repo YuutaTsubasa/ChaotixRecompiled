@@ -131,6 +131,11 @@ bool parse(const std::string& text, std::map<std::string, Var>& vars,
             Var v;
             if (w.size() != 2) { fail("expected '<byte|word|long> <address>' for " + key); continue; }
             const std::string width = lower(w[0]);
+            if (width == "host") {
+                v.host = w[1];
+                vars[key] = v;
+                continue;
+            }
             v.width = width == "byte" ? Width::Byte : width == "long" ? Width::Long : Width::Word;
             if (width != "byte" && width != "word" && width != "long") { fail("unknown width '" + w[0] + "'"); continue; }
             if (!parse_number("0x" + w[1], &v.address)) { fail("bad address '" + w[1] + "'"); continue; }
@@ -252,6 +257,10 @@ bool Tracker::save_progress(const std::string& path) const {
 }
 
 uint32_t Tracker::read(const uint8_t* wram, size_t size, const Var& v) const {
+    if (!v.host.empty()) {
+        const auto it = host_.find(v.host);
+        return it == host_.end() ? 0u : it->second;
+    }
     const uint32_t a = v.address & 0xFFFF;
     auto at = [&](uint32_t off) -> uint32_t { return off < size ? wram[off] : 0u; };
     switch (v.width) {

@@ -90,6 +90,19 @@ struct Request {
     uint16_t player = kKnuckles;
     uint16_t combi = kEspio;
     bool two_players = false;
+    // ZONE TOUR (issue #160, frontend/zone_tour.h) goes on from level to level
+    // with a story of its own, so it hands the game what its DATA slot would
+    // have ($8BE4F6): the Chaos Rings won and the score, and every
+    // attraction's progress as a new game has it ($8BEF6C: 1), the place's own
+    // at the level started, so that the level's end moves it on ($890F88).
+    // Still NO SAVE. Only for places 0-7.
+    bool story = false;
+    uint16_t chaos = 0;         // FFE01A
+    uint32_t score = 0;         // FFE00A
+    // ISOLATED ISLAND as a new game has it: what START on an empty slot of
+    // DATA LOAD does ($8BEF6C), from the opening on, with Knuckles and Espio
+    // whoever the request names. Place 6, level 0.
+    bool new_game = false;
 };
 
 // The level clock.

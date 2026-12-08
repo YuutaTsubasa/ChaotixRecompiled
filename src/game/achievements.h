@@ -38,6 +38,11 @@
 //   collect = player
 //   count   = 7
 //
+// A variable can also be something only the program knows, 0 until it says
+// otherwise (issue #160: whether ZONE TOUR is being played):
+//
+//   tour = host tour
+//
 // `icon` names the emblem the list and the notification draw for it (ring,
 // chaos, goal, clock, place, team, boss, star); anything else is a star.
 #pragma once
@@ -58,6 +63,9 @@ enum class Width { Byte, Word, Long };
 struct Var {
     Width width = Width::Word;
     uint32_t address = 0;
+    // `name = host key`: not the game's memory but something the program
+    // knows (Tracker::set_host), such as whether ZONE TOUR is being played.
+    std::string host;
 };
 
 enum class Cmp { Eq, Ne, Lt, Le, Gt, Ge };
@@ -127,6 +135,9 @@ public:
     // known, so it has to start again.
     void forget_previous();
 
+    // The value of every `host key` variable from here on.
+    void set_host(const std::string& key, uint32_t value) { host_[key] = value; }
+
     const std::vector<Achievement>& list() const { return achievements_; }
     int unlocked_count() const;
     // How many of a set's values have been seen.
@@ -145,6 +156,7 @@ public:
 private:
     uint32_t read(const uint8_t* wram, size_t size, const Var& v) const;
     std::map<std::string, Var> vars_;
+    std::map<std::string, uint32_t> host_;       // set_host
     std::map<std::string, uint32_t> previous_;   // last frame's values
     bool have_previous_ = false;
     bool progress_changed_ = false;

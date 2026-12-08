@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "frontend/jukebox.h"
+#include "frontend/zone_tour.h"
 #include "platform/ui.h"
 #include "runtime/mod_packs.h"
 #include "runtime/stage_select.h"
@@ -68,6 +69,12 @@ public:
         // solo: PARTNER NONE (issue #55), the session played with the ring
         // tether's PARTNER SOLO; the request still names a partner.
         std::function<void(const stage_select::Request&, bool solo)> start_level;
+        // ZONE TOUR (issue #160, frontend/zone_tour.h): the tour's slots, which
+        // the pages read and edit (null: none to be had), a change made to
+        // them there, to be kept, and playing the stop a slot is at.
+        std::function<zone_tour::File*()> tour_slots;
+        std::function<void()> tour_changed;
+        std::function<void(int slot)> start_tour;
         // The front menu was closed (Escape, the menu button or the pad's back
         // button) instead of START GAME: the player goes on from the game's
         // own title screen.
@@ -159,6 +166,13 @@ public:
     void front_changed();
     void toggle();
     void show_achievements();
+    // ZONE TOUR's route screen between two stops: where the slot is on the
+    // road, how the last stop went (None: only looking) and what comes next.
+    // Any button goes on: to the next stop, or past the last to the slots.
+    void show_tour_route(int slot, zone_tour::Event how, bool lights_out = false);
+    // The stage whose picture the page shows (TIME ATTACK, LEVEL SELECT and
+    // ZONE TOUR's pages), for screenshots to wait for; false without one.
+    bool shown_stage(stage_select::Request* r) const;
     // For screenshots and tests: "main", "options" or "awards".
     bool show_page(const std::string& name);
     std::string page_name() const;
@@ -233,7 +247,7 @@ private:
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
                       Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
-                      SaveData };
+                      SaveData, Tour, TourSlot, TourRoute };
 
     struct Item {
         std::string label;
@@ -291,6 +305,7 @@ private:
     // edit and which entry is drawn where.
     struct Showcase {
         bool timed = false;  // TIME ATTACK: records and a ghost
+        bool tour = false;   // ZONE TOUR: the place, act and time are the road's
         int* place = nullptr;
         int* level = nullptr;
         int* time = nullptr;
@@ -303,16 +318,28 @@ private:
         int place_row = -1, level_row = -1, time_row = -1, player_row = -1, combi_row = -1, best_row = -1,
             ghost_row = -1, players_row = -1, start_row = -1, back_row = -1;
     };
-    bool is_showcase() const { return page_ == Page::TimeAttack || page_ == Page::LevelSelect; }
+    bool is_showcase() const { return page_ == Page::TimeAttack || page_ == Page::LevelSelect || page_ == Page::TourSlot; }
     // What START asks for, as the page stands.
     stage_select::Request showcase_request() const;
     // And whether it is without a partner: NONE chosen, and offered for the
     // place and PLAYERS chosen.
     bool showcase_no_partner() const;
+    // Whether PARTNER NONE is among the choices as the page stands.
+    bool showcase_none_offered() const;
     // The levels the place offers, and how a chip names one.
     std::vector<int> showcase_levels() const;
     std::string showcase_level_label(int level) const;
     void draw_showcase(ui::Ui& g);
+    // ZONE TOUR (issue #160): the slots; a slot's page, a showcase of the stop
+    // it is at with the characters to pick; and the route screen.
+    void build_tour();
+    void build_tour_slot();
+    void delete_tour_slot(int slot);
+    void draw_tour_route(ui::Ui& g);
+    void tour_go_on();
+    // Sets tour_place_ .. tour_time_ to a stop's picture.
+    void show_tour_stop(const zone_tour::Slot& s);
+    zone_tour::File* tour_file() const { return hooks_.tour_slots ? hooks_.tour_slots() : nullptr; }
     void build_keys();
     void build_states();
     void build_state_keys();
@@ -403,6 +430,13 @@ private:
     void refresh();
     std::vector<Item> items_;
     Showcase sc_;
+    int tour_slot_ = 0;            // the slot ZONE TOUR's pages are about
+    zone_tour::Slot tour_draft_;   // what its page edits; START keeps it
+    int tour_place_ = 0, tour_level_ = 0, tour_time_ = 0;  // the stop's picture
+    int confirm_slot_ = -1;        // the slot DELETE is asking a second time about
+    zone_tour::Event tour_how_ = zone_tour::Event::None;
+    bool tour_lights_out_ = false;
+    uint64_t tour_shown_ms_ = 0;   // when the route screen came up
     // Each showcase column's scroll, for a screen too small for all of it.
     float sc_scroll_[2] = {0, 0};
     int selected_ = 0;

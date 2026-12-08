@@ -14,6 +14,7 @@ add_executable(chaotix_tests
     test_setup.cpp
     test_achievements.cpp
     test_stage_select.cpp
+    test_zone_tour.cpp
     test_lobby.cpp
     test_tether.cpp
     test_title_hold.cpp
@@ -111,6 +112,13 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                         $<TARGET_FILE:chaotix> $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}")
             set_tests_properties(save_data_exports_and_imports PROPERTIES TIMEOUT 600
                 PASS_REGULAR_EXPRESSION "save transfer: OK")
+            # ZONE TOUR (issue #160): from the menu through a level's goal and
+            # the route screen into the next.
+            add_test(NAME zone_tour_goes_on_to_the_next_level
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_zone_tour.py"
+                        $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
+            set_tests_properties(zone_tour_goes_on_to_the_next_level PROPERTIES TIMEOUT 600
+                PASS_REGULAR_EXPRESSION "zone tour: OK")
             # MENU SIZE (issue #49) in the program itself: each size's touch
             # targets taller than the last, and all of them on the screen, in
             # a phone-shaped, a portrait and a desktop window.
@@ -1106,6 +1114,57 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(stage_select_starts_the_chosen_level PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION
         "stage: taken after ([0-9]|[1-9][0-9]|1[0-9][0-9]) frames, pending=0 mode=0018 zone=4 level=3 player=20 combi=28 padoff=10")
+
+    # ZONE TOUR (issue #160, frontend/zone_tour.h), followed by the headless
+    # runner as the front end does, title screen and all, in lockstep. No
+    # script plays a level to its goal, so an object of the level is made the
+    # goal (kind 01C8) where the player stands; the rest is the game's.
+    # The island, as a new game starts it, goes on to the first attraction.
+    set(_island_goal
+        --poke 1200:AD4E:01 --poke 1200:AD4F:C8 --poke 1200:AD50:00 --poke 1200:AD51:B8 --poke 1200:AD52:00
+        --poke 1200:AD53:00 --poke 1200:AD54:03 --poke 1200:AD55:4E --poke 1200:AD56:00 --poke 1200:AD57:00
+        --poke 1200:AD6C:00 --poke 1200:AD6D:00 --poke 1200:AD6E:00 --poke 1200:AD6F:00 --poke 1200:AD70:00
+        --poke 1200:AD71:00 --poke 1200:AD72:00 --poke 1200:AD73:00 --poke 1200:AD74:00 --poke 1200:AD75:00
+        --poke 1200:AD76:00 --poke 1200:AD77:00 --poke 1200:AD78:00 --poke 1200:AD79:00)
+    add_test(NAME zone_tour_the_island_goes_on_to_botanic_base
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --lockstep --zone-tour 0 ${_island_goal})
+    set_tests_properties(zone_tour_the_island_goes_on_to_botanic_base PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION
+        "reached mode 0058 zone 6 level 0 at frame 379, save slot FFFF.*zone tour: cleared at frame 1871, next BOTANIC BASE 1/2.*reached mode 0018 zone 0 level 4.*save RAM changed on 0 frames.*lockstep: 2400 frames bit-identical")
+    # BOTANIC BASE 4 with two Chaos Rings and 50 rings: the goal 0x60 under
+    # the player puts its giant ring on them, the third special stage is won
+    # (as in the Chaos Ring award tests), and the next level has three.
+    set(_ring_goal --poke 999:E009:32
+        --poke 1000:8142:01 --poke 1000:8143:C8 --poke 1000:8144:01 --poke 1000:8145:38 --poke 1000:8146:00
+        --poke 1000:8147:00 --poke 1000:8148:08 --poke 1000:8149:AC --poke 1000:814A:00 --poke 1000:814B:00
+        --poke 1000:8160:00 --poke 1000:8161:00 --poke 1000:8162:00 --poke 1000:8163:00 --poke 1000:8164:00
+        --poke 1000:8165:00 --poke 1000:8166:00 --poke 1000:8167:00 --poke 1000:8168:00 --poke 1000:8169:00
+        --poke 1000:816A:00 --poke 1000:816B:00 --poke 1000:816C:00 --poke 1000:816D:00)
+    add_test(NAME zone_tour_a_chaos_ring_goes_on_to_the_next_level
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3600 --lockstep --zone-tour 1:2:4:3:2 ${_ring_goal}
+                --poke-sdram 2500:7DF0:03 --poke-fb 2700:3100:1FF:01 --peek-every 3600:E01A:2)
+    set_tests_properties(zone_tour_a_chaos_ring_goes_on_to_the_next_level PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION
+        "zone tour: cleared at frame 3249, next BOTANIC BASE 2/2, time 4, Chaos Rings 3.*reached mode 0018 zone 0 level 5.*peek 3600 E01A 0003.*save RAM changed on 0 frames.*lockstep: 3600 frames bit-identical")
+    # AMAZING ARENA is not cleared with its lights out (the game's rule).
+    set(_arena_goal
+        --poke 1100:AD4E:01 --poke 1100:AD4F:C8 --poke 1100:AD50:01 --poke 1100:AD51:58 --poke 1100:AD52:00
+        --poke 1100:AD53:00 --poke 1100:AD54:0F --poke 1100:AD55:6C --poke 1100:AD56:00 --poke 1100:AD57:00
+        --poke 1100:AD6C:00 --poke 1100:AD6D:00 --poke 1100:AD6E:00 --poke 1100:AD6F:00 --poke 1100:AD70:00
+        --poke 1100:AD71:00 --poke 1100:AD72:00 --poke 1100:AD73:00 --poke 1100:AD74:00 --poke 1100:AD75:00
+        --poke 1100:AD76:00 --poke 1100:AD77:00 --poke 1100:AD78:00 --poke 1100:AD79:00)
+    add_test(NAME zone_tour_the_arena_comes_again_with_its_lights_out
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --zone-tour 7 ${_arena_goal})
+    set_tests_properties(zone_tour_the_arena_comes_again_with_its_lights_out PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "zone tour: again, the lights are out at frame 2018, next AMAZING ARENA 1/2")
+    # The final battle, its boss put in the state it ends in (FFB1EF): the
+    # ending, which the Chaos Rings decide ($885D00), and the tour's awards.
+    add_test(NAME zone_tour_the_final_battle_finishes_it
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4000 --lockstep ${_ach} --zone-tour 11:0:2:7:6
+                --poke 2400:B1EF:28 --peek-every 2750:E29A:1)
+    set_tests_properties(zone_tour_the_final_battle_finishes_it PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION
+        "zone tour: finished at frame 2719, next COMPLETE, time [0-6], Chaos Rings 6.*unlocked GRAND TOUR.*unlocked FIRST CLASS ALL THE WAY.*peek 2750 E29A 06.*lockstep: 4000 frames bit-identical")
 
     # LEVEL SELECT (issue #51, frontend/level_select.h): TIME ATTACK's way in,
     # over more places. Each zone's first level (with a different time of day

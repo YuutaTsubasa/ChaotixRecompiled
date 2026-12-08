@@ -142,7 +142,7 @@ the saves it replaces under `Backups/`. See [docs/SAVE_DATA.md](docs/SAVE_DATA.m
 
 The menu is the front end: it is up as soon as the program starts, drawn on the
 game's own title screen, which fills the window as the game does in play. The
-entries — START GAME, TIME ATTACK, LEVEL SELECT, OPTIONS, CONTROLS, MUSIC PLAYER,
+entries — START GAME, ZONE TOUR, TIME ATTACK, LEVEL SELECT, OPTIONS, CONTROLS, MUSIC PLAYER,
 AWARDS, NETPLAY, QUIT — step through the box where the title shows PUSH START,
 the chosen one on a purple plaque between two spinning rings (the game's own,
 from your ROM; issue #134), the others under
@@ -255,6 +255,15 @@ run. Copy the files to export or import ghosts. It starts as BEST on
 computers, where it costs no frame rate, and OFF on phones, which may not
 have the time for a second game. See [docs/GHOSTS.md](docs/GHOSTS.md).
 
+ZONE TOUR plays the game as one straight road, the way the classic Sonic games
+go: ISOLATED ISLAND, two levels of each of the five attractions, the final
+battle and the ending, with no lobby, roulette or Combi Catcher between. Pick
+the two characters, and a route screen between levels shows where you are. It
+has three slots of its own, saved after every level (your DATA slots are never
+touched, and SAVE DATA exports them), keeps the Chaos Rings you win, which
+decide the ending as ever, and has three awards. Not during netplay. See
+[docs/ZONE_TOUR.md](docs/ZONE_TOUR.md).
+
 LEVEL SELECT starts any level the same way, as practice: no clock, no record,
 no ghost, no speedrun split, and no awards, and save states, rewind and
 fast-forward all work. Beside TIME ATTACK's places it offers WORLD ENTRANCE
@@ -363,10 +372,10 @@ in `SaveData/achievements.ini`. Nothing is downloaded or uploaded and no
 account is involved. `F7` shows the list; see
 [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md) to write your own.
 
-Twenty-eight of them, 665 points, and none for just playing on: rings
+Thirty-one of them, 815 points, and none for just playing on: rings
 carried and kept, clears (quick, clean, at night or in the morning, with 100
 rings), each attraction finished, the Chaos Rings, the final battle and the
-ending, and sets built up over many sessions (a level cleared in every
+ending, a ZONE TOUR finished, and sets built up over many sessions (a level cleared in every
 attraction, as every leader, with every partner), which the list shows the
 progress of. Each was checked by driving the game to it rather than by
 reading the conditions.
@@ -646,7 +655,8 @@ open your game is held, untouched, and it carries on when you leave. See
   `--record-input`, so that something only a person can do — finishing a level,
   say — can be studied here as often as needed. `--level-select` makes the
   requests LEVEL SELECT ones and prints the scene reached and when the level
-  is over (`--level-select-none`: with PARTNER NONE). `--lobby-partner ID|none` and
+  is over (`--level-select-none`: with PARTNER NONE); `--zone-tour STOP` plays
+  ZONE TOUR from a stop on. `--lobby-partner ID|none` and
   `--lobby-time 0-3` stand in for the lobby shortcuts' choices.
   `--compare-native` runs a 4:3 machine beside a widescreen one and checks
   that the centre of the picture is the same; `--compare-ram` also checks
