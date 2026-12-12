@@ -845,6 +845,9 @@ people below. Thank you all: every report here led to a fix or a feature.
   ([#113](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/113)).
 - **[BrochachoTheBro](https://github.com/BrochachoTheBro)**: ZONE TOUR, the zones as
   one straight route ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
+- **[RGXsupersonic](https://github.com/RGXsupersonic)**: SELECT and SELECT + START as the
+  menu button, for handhelds that keep Guide for themselves
+  ([#166](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/166)).
 
 ### Thanks also to
 
