@@ -11,8 +11,25 @@ namespace chaotix {
 namespace {
 
 constexpr uint8_t kColour[2] = {0x12, 0x24};  // the player's, the partner's
+// How far past the 4:3 screen a hotspot can be and still be a character's
+// place: the widened margins (at most 80 px) and the whirlwind's circle
+// (Y -31 to 35) are well inside.
+constexpr int32_t kNearX = 160, kNearY = 128;
 
-bool is_character(const SpriteDraw& d, int who) { return d.colour == kColour[who] && d.bank >= 0 && d.bank < 16; }
+// A character's draw near the screen. Where only one character falls into
+// WORLD ENTRANCE from the sky (player and partner the same, as the
+// finished-run recording leaves them), the picture before it is put down
+// also holds that character's draws once more at Y 512, scaled 0x10: the
+// game's projection at the end of the fall, far below the screen. They are
+// no place to glide from (from there the glide drew the character off
+// screen for a quarter second); they are left as the game drew them.
+bool near_screen(const SpriteDraw& d) {
+    return d.x >= -kNearX && d.x < 320 + kNearX && d.y >= -kNearY && d.y < 224 + kNearY;
+}
+
+bool is_character(const SpriteDraw& d, int who) {
+    return d.colour == kColour[who] && d.bank >= 0 && d.bank < 16 && near_screen(d);
+}
 
 int32_t mix(int32_t a, int32_t b, double e) { return int32_t(std::lround(a + (b - a) * e)); }
 

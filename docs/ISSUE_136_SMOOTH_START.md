@@ -83,3 +83,73 @@ netplay peer with the option off sees the original jump.
 
 `chaotix_headless --start-glide` turns it on for tests. The run ends with
 `start glide: N glide(s), M pictures composed`.
+
+## WORLD ENTRANCE
+
+Reported on 0.16.2: the entrances in levels looked better, but in WORLD
+ENTRANCE the character still jumped a bit.
+
+![Back in WORLD ENTRANCE after the finished-run recording's level, one character, every second frame from 4862: SMOOTH START off (top) and on (bottom)](images/issue-136-world-entrance.png)
+
+### The ways into the lobby
+
+Each was run headless with SMOOTH START on, at 4:3 and widened (53 px):
+
+- **Two characters** (a new lobby, `--stage 300:7:0:0:2:7:0`; back after a
+  level, the finished-run recording with Charmy as partner; after losing
+  every life in a level; a widened lobby): the whirlwind, as at a level's
+  start. The game puts the pair down in the air at (184, 112) and (136, 104)
+  and they fall about 60 px to the floor. This already glided on 0.16.2, and
+  its frames are unchanged. The fall and the landing after it are the
+  game's own, as they are after any jump.
+- **One character** (back after the finished-run recording's level, where
+  player and partner are the same character, Bomb): it falls from the sky,
+  drawn scaled from 0x2A (far above, large) to 0xE6, and is put down at
+  full size 30 px lower (frame 4864, (160, 82) to (168, 112)). This is the
+  one that jumped.
+
+### Why the single character jumped
+
+The picture it is put down in (frame 4863) holds its draws twice: at the
+place where it lands, and at Y 512 scaled 0x10, the end of its fall
+projected far below the screen (clipped away, bar a stripe at the left
+edge for one picture, as in the original). The glide took the first draw as
+the character's place:
+
+- in that picture, the place at Y 512 was scaled, so no jump was seen;
+- in the next, the jump was from Y 512 at full size, so the character was
+  drawn below the screen for most of a quarter second and then came up
+  from the bottom. With SMOOTH START off it jumps 30 px, as the 32X does.
+
+### The repair
+
+A draw whose hotspot is far off the screen (over 160 px left or right of
+the 4:3 screen, or 128 px above or below it) is no character's place, and
+the glide leaves it as the game drew it (`near_screen` in
+`runtime/start_glide.cpp`). The whirlwind's circle (Y -31 to 35) and the
+widened margins are well inside. The character now glides from (160, 82)
+down to where the game has it, falling.
+
+Checked against 0.16.2 with `--hash-every 1 --state-hash-every 1`:
+
+- Off, every frame of the finished-run recording (to 4890) is 0.16.2's, at
+  4:3 and widened.
+- On, only frames 4864 to 4879 differ from 0.16.2 in the lobby. The level's
+  glides and the two-character entrances (a new lobby at 4:3 and widened,
+  the Charmy run, BOTANIC BASE 1's start) are frame for frame 0.16.2's.
+- On against off, the state hash differs on exactly the frames the picture
+  differs (60, the three glides): the machine is the same.
+- `--lockstep --start-glide` over the recording: 4900 frames bit-identical.
+
+Tests: `start_glide.a_draw_far_off_the_screen_is_no_place_to_glide_from`,
+`smooth_start_world_entrance_alone_glides_down` (and `_widescreen`),
+`smooth_start_off_world_entrance_unchanged`,
+`smooth_start_world_entrance_whirlwind`,
+`lockstep_smooth_start_world_entrance`.
+
+### Left as it is
+
+When player and partner are the same character they share a colour offset
+(CHARACTERS.md), so the glide cannot tell them apart. While they circle the
+whirlwind at a level's start, a picture can take one for the other and
+glide it across the circle (frame 1183 of the recording, as on 0.16.2).

@@ -109,6 +109,38 @@ TEST(start_glide, a_characters_draws_move_together_and_one_hidden_starts_at_its_
     CHECK(moves[3].x - moves[2].x < 7);
 }
 
+TEST(start_glide, a_draw_far_off_the_screen_is_no_place_to_glide_from) {
+    // WORLD ENTRANCE with one character (issue #136): it falls from the sky,
+    // growing, and the picture in which it is put down also holds its draws
+    // at Y 512, scaled 0x10 -- the end of the fall projected far below the
+    // screen. The glide starts from the last place on screen, not from
+    // there, and the far draws are left alone.
+    StartGlide g;
+    std::vector<SpriteMove> moves;
+    CHECK(!g.picture(picture({character(5, 0x24, 160, 81, 0xE4), character(13, 0x24, 151, 81, 0xE2)}), moves));
+    CHECK(!g.picture(picture({character(5, 0x24, 160, 82, 0xE6), character(13, 0x24, 152, 82, 0xE4)}), moves));
+    CHECK(g.picture(picture({character(5, 0x24, 168, 512, 0x10), character(13, 0x24, 40, 512, 0x10),
+                             character(5, 0x24, 168, 112, 0x100), character(13, 0x24, 160, 112, 0x100)}),
+                    moves));
+    CHECK_EQ(g.glides, 1u);
+    CHECK(!moves[0].on && !moves[1].on);
+    CHECK(moves[2].on && moves[3].on);
+    CHECK(std::abs(moves[2].x - 160) <= 1);
+    CHECK(std::abs(moves[2].y - 82) <= 1);
+    // On the way it stays on the screen and ends where the game has it.
+    int pictures = 1;
+    while (g.picture(picture({character(5, 0x24, 168, 112 + pictures, 0x100), character(13, 0x24, 160, 112 + pictures, 0x100)}), moves)) {
+        CHECK(moves[0].y >= 82 && moves[0].y <= 112 + pictures);
+        ++pictures;
+    }
+    CHECK_EQ(pictures, StartGlide::kPictures - 1);
+    // A character only far off the screen is not seen.
+    StartGlide h;
+    h.picture(picture({character(5, 0x24, 160, 82, 0xE6)}), moves);
+    CHECK(!h.picture(picture({character(5, 0x24, 168, 512, 0x100)}), moves));
+    CHECK_EQ(h.glides, 0u);
+}
+
 TEST(start_glide, a_character_gone_from_the_picture_ends_its_glide) {
     StartGlide g;
     std::vector<SpriteMove> moves;

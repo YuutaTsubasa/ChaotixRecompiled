@@ -809,6 +809,48 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(lockstep_widescreen_hud_flies_in PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lockstep: 2460 frames bit-identical")
 
+    # Issue #136: SMOOTH START in WORLD ENTRANCE. The finished-run recording
+    # comes back to the lobby with one character (player and partner the
+    # same): it falls from the sky, growing, and is put down 30 px lower at
+    # full size on frame 4864. The picture before it also holds its draws at
+    # Y 512 (scale 0x10), which 0.16.2 glided from: the character went off
+    # the bottom of the screen for a quarter second (0.16.2: 4870
+    # 3c1420d0bd409f3b, 4876 f3b6eae4821c6e4a). It now glides down from
+    # where it was last on screen. The level's two glides are as they were
+    # (one comes mid-circle: the two characters share a colour, so a picture
+    # can take one for the other). Off, the frames are 0.16.2's. The two-character entrance (the whirlwind, as in
+    # a level) already glided: its frames are 0.16.2's too.
+    set(_we_return --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run.txt)
+    add_test(NAME smooth_start_world_entrance_alone_glides_down
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4877 --start-glide ${_we_return}
+                --expect-hash 4864:b848833d21b9a5c9 --expect-hash 4870:82a25106d82cc528
+                --expect-hash 4876:d8bf1dde36056d6b)
+    add_test(NAME smooth_start_world_entrance_alone_glides_down_widescreen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4877 --start-glide --wide 53 ${_we_return}
+                --expect-hash 4864:b848833d21b9a5c9 --expect-hash 4870:82a25106d82cc528
+                --expect-hash 4876:d8bf1dde36056d6b)
+    set_tests_properties(smooth_start_world_entrance_alone_glides_down
+        smooth_start_world_entrance_alone_glides_down_widescreen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden.*start glide: 3 glide\\(s\\)"
+        FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME smooth_start_off_world_entrance_unchanged
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4877 ${_we_return}
+                --expect-hash 4864:fd206f94373138e8 --expect-hash 4870:ca74e86efc207540
+                --expect-hash 4876:6270d9201ea48187)
+    set_tests_properties(smooth_start_off_world_entrance_unchanged PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH|start glide")
+    add_test(NAME smooth_start_world_entrance_whirlwind
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 597 --start-glide --stage 300:7:0:0:2:7:0
+                --expect-hash 586:f8a9c6d8cbf02039 --expect-hash 590:58bff92403adfd0a
+                --expect-hash 596:55e142002af86ec1)
+    set_tests_properties(smooth_start_world_entrance_whirlwind PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden.*start glide: 2 glide\\(s\\)"
+        FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME lockstep_smooth_start_world_entrance
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4900 --lockstep --start-glide ${_we_return})
+    set_tests_properties(lockstep_smooth_start_world_entrance PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lockstep: 4900 frames bit-identical.*start glide: 3 glide\\(s\\), 45 pictures composed")
+
     # Knuckles glides right in BOTANIC BASE 1, then turns round by pressing
     # left with right still held, as a keyboard lets anyone do. The game sees
     # both and ends the glide, dropping him (issue #93). With the frontend's
