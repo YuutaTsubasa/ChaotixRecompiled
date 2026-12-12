@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 
@@ -26,7 +27,12 @@ SDL_GamepadAxis trigger_axis(const std::string& name);
 bool held(SDL_Gamepad* g, const std::string& name);
 
 // The Mega Drive pad the game sees, from the player's bindings (Mega Drive
-// button name -> SDL name). The left stick always steers as well.
-uint16_t mega_drive_buttons(SDL_Gamepad* g, const std::map<std::string, std::string>& binds);
+// button name -> SDL name). The left stick always steers as well. `seen`,
+// when given, says what the game sees of a bound button (its SDL name, and
+// whether it is down): the menu button is kept from the game that way
+// (issue #166).
+using Seen = std::function<bool(const std::string& sdl_name, bool held)>;
+uint16_t mega_drive_buttons(SDL_Gamepad* g, const std::map<std::string, std::string>& binds,
+                            const Seen& seen = {});
 
 } // namespace chaotix::pad_input

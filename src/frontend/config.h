@@ -111,7 +111,10 @@ struct Config {
     std::string device[2] = {"auto", "none"};
     // The gamepad button that opens this menu (Escape's counterpart). Only
     // buttons the emulated 6-button pad does not use are offered, so binding
-    // one never costs the game a button. SDL gamepad button name.
+    // one never costs the game a button. SDL gamepad button name, "back"
+    // (SELECT: the pad's MODE, which the game never reads) included, or
+    // "back+start" for SELECT and START together (issue #166,
+    // input/menu_chord.h).
     std::string menu_button = "leftstick";
     // Fast-forward (issue #45): the key (SDL key name), the gamepad button
     // (SDL gamepad button name, or "lefttrigger" / "righttrigger", or "none"),

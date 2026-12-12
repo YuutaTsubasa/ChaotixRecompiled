@@ -194,6 +194,10 @@ public:
     // A trigger pressed past half way, by SDL's name ("lefttrigger",
     // "righttrigger"). Only binding a game button takes one (issue #113).
     bool on_pad_trigger(const char* name);
+    // SELECT + START, the menu button that is two buttons (issue #166): what
+    // a one-button menu button does in the menu -- a page back, and out of
+    // the front end handing the game over. False when the menu is closed.
+    bool on_menu_chord();
     bool on_touch_down(float x, float y);
     bool on_touch_up();
     // Typing into a text row (the NETPLAY address and port): while it lasts
@@ -203,6 +207,8 @@ public:
     // right adds one; Enter or the pad's confirm button keeps the text,
     // Escape or its back button puts the old one back.
     bool editing_text() const { return editing_ != nullptr; }
+    // Waiting for a key or button to bind: the next press is the binding.
+    bool capturing() const { return open() && !awaiting_.empty(); }
     bool on_text(const char* text);
 
     void draw(ui::Ui& g, achievements::Tracker& ach);

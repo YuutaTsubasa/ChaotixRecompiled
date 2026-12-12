@@ -299,8 +299,19 @@ under FAST FORWARD PAD or STATES AND REWIND); one input never does two jobs.
 MENU BUTTON is Escape's counterpart on a controller: the emulated 6-button
 pad takes every face and shoulder button, so the choice is among the ones it
 leaves alone - left stick click (the default), right stick click,
-Guide/Home/PS, the touchpad click, or Share/Capture. The same button backs
-out of the menu again.
+Guide/Home/PS, the touchpad click, Share/Capture, SELECT, or SELECT + START.
+The same button backs out of the menu again (East/B does too).
+
+SELECT (Back/View/minus) is the emulated pad's Mode button, which this game
+never uses, so as the MENU BUTTON it opens the menu and no longer reaches the
+game. SELECT + START (issue #166; for handhelds such as the ROG Ally, whose
+Guide button opens the system's own overlay) opens and closes the menu with
+START pressed while SELECT is held, or SELECT pressed within a tenth of a
+second after START; that START never reaches the game, so nothing pauses
+behind the menu. START on its own still pauses (with this setting a tenth of a
+second late, while it waits to see whether SELECT follows) and SELECT on its
+own is still Mode. Each pad's pair is its own: one player's SELECT and the
+other's START do not open the menu.
 
 ### Fast-forward
 
@@ -354,8 +365,8 @@ OPTIONS > EXTRAS has RESET AWARDS, which asks twice before locking everything ag
 On-screen touch controls appear once the screen is touched (`TouchControls =
 Auto`), always (`On`), or never (`Off`). Gamepads work through SDL
 (Xbox, PlayStation and Nintendo layouts): West/South/East = A/B/C,
-LB/North/RB = X/Y/Z, Back = Mode (the game itself only uses three of those --
-see CONTROLS). Every other button belongs to the emulated
+LB/North/RB = X/Y/Z, Back (SELECT) = Mode (the game itself only uses three of
+those -- see CONTROLS; SELECT can be the MENU BUTTON instead). Every other button belongs to the emulated
 6-button pad, so the menu is on one of the spare buttons (see MENU BUTTON
 above); East/B backs out of it too. On touch devices virtual controls appear
 over the game, with a menu button (three bars) in the top-left corner that

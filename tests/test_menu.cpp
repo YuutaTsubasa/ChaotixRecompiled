@@ -565,13 +565,157 @@ TEST(menu, the_menu_button_can_be_chosen_on_the_controls_page) {
     CHECK_STR(cfg.menu_button, "leftstick");
     // Every offered button must be one SDL knows and the emulated pad does
     // not use, or choosing it would either do nothing or cost the game a
-    // button.
+    // button. SELECT is the pad's MODE, which this game never reads; SELECT
+    // + START is the pair (issue #166).
     for (int i = 0; i < 8; ++i) {
         m.on_key(SDLK_RIGHT);
+        if (cfg.menu_button == "back+start") continue;
         CHECK(SDL_GetGamepadButtonFromString(cfg.menu_button.c_str()) != SDL_GAMEPAD_BUTTON_INVALID);
-        for (const auto& [button, bound] : cfg.pads) CHECK(bound != cfg.menu_button);
-        for (const auto& [button, bound] : cfg.pads2) CHECK(bound != cfg.menu_button);
+        for (const auto& [button, bound] : cfg.pads) CHECK(bound != cfg.menu_button || button == "mode");
+        for (const auto& [button, bound] : cfg.pads2) CHECK(bound != cfg.menu_button || button == "mode");
     }
+}
+
+TEST(menu, select_and_select_start_can_be_the_menu_button) {
+    // Issue #166: a ROG Ally's Guide button opens the handheld's own
+    // overlay. SELECT (SDL's "back") and SELECT + START are offered too,
+    // after the spare buttons, and say what they are.
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    m.toggle();
+    CHECK(select_row(m, "CONTROLS"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(select_row(m, "MENU BUTTON"));
+    CHECK_STR(m.selected_value(), "LEFT STICK CLICK");
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK_STR(cfg.menu_button, "back+start");
+    CHECK_STR(m.selected_value(), "SELECT + START");
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK_STR(cfg.menu_button, "back");
+    CHECK_STR(m.selected_value(), "SELECT");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK_STR(cfg.menu_button, "leftstick");
+
+    // SELECT as the menu button closes the menu, and goes back a page, as
+    // the stick click did; East still backs out too.
+    cfg.menu_button = "back";
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_BACK));
+    CHECK_STR(m.page_name(), "main");
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_BACK));
+    CHECK(!m.open());
+    CHECK(!m.on_pad(SDL_GAMEPAD_BUTTON_BACK));   // closed: the app opens it
+    m.toggle();
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_EAST));
+    CHECK(!m.open());
+
+    // SELECT + START is two buttons: the app opens and closes the menu on
+    // the pair (input/menu_chord.h); in the menu neither alone closes it, and
+    // the stick click is the game's again.
+    cfg.menu_button = "back+start";
+    m.toggle();
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_BACK));
+    CHECK(m.open());
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_START));
+    CHECK(m.open());
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_LEFT_STICK));
+    CHECK(m.open());
+    CHECK(!m.capturing());
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_EAST));
+    CHECK(!m.open());
+    // The pair, as the app reports it, backs out as the one button does: a
+    // page at a time, and out of the front end handing the game over.
+    CHECK(!m.on_menu_chord());                 // closed: the app opens it
+    m.toggle();
+    CHECK(select_row(m, "OPTIONS"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_STR(m.page_name(), "options");
+    CHECK(m.on_menu_chord());
+    CHECK_STR(m.page_name(), "main");
+    CHECK(m.on_menu_chord());
+    CHECK(!m.open());
+    bool handed_over = false;
+    Menu::Hooks hooks;
+    hooks.front_closed = [&handed_over] { handed_over = true; };
+    m.set_hooks(hooks);
+    m.open_front();
+    CHECK(m.on_menu_chord());
+    CHECK(!m.open());
+    CHECK(handed_over);
+}
+
+TEST(menu, select_is_not_offered_when_a_game_button_needs_it) {
+    // SELECT as the menu button never reaches the game. That is free while
+    // only MODE (unused by this game) is on it; with another button bound
+    // there it is stepped over, and binding one there moves the menu off it.
+    Config cfg;
+    cfg.set_defaults();
+    cfg.pads["c"] = "back";
+    Menu m;
+    m.bind(cfg);
+    m.toggle();
+    CHECK(select_row(m, "CONTROLS"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(select_row(m, "MENU BUTTON"));
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK_STR(cfg.menu_button, "back+start");
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK_STR(cfg.menu_button, "misc1");   // not SELECT
+
+    Config cfg2;
+    cfg2.set_defaults();
+    cfg2.menu_button = "back";
+    Menu m2;
+    m2.bind(cfg2);
+    m2.toggle();
+    CHECK(select_row(m2, "CONTROLS"));
+    CHECK(m2.on_key(SDLK_RETURN));
+    CHECK(select_row(m2, "1P GAMEPAD"));
+    CHECK(m2.on_key(SDLK_RETURN));
+    CHECK_STR(m2.page_name(), "keys");
+    CHECK(select_row(m2, "C"));
+    CHECK(m2.on_key(SDLK_RETURN));
+    CHECK(m2.capturing());
+    CHECK(m2.on_pad(SDL_GAMEPAD_BUTTON_BACK));   // C on SELECT
+    CHECK(!m2.capturing());
+    CHECK_STR(cfg2.pads["c"], "back");
+    CHECK(cfg2.menu_button != "back");
+    CHECK_STR(cfg2.menu_button, "back+start");    // the next free choice
+    // MODE back on SELECT keeps SELECT as the menu button.
+    cfg2.pads["c"] = "b";
+    cfg2.menu_button = "back";
+    CHECK(select_row(m2, "MODE"));
+    CHECK(m2.on_key(SDLK_RETURN));
+    CHECK(m2.on_pad(SDL_GAMEPAD_BUTTON_BACK));
+    CHECK_STR(cfg2.pads["mode"], "back");
+    CHECK_STR(cfg2.menu_button, "back");
+}
+
+TEST(menu, the_menu_button_setting_survives_a_restart) {
+    // New values save and load as they are; a file from before, with one of
+    // the old values, loads unchanged.
+    const std::string path = (std::filesystem::temp_directory_path() / "chaotix_menu_button.ini").string();
+    for (const char* v : {"back", "back+start", "leftstick", "rightstick", "guide", "touchpad", "misc1"}) {
+        Config cfg;
+        cfg.set_defaults();
+        cfg.menu_button = v;
+        CHECK(cfg.save(path));
+        Config back;
+        back.set_defaults();
+        CHECK(back.load(path));
+        CHECK_STR(back.menu_button, v);
+    }
+    if (FILE* f = std::fopen(path.c_str(), "w")) {
+        std::fputs("[Input]\nMenuButton = rightstick\n", f);
+        std::fclose(f);
+    }
+    Config old;
+    old.set_defaults();
+    CHECK(old.load(path));
+    CHECK_STR(old.menu_button, "rightstick");
+    std::filesystem::remove(path);
 }
 
 TEST(menu, the_binding_page_says_what_each_button_does) {

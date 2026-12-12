@@ -132,8 +132,8 @@ TEST(game_font, atlas_from_tiles_keeps_the_order_and_colours) {
     std::string why;
     const auto palette = grey_palette();
     CHECK(game_font_from_tiles(numbered_tiles(), palette, f, &why));
-    CHECK_EQ(f.glyph_count, 53);  // 47 from the ROM, ':' '<' '>' '/' '[' ']' made from them
-    CHECK_EQ(f.width, 53 * GameFont::kGlyphW);
+    CHECK_EQ(f.glyph_count, 54);  // 47 from the ROM, ':' '<' '>' '/' '[' ']' '+' made from them
+    CHECK_EQ(f.width, 54 * GameFont::kGlyphW);
     CHECK_EQ(f.height, GameFont::kGlyphH + GameFont::kSmallGlyphH);
     CHECK_EQ(f.glyph_for('0'), 0);
     CHECK_EQ(f.glyph_for('9'), 9);
@@ -144,6 +144,7 @@ TEST(game_font, atlas_from_tiles_keeps_the_order_and_colours) {
     CHECK_EQ(f.glyph_for('.'), 40);
     CHECK_EQ(f.glyph_for('['), 51);
     CHECK_EQ(f.glyph_for(']'), 52);
+    CHECK_EQ(f.glyph_for('+'), 53);
     CHECK_EQ(f.glyph_for('%'), -1);
     // Glyph g is drawn in palette colour g % 15 + 1, its left column clear,
     // both its tiles (the top one, then the one below).
@@ -159,6 +160,7 @@ TEST(game_font, atlas_from_tiles_keeps_the_order_and_colours) {
     CHECK(!f.supports("65%"));
     CHECK(f.supports("Up/Down"));
     CHECK(!f.supports("(1)"));
+    CHECK(f.supports("SELECT + START"));
     CHECK_EQ(f.width_of("BACK TO TITLE"), 13 * 8);
     // Too few tiles is not a font.
     GameFont none;
@@ -209,8 +211,8 @@ TEST(game_font, the_rom_has_the_font) {
     CHECK(rom.load(CHAOTIX_TEST_ROM, &err));
     GameFont f;
     CHECK(build_game_font(rom.data, f, &err));
-    CHECK_EQ(f.glyph_count, 53);
-    CHECK_EQ(f.width, 424);
+    CHECK_EQ(f.glyph_count, 54);
+    CHECK_EQ(f.width, 432);
     CHECK_EQ(f.height, 24);
     // White digits, yellow letters, as the TRAINING screen shows them.
     auto ink = [&f](char c) {
