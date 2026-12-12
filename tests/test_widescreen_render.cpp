@@ -178,6 +178,27 @@ TEST(widescreen_render, extra_rows_display_shadow_sprites_including_centre) {
     }
 }
 
+TEST(widescreen_render, a_rectangle_with_the_screens_corners_is_a_screen_flash) {
+    // Issue #5: the flash as Espio breaks out of his capsule in INTRODUCTION.
+    const int fx[] = {0, 320, 320, 0}, fy[] = {0, 0, 224, 224};
+    CHECK(patches::is_screen_flash(4, fx, fy));
+    const int gx[] = {320, 0, 0, 320}, gy[] = {224, 224, 0, 0};  // another order
+    CHECK(patches::is_screen_flash(4, gx, gy));
+    const int hx[] = {0, 319, 319, 0}, hy[] = {0, 0, 223, 223};  // the native screen exactly
+    CHECK(patches::is_screen_flash(4, hx, hy));
+    // Not the whole screen: the title card's bars, a box, a slanted quad.
+    const int ax[] = {0, 200, 200, 0}, ay[] = {128, 128, 184, 184};
+    CHECK(!patches::is_screen_flash(4, ax, ay));
+    const int bx[] = {0, 320, 320, 0}, by[] = {0, 0, 200, 224};
+    CHECK(!patches::is_screen_flash(4, bx, by));
+    const int cx[] = {-28, 340, 330, -20}, cy[] = {-21, -10, 240, 230};
+    CHECK(!patches::is_screen_flash(4, cx, cy));
+    const int dx[] = {0, 320, 0}, dy[] = {0, 224, 224};  // a triangle
+    CHECK(!patches::is_screen_flash(3, dx, dy));
+    const int ex[] = {0, 320, 320, 320}, ey[] = {0, 0, 224, 0};  // three corners
+    CHECK(!patches::is_screen_flash(4, ex, ey));
+}
+
 TEST(widescreen_render, the_intro_eggman_scene_is_widened) {
     // Issue #5: INTRODUCTION level 0's scripted scene (Eggman, then Metal
     // Sonic) used to be kept 4:3 while the script's C21C bit 2 was set.
@@ -447,7 +468,7 @@ TEST(widescreen_render, intro_eggman_scene_is_widened_with_local_rom) {
     m->wide_enabled = true;
     m->wide_extra = 53;
     install_recompiled_code(*m, true);
-    int kick = -1, checked = 0;
+    int kick = -1, checked = 0, flashes = 0;
     for (int f = 0; f < 3800; ++f) {
         uint16_t buttons = f >= 1400 ? PAD_RIGHT : 0;
         if (f >= 1440 && f < 3734 && (f - 1440) % 120 < 14) buttons |= PAD_C;
@@ -484,8 +505,25 @@ TEST(widescreen_render, intro_eggman_scene_is_widened_with_local_rom) {
             CHECK(right > 53 * kActiveLines / 2);
             ++checked;
         }
+        // Espio breaking out of his capsule: the screen flashes white for a
+        // picture, twice. The flash covers the whole widened screen, not a
+        // white 4:3 square in the level (issue #5).
+        if (m->wide_active && m->fb_width == 426) {
+            auto white = [&](int x, int y) {
+                const auto px = m->framebuffer[y * kScreenWidth + x];
+                return ((px >> 16) & 0xFF) > 230 && ((px >> 8) & 0xFF) > 230 && (px & 0xFF) > 230;
+            };
+            int centre = 0, margins = 0;
+            for (int y = 0; y < kActiveLines; ++y)
+                for (int x = 0; x < m->fb_width; ++x) (x < 53 || x >= 373 ? margins : centre) += white(x, y);
+            if (centre > 320 * kActiveLines * 9 / 10) {
+                CHECK_EQ(margins, 2 * 53 * kActiveLines);
+                ++flashes;
+            }
+        }
     }
     CHECK_EQ(checked, 5);
+    CHECK_EQ(flashes, 2);
     // His walk was carried on for some pictures (about 15 at 53 px), and
     // then left alone.
     CHECK(m->intro_exit.pictures_carried >= 8);

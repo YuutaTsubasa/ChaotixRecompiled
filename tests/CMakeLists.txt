@@ -766,6 +766,37 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --expect-hash 2416:14946f9ec3d2ec51 --expect-hash 2600:cafccf7cb48d6321)
     set_tests_properties(intro_eggman_scene_4_3_unchanged PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # Issue #5: as Espio breaks out of his capsule the screen flashes white
+    # for a picture, twice: one 32X polygon with the screen's corners
+    # (patches::is_screen_flash). It reached the margins by one column, so
+    # the widened screen showed a white 4:3 square in the level. It now
+    # covers the whole widened screen: 2729 and 2733 (0.16.1: 49e6dcb989b9851e,
+    # 1d5b48f762a94733); the pictures either side are 0.16.1's. Story mode
+    # at 3957 and 3961 (0.16.1: 02d9e7703bc37917, 54b157bbd9b45e5c); 80 px
+    # with 16 rows below at 2737 and 2741, the rows below white too (0.16.1:
+    # a06ce3515017a4ca, bd53374c8a14b2f5). In 4:3 it is as it was.
+    add_test(NAME widescreen_intro_capsule_flash_fills_the_screen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2735 --wide 53 ${_intro_walk}
+                --expect-hash 2728:24edccb4c78f7313 --expect-hash 2729:f3903988fbe18f09
+                --expect-hash 2730:d96f25d227b56718 --expect-hash 2733:85c2f8dde27a9938
+                --expect-hash 2734:e9903ce820079201)
+    set_tests_properties(widescreen_intro_capsule_flash_fills_the_screen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME widescreen_intro_story_capsule_flash_fills_the_screen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3962 --wide 53 ${_intro_story}
+                --expect-hash 3957:3313be7227825648 --expect-hash 3961:475577843db13daf)
+    set_tests_properties(widescreen_intro_story_capsule_flash_fills_the_screen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME widescreen_intro_capsule_flash_fills_the_screen_80
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2742 --wide 80 --wide-bottom 16 ${_intro_walk}
+                --expect-hash 2737:b149107ef219edf6 --expect-hash 2741:a72924fc3b939b25)
+    set_tests_properties(widescreen_intro_capsule_flash_fills_the_screen_80 PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME intro_capsule_flash_4_3_unchanged
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2862 ${_intro_walk}
+                --expect-hash 2857:690173d07f504260 --expect-hash 2861:2ae714125535e78f)
+    set_tests_properties(intro_capsule_flash_4_3_unchanged PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
     # The whole scene widened, to the next level's start: the interpreter and
     # the recompiled code agree on every frame.
     add_test(NAME lockstep_widescreen_intro_eggman_scene

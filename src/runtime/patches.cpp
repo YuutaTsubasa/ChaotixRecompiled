@@ -553,6 +553,23 @@ bool fill_clears_margins(const Machine& m, uint32_t line_off, uint32_t words, ui
     return y < m.level_poly_y0 || y > m.level_poly_y1;
 }
 
+bool is_screen_flash(int n, const int* vx, const int* vy) {
+    if (n != 4) return false;
+    int xmin = INT32_MAX, xmax = INT32_MIN, ymin = INT32_MAX, ymax = INT32_MIN;
+    for (int i = 0; i < n; ++i) {
+        xmin = std::min(xmin, vx[i]), xmax = std::max(xmax, vx[i]);
+        ymin = std::min(ymin, vy[i]), ymax = std::max(ymax, vy[i]);
+    }
+    if (xmin > 0 || xmax < kFullRect[1] || ymin > 0 || ymax < kFullRect[3]) return false;
+    // Each vertex a corner of that box, and all four of them.
+    unsigned corners = 0;
+    for (int i = 0; i < n; ++i) {
+        if ((vx[i] != xmin && vx[i] != xmax) || (vy[i] != ymin && vy[i] != ymax)) return false;
+        corners |= 1u << ((vx[i] == xmax ? 1 : 0) | (vy[i] == ymax ? 2 : 0));
+    }
+    return corners == 0xF;
+}
+
 void level_polygon_margins(Machine& m, const sh2::State& c) {
     // Whatever this draws is not the title card's last sprite (card_exit.h),
     // even when it returns before card_exit::polygon looks at it.
@@ -586,15 +603,20 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
     const int eb = std::clamp(m.wide_extra_bottom, 0, kMaxWideExtraBottom);
     const int top = kFullRect[2], bottom = kFullRect[3] + eb;
     // Wholly inside the native columns and rows: nothing for the margins.
-    if (xmin >= 0 && xmax < kNativeWidth && ymax <= kFullRect[3]) return;
+    if (xmin >= 0 && xmax < kNativeWidth && ymax <= kFullRect[3] && !is_screen_flash(n, vx, vy)) return;
     if (xmax < -e || xmin >= kNativeWidth + e || ymax < top || ymin > bottom) return;
     uint8_t* shadow = m.fb_margin[m.mars.fb_display ^ 1];
     const uint8_t fill[2] = {uint8_t(c.r[13] >> 8), uint8_t(c.r[13])};
+    // A rectangle with the screen's corners is a flash over the whole screen
+    // (is_screen_flash): it covers the whole widened screen, both margins and
+    // the rows below, edge to edge.
+    const bool flash = is_screen_flash(n, vx, vy);
+    if (flash) intro_exit::screen_flash(m);
     // Each row's span, as the rasterizer steps its edges: x in 8.8 from the
     // upper vertex, rounded, over the rows the edge covers.
-    for (int y = std::max(ymin, top); y <= std::min(ymax, bottom); ++y) {
-        int left = INT32_MAX, right = INT32_MIN;
-        for (int i = 0; i < n; ++i) {
+    for (int y = std::max(ymin, top); y <= (flash ? bottom : std::min(ymax, bottom)); ++y) {
+        int left = flash ? -e : INT32_MAX, right = flash ? kNativeWidth - 1 + e : INT32_MIN;
+        for (int i = 0; i < n && !flash; ++i) {
             int x0 = vx[i], y0 = vy[i], x1 = vx[(i + 1) % n], y1 = vy[(i + 1) % n];
             if (y0 > y1) std::swap(x0, x1), std::swap(y0, y1);
             if (y < y0 || y > y1 || y0 == y1) continue;

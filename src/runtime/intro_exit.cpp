@@ -157,6 +157,7 @@ void start_walk(State& k) {
 struct Sink {
     const Machine* m;
     State* k;
+    bool hidden = false;  // under a screen flash: counted, not shown
     int visible = 0;
 };
 
@@ -165,26 +166,28 @@ void build_overlay(Machine& m, const Draw& d) {
     clear_overlay(k);
     if (!k.still) return;
     // His still draw out of the margins: what was there before him, where
-    // nothing has been drawn over him since.
+    // nothing has been drawn over him since. A screen flash drawn after him
+    // covers him whole, his bytes of its colour too: nothing to take out.
     const uint8_t* shadow = m.fb_margin[m.mars.fb_display & 1];
-    for (const Draw::Byte& b : d.margin) {
-        int x = 0, y = 0;
-        screen_xy(b.o, x, y);
-        if (shadow[b.o] == b.his && in_margins(m, x, y)) put(k, x, y, b.under);
-    }
+    if (!d.covered)
+        for (const Draw::Byte& b : d.margin) {
+            int x = 0, y = 0;
+            screen_xy(b.o, x, y);
+            if (shadow[b.o] == b.his && in_margins(m, x, y)) put(k, x, y, b.under);
+        }
     // His walk, carried on.
     if (k.walking_on) {
         ++k.steps;
         const int n = int(k.walk.size());
         const Draw& g = k.walk[size_t(n - k.period + (k.steps - 1) % k.period)];
         const int x = int((k.x0 + k.step * k.steps) >> 8);
-        Sink s{&m, &k};
+        Sink s{&m, &k, d.covered};
         auto sink = [](void* user, uint32_t o, uint8_t v) {
             Sink& s = *static_cast<Sink*>(user);
             int sx = 0, sy = 0;
             screen_xy(o, sx, sy);
             if (!in_margins(*s.m, sx, sy)) return;
-            put(*s.k, sx, sy, v);
+            if (!s.hidden) put(*s.k, sx, sy, v);
             ++s.visible;
         };
         SpriteDraw sd = sprite_of(g, x);
@@ -277,6 +280,12 @@ void blit(Machine& m, const sh2::State& c, uint32_t pc) {
         if (!native) c.d->margin.push_back({o, v, c.shadow[o]});
     };
     rasterise_sprite(sprite_of(d, d.x), d.bytes.data(), size, sink, &cap);
+}
+
+void screen_flash(Machine& m) {
+    State& k = m.intro_exit;
+    Draw& d = k.drawn[(m.mars.fb_display ^ 1) & 1];
+    if (k.on && d.on) d.covered = true;
 }
 
 void flipped(Machine& m) {
