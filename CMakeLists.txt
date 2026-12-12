@@ -50,6 +50,7 @@ add_library(chaotix_runtime STATIC
     src/runtime/system.cpp
     src/runtime/patches.cpp
     src/runtime/card_exit.cpp
+    src/runtime/intro_exit.cpp
     src/runtime/stage_select.cpp
     src/runtime/lobby.cpp
     src/runtime/tether.cpp

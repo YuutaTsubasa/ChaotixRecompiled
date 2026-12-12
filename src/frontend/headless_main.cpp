@@ -1973,6 +1973,10 @@ int main(int argc, char** argv) {
     if (entry_frames)
         std::printf("widescreen: the way into the special stage wide from frame %llu for %llu frames\n",
                     (unsigned long long)entry_first, (unsigned long long)entry_frames);
+    // Eggman's walk off the margins in INTRODUCTION (runtime/intro_exit.h).
+    if (m->intro_exit.pictures_carried)
+        std::printf("widescreen: Eggman's walk carried on in the margins for %llu pictures\n",
+                    (unsigned long long)m->intro_exit.pictures_carried);
     print_recomp_stats(*m);
     // Whether the game saved, and when: tests check that a finished level
     // reaches the cartridge save, and that a time attack run does not.

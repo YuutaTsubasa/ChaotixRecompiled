@@ -375,6 +375,7 @@ void Machine::vdp32x_write(uint32_t off, uint32_t v, int size) {
                 mars.fb_display = mars.fb_select_req;
                 if (sprites) sprites->flipped(*this);
                 card_exit::flipped(*this);
+                intro_exit::flipped(*this);
             }
         }
         break;

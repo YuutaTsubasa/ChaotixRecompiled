@@ -60,3 +60,5 @@ were plane B's (the lobby's background pictures, which must keep their native
 ring), not the catapult outrunning plane A; and the palette is chosen by area
 from a table, so the margins can be drawn in the next area's colours. The
 INTRODUCTION Eggman scene stays 4:3 on purpose; nothing widens it any more.
+(It is widened since, with Eggman walking on off the widened screen:
+ISSUE_5_WIDESCREEN_FIXES.md, item 10.)

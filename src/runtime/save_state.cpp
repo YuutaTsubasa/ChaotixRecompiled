@@ -241,6 +241,8 @@ bool deserialize(Machine& m, const uint8_t* data, size_t n, unsigned flags, std:
     if (m.sprites) m.sprites->reset();
     // So did what the title card left in the margins (card_exit.h).
     card_exit::reset(m);
+    // And Eggman's walk off the margins (intro_exit.h).
+    intro_exit::reset(m);
     return true;
 }
 

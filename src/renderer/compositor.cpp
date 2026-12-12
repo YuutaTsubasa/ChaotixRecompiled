@@ -120,6 +120,19 @@ void Machine::render_line32x(int ln, uint32_t* all, int extra, bool wide_src, co
             if (ln >= kActiveLines)
                 for (int x = 0; x < kNativeWidth; ++x) over(x);
         }
+        // Eggman in INTRODUCTION (runtime/intro_exit.h): his still draw out
+        // of the margins, and his walk carried on there.
+        if (wide_src && intro_exit.overlay_on && ln >= 0 && ln < card_exit::kOverlayRows) {
+            const uint16_t* ov = intro_exit.overlay.data() + ln * card_exit::kOverlayCols + card_exit::kOverlayLeft;
+            auto over = [&](int x) {
+                if (ov[x]) put(x + extra, enc[ov[x] & 0xFF]);
+            };
+            const int e = std::min(extra, card_exit::kOverlayLeft);
+            for (int x = -e; x < 0; ++x) over(x);
+            for (int x = kNativeWidth; x < kNativeWidth + e; ++x) over(x);
+            if (ln >= kActiveLines)
+                for (int x = 0; x < kNativeWidth; ++x) over(x);
+        }
         break;
     }
     case 2: {  // direct colour, 15 bpp

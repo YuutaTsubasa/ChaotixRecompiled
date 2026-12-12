@@ -1056,7 +1056,7 @@ void Menu::build_video() {
                       [c] { return on_off(c->widescreen); },
                       [c](int s) { if (s) c->widescreen = !c->widescreen; }});
     // No WIDE LOBBY any more: WORLD ENTRANCE is widescreen as it is (issue
-    // #61), and the INTRODUCTION Eggman scene stays 4:3 on purpose.
+    // #61), and so is the INTRODUCTION Eggman scene (issue #5).
     items_.push_back({"WIDE HUD",
                       [c] { return on_off(c->wide_hud); },
                       [c](int s) { if (s) c->wide_hud = !c->wide_hud; },

@@ -462,8 +462,9 @@ bool bonus_tunnel(const Machine& m, uint8_t* lut);
 // (title_margins), DATA LOAD and the menus after TRAINING their tiled rock
 // (menu_margins); the special stage has
 // its own support (special_stage_active, above). The
-// scripted Eggman encounter in INTRODUCTION level 0 also stays native while
-// C21C bit2 is set: its actors wait just outside the original viewport.
+// scripted Eggman encounter in INTRODUCTION level 0 is widened as well since
+// issue #5; Eggman, whom the game leaves standing just outside the 4:3
+// screen, walks on off the widened one (runtime/intro_exit.h).
 bool wide_scene_active(const Machine& m);
 
 // The title screen (issue #77): game mode $08, from the intro (the city, then
@@ -531,10 +532,10 @@ bool special_stage_entry(const Machine& m);
 //   palette areas are drawn in their own colours (lobby_margins, below).
 // - The final boss's arena is drawn by the special stage's polygon code with
 //   the screen's rectangle; it is widened as the stage is (PolyScene::Boss).
-// The scripted Eggman encounter in INTRODUCTION level 0 stays 4:3 on purpose
-// (the user's decision: Eggman walks out to the left, and widened that looks
-// wrong); nothing lifts that mask any more. Machine::wide_everywhere (the
-// former WIDE LOBBY option) has no effect.
+// The scripted Eggman encounter in INTRODUCTION level 0 was kept 4:3 too
+// (Eggman stood in the left margin); it is widened since issue #5
+// (runtime/intro_exit.h). Machine::wide_everywhere (the former WIDE LOBBY
+// option) has no effect.
 constexpr uint16_t kWorldEntrance = 7;
 constexpr uint16_t kLastLobbyLevel = 1;
 constexpr uint16_t kFinalBossLevel = 2;

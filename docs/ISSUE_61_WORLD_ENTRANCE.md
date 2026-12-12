@@ -7,8 +7,9 @@ issue #56 (ISSUE_56_FINAL_BOSS.md); OPTIONS > VIDEO > WIDE LOBBY widened the
 lobby anyway, glitches and all. Now the lobby and the final boss are
 widescreen by default, without the glitches, and WIDE LOBBY is gone. The
 ending's scenes stayed 4:3 here (since issue #5 they are widened too, see
-ISSUE_5_WIDESCREEN_FIXES.md), and so does the INTRODUCTION Eggman scene (on
-purpose: Eggman walks out to the left, and widened that looks wrong).
+ISSUE_5_WIDESCREEN_FIXES.md), and so did the INTRODUCTION Eggman scene (on
+purpose: Eggman walks out to the left, and widened that looked wrong; it is
+widened since, ISSUE_5_WIDESCREEN_FIXES.md item 10).
 
 ## Reproducing it
 
@@ -131,7 +132,7 @@ found in their margins (ISSUE_5_WIDESCREEN_FIXES.md, item 9).
 ### WIDE LOBBY
 
 With the lobby widened by default and the INTRODUCTION Eggman scene kept 4:3
-on purpose, the option had nothing left to do. It is gone from the menu and
+on purpose (widened since issue #5's item 10), the option had nothing left to do. It is gone from the menu and
 from new settings files; `WidescreenEverywhere`, `Machine::wide_everywhere`
 and `--wide-everywhere` are still read (recordings, ghosts and netplay carry
 it) and change nothing.

@@ -1,6 +1,7 @@
 // Runtime game patches (see patches.h).
 #include "runtime/patches.h"
 #include "runtime/card_exit.h"
+#include "runtime/intro_exit.h"
 #include "runtime/chaos_forms.h"
 #include "runtime/lobby.h"
 #include "runtime/sprite_record.h"
@@ -618,6 +619,8 @@ void sh2_hook(Machine& m, sh2::State& c, uint32_t pc) {
     if (pc == kSh2Polygon) { level_polygon_margins(m, c); return; }
     // The title card's sprites (card_exit.h).
     if (m.card_exit.running) card_exit::blit(m, c, pc);
+    // Eggman in INTRODUCTION (intro_exit.h).
+    if (m.intro_exit.on) intro_exit::blit(m, c, pc);
     if (pc != kSh2BlitScaled || c.id != 0 || c.pr != kBonusItemReturn) return;
     if (!m.wide_special || PolyScene(m.poly_scene) != PolyScene::Bonus) return;
     // As far right as the centre the handler was given.
@@ -855,12 +858,9 @@ bool ending_scene(const Machine& m) {
 
 bool wide_scene_active(const Machine& m) {
     if (!wide_zone(m) && !ending_scene(m)) return false;
-    // INTRODUCTION's first encounter parks Eggman at screen X=-49 while the
-    // script continues, and stages Metal Sonic outside the native view too.
-    // $8A6CB8 sets C21C bit2 when that sequence starts; level initialization
-    // clears it. Other levels reuse these camera flags, so keep this scoped.
-    if (wram16(m, kSceneZone) == 6 && wram16(m, kSceneLevel) == 0 && (m.wram[0xC21C] & 0x04))
-        return false;
+    // INTRODUCTION's Eggman scene is widened too (issue #5): Eggman, whom
+    // the game leaves standing just outside the 4:3 screen, walks on off the
+    // widened one (intro_exit.h).
     if (m.level_seen_frame == ~0ull) return false;
     if (m.level_seen_frame + 8 >= m.frame_count) return true;  // the level is running
     // The level engine has stopped, but it also stops while the game is
@@ -1078,6 +1078,7 @@ void install(Machine& m) {
     m.plane_fill_clamped = true;
     m.tether_called = false;
     card_exit::reset(m);
+    intro_exit::reset(m);
 }
 
 } // namespace chaotix::patches

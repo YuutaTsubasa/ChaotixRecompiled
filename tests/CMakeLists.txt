@@ -722,6 +722,56 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --expect-hash 803:3c1933ff7f3624c2)
     set_tests_properties(widescreen_title_card_leaves_the_margin_64 PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # Issue #5: INTRODUCTION's Eggman scene (place 6, level 0) is widened. It
+    # was kept 4:3: Eggman walks off to the left, and the game puts him down
+    # in his standing pose 49 px left of the 4:3 screen (his world X past
+    # 0xBD0, $8A6EAC), where he stayed in the margin for the whole scene.
+    # The host carries his walk on in the margins until he is off the
+    # widened screen (runtime/intro_exit.h). The stage request below and
+    # story mode (DATA LOAD > NEW, game mode 0x58) both reach the scene;
+    # Eggman is put down at 2404 and 3633. 2404, 2408: still walking in the
+    # left margin; 2416, 2600: gone, the margins showing the level. On 0.16.0
+    # these frames were 4:3 with black bars (856576e953acb8a6,
+    # 2c03a296ab97120f, b4437c7120026343, 1b45ee0c4c33312e; story mode
+    # 4c265321dfc7fca2, b77bfc6a84a01082, fdf3efad1bc6596e, 851019c8d96ea7e0).
+    set(_intro_walk --stage 600:6:0:0:2:7:0 --press 1400:right:3600)
+    foreach(_f RANGE 1440 3720 120)
+        list(APPEND _intro_walk --press ${_f}:c:14)
+    endforeach()
+    set(_intro_story --press 1750:start:5 --press 1950:start:5 --press 2300:start:5 --press 2400:right:500
+                     --press 2920:down:80 --press 2940:c:4 --press 2960:c:4 --press 2980:c:4 --press 3010:right:3000)
+    foreach(_f 2440 2560 2680 2800)
+        list(APPEND _intro_story --press ${_f}:c:14)
+    endforeach()
+    foreach(_f RANGE 3140 5000 120)
+        list(APPEND _intro_story --press ${_f}:c:14)
+    endforeach()
+    add_test(NAME widescreen_intro_eggman_walks_off
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2601 --wide 53 ${_intro_walk}
+                --expect-hash 2404:274a702cfbe56583 --expect-hash 2408:7917d211d6be730e
+                --expect-hash 2416:57c998714ecb91a7 --expect-hash 2600:c09e284597af315a)
+    set_tests_properties(widescreen_intro_eggman_walks_off PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden.*Eggman's walk carried on in the margins for 10 pictures"
+        FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME widescreen_intro_story_eggman_walks_off
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3901 --wide 53 ${_intro_story}
+                --expect-hash 3633:954521a1935ff5ab --expect-hash 3637:00fca38fefa0dbbd
+                --expect-hash 3645:77a872a8c195cc8e --expect-hash 3900:2c11c078ef322148)
+    set_tests_properties(widescreen_intro_story_eggman_walks_off PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # In 4:3 the scene is as it was (0.16.0's hashes).
+    add_test(NAME intro_eggman_scene_4_3_unchanged
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2601 ${_intro_walk}
+                --expect-hash 2404:07ea346c89cda6db --expect-hash 2408:33f51d5608628754
+                --expect-hash 2416:14946f9ec3d2ec51 --expect-hash 2600:cafccf7cb48d6321)
+    set_tests_properties(intro_eggman_scene_4_3_unchanged PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # The whole scene widened, to the next level's start: the interpreter and
+    # the recompiled code agree on every frame.
+    add_test(NAME lockstep_widescreen_intro_eggman_scene
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3900 --wide 53 --lockstep ${_intro_walk})
+    set_tests_properties(lockstep_widescreen_intro_eggman_scene PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lockstep: 3900 frames bit-identical")
     add_test(NAME lockstep_widescreen_hud_flies_in
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2460 --wide 53 --wide-bottom 16 --hud-edges --lockstep
                 --stage 300:7:0:0:2:7:0 --press 600:right:2600)

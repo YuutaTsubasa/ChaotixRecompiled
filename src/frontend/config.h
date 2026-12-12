@@ -55,8 +55,8 @@ struct Config {
     bool widescreen = true;  // true widescreen in levels (margins follow AspectRatio)
     // The former WIDE LOBBY option (WidescreenEverywhere). WORLD ENTRANCE is
     // widescreen without it since issue #61, and the INTRODUCTION Eggman
-    // scene stays 4:3 on purpose, so it no longer does anything; still read
-    // from old files, no longer written or shown.
+    // scene since issue #5, so it no longer does anything; still read from
+    // old files, no longer written or shown.
     bool wide_everywhere = false;
     // In widened levels, the HUD at the picture's left edge (issue #28).
     bool wide_hud = true;
