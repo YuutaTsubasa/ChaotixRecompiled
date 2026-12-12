@@ -1,4 +1,4 @@
-# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction)
+# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction, capsule flash)
 
 A list of widescreen problems was reported on issue #5 (2026-11-24). All of
 them were reproduced on 0.15.24 with `chaotix_headless --wide 53` (16:9).
@@ -8,14 +8,15 @@ the black strip at the lobby's outdoor entrance (2), the Combi Catcher and
 roulette room in 4:3 (4, the margins now show what is beside the room) and the white
 ending in 4:3 (9); all three are done. Not reproduced, and not touched: the
 Combi Catcher's sky (3) and the launcher (7). Asked for afterwards: the
-INTRODUCTION Eggman scene in 4:3 (10), done.
+INTRODUCTION Eggman scene in 4:3 (10), done. Reported on 0.16.1: the
+flash as Espio breaks out of his capsule there was 4:3 (11), fixed.
 
 In every case the game runs exactly as before: the 4:3 picture, the 68K work
 RAM and the timing are unchanged, and the interpreter and the recompiled code
 agree frame for frame. Only what the margins show changes.
 
 Screenshots: left or top before (0.15.24 for 1, 5, 6, 8; 0.15.25 for 2,
-4 and 9; 0.16.0 for 10), right or bottom after.
+4 and 9; 0.16.0 for 10; 0.16.1 for 11), right or bottom after.
 
 ## 1. Special stage: rings, spheres and stars stop at the 4:3 picture
 
@@ -480,6 +481,73 @@ after.
 - With replacement graphics for Eggman (a sprite pack), his replacement
   standing pose is taken out only where the original's bytes were.
 
+## 11. INTRODUCTION: the capsule's flash is 4:3
+
+![capsule flash](images/issue-5-capsule-flash.png)
+
+(Frame 3957 of story mode, DATA LOAD > NEW as `widescreen_intro_story_eggman_walks_off`
+plays it, at `--wide 53`. Left 0.16.1, right after.)
+
+Reported on 0.16.1, once item 10 had widened the scene: when Espio breaks
+out of the capsule the screen flashes white, and widened only the 4:3
+picture did, a white square in the middle of the level.
+
+**What the game does there.** The flash is two pictures, four apart (2729
+and 2733 from the stage select, 3957 and 3961 in story mode). Each is one
+polygon, asked for by the 68K like the title card's bars (command 0x0C) and
+drawn by the master SH-2's rasterizer: four vertices, the screen's corners
+(0,0) (320,0) (320,224) (0,224), filled with word `0x0505` (palette entry 5,
+white, in front of the Mega Drive). The rasterizer clips it to the native
+screen, 224 spans of 160 words, drawn after the sprites; the HUD is drawn
+over it. Nothing else changes: not the palette, not the planes.
+
+**Cause.** In a widened level the host draws the part of a polygon outside
+the native columns into the margins itself (`level_polygon_margins`, item
+6). It follows the polygon's own edges, and these end at the screen's edge:
+of the flash, only column 320 was in the margins. The spans themselves,
+full native lines in the polygon's fill word on its rows, are rightly not
+taken for the game's line clear (`fill_clears_margins`), so the margins kept
+the level.
+
+**Fix, host-side.** A polygon that is a rectangle with its four vertices at
+the corners of a box covering the whole native screen (`patches::is_screen_flash`)
+is a flash over the screen, not a shape in the level: its margin part is the
+whole widened line on every row, the rows below the screen included. Only
+the margin shadow is written, as for any polygon; the 68K, the SH-2, the
+frame buffers and the 4:3 picture are untouched. Eggman's still draw in the
+margins (item 10) is not taken out over a flash drawn after him: his white
+pixels are the flash's colour, so they looked like his and showed the level
+through the flash in a few specks; a flash drawn after him now covers him
+whole (`intro_exit::screen_flash`), and a walk being carried on is hidden
+under it for that picture.
+
+The same rule covers any such flash in a level. None other was found: the
+32X polygons of the title cards and their boxes in all five attractions'
+acts 4 and 5 (4000 frames each with random input) are never the whole
+screen. The final boss's flash is the special stage code's, already widened
+(`is_widened_clear`, issue #61), and the special stage entry's (issue #91)
+is not a level.
+
+**Verification.**
+
+- Every picture of the stage select run (3900 frames, 53 px), the story mode
+  run (4400 frames, 53 px) and the stage select run at 80 px with 16 rows
+  below (3000 frames) has 0.16.1's hash except the two flash pictures; the
+  4:3 run (3900 frames) is 0.16.1's on every picture.
+- `widescreen_intro_capsule_flash_fills_the_screen` (2729 and 2733, and the
+  pictures either side unchanged), `widescreen_intro_story_capsule_flash_fills_the_screen`
+  (3957, 3961), `widescreen_intro_capsule_flash_fills_the_screen_80` (2737,
+  2741 at 80 px with 16 rows below), `intro_capsule_flash_4_3_unchanged`
+  (2857, 2861 in 4:3: 0.16.1's), the unit test
+  `widescreen_render.a_rectangle_with_the_screens_corners_is_a_screen_flash`,
+  and `intro_eggman_scene_is_widened_with_local_rom`, which now also checks
+  that on both flash pictures every margin pixel is white.
+- `lockstep_widescreen_intro_eggman_scene` covers the flash (3900 frames).
+
+**Not perfect.** A flash drawn as anything but one screen-corner rectangle
+(two triangles, say, or a box a little short of the screen) is not
+recognised; none was seen.
+
 ## Also
 
 - `chaotix_headless --compare-ram` (with `--compare-native`): the 68K work
@@ -497,3 +565,5 @@ bonus stage, hub, random input) on Windows (MinGW), with the ROM.
 Items 2, 4 and 9: the same, 167/167 and 33/33 bit-identical, 0 warnings.
 
 Item 10: 186/186 and 33/33 bit-identical, 0 warnings.
+
+Item 11: 190/190 and 33/33 bit-identical, 0 warnings.

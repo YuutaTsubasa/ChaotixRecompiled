@@ -57,6 +57,7 @@ struct Draw {
     // what was there before.
     struct Byte { uint32_t o; uint8_t his, under; };
     std::vector<Byte> margin;
+    bool covered = false;           // a screen flash was drawn over him (patches::is_screen_flash)
 };
 
 struct State {
@@ -81,6 +82,10 @@ struct State {
 void begin_frame(Machine& m);
 // The master SH-2's blitter hooks (patches::sh2_hook).
 void blit(Machine& m, const sh2::State& c, uint32_t pc);
+// A screen flash (patches::is_screen_flash) is drawn into the back buffer,
+// over whatever of him is there: neither his still draw is taken out nor his
+// walk carried on over it in that picture.
+void screen_flash(Machine& m);
 // The displayed frame buffer changed.
 void flipped(Machine& m);
 // Forget everything (a state was loaded, the patches were installed).

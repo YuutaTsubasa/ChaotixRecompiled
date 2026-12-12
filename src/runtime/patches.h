@@ -387,6 +387,15 @@ constexpr int kRadialLen = 4 * 288;
 constexpr uint16_t kSh2PolygonCode = 0x4F22;  // sts.l pr,@-r15
 // Draws a polygon's margin part (the hook at kSh2Polygon).
 void level_polygon_margins(Machine& m, const sh2::State& c);
+// A screen flash in a level (issue #5: Espio breaking out of his capsule in
+// INTRODUCTION, a white flash for one picture, twice): one rectangle with the
+// screen's corners, (0,0) (320,0) (320,224) (0,224). Its corners are the
+// screen's, not a place in the world, so it reached the margins only by its
+// last column and the widened screen showed a white 4:3 square in the
+// level. Drawn into the margins it covers the whole widened screen, the
+// rows below included. A four-vertex polygon whose vertices are the four
+// corners of a box covering at least x 0-319 and y 0-223.
+bool is_screen_flash(int n, const int* vx, const int* vy);
 
 // A widened level's margins live in the shadow, which the game never
 // clears; they are cleared along with a line when the game's per-frame clear
