@@ -139,6 +139,17 @@ public:
         // graphics.
         std::function<SDL_Texture*(const stage_select::Request&, float* w, float* h, int* state)> stage_picture;
         std::function<SDL_Texture*(int character, float* w, float* h)> character_sprite;
+        // RetroAchievements (issue #167, OPTIONS > EXTRAS > RETROACHIEVEMENTS,
+        // frontend/retro_achievements.h): whether this build has it (null or
+        // false: the row is not offered), the name logged in with last, a
+        // login with the password typed (which the page forgets straight
+        // away), logging out, one line on how it stands, and ON / OFF changed.
+        std::function<bool()> ra_available;
+        std::function<std::string()> ra_user;
+        std::function<void(const std::string& user, const std::string& password)> ra_login;
+        std::function<void()> ra_logout;
+        std::function<std::string()> ra_status;
+        std::function<void()> ra_changed;
     };
 
     static constexpr int kPictureMaking = 0, kPictureReady = 1, kPictureNone = 2;
@@ -247,7 +258,7 @@ private:
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
                       Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
-                      SaveData, Tour, TourSlot, TourRoute };
+                      SaveData, Tour, TourSlot, TourRoute, RetroAchievements };
 
     struct Item {
         std::string label;
@@ -347,9 +358,12 @@ private:
     void build_mod_info();
     void build_music();
     void build_netplay();
+    void build_retro();
     // Text rows: start typing into `target` (only `allowed` characters, at
-    // most `max_len`); `done` runs when the text is kept.
-    void begin_edit(std::string* target, const char* allowed, size_t max_len, std::function<void()> done);
+    // most `max_len`); `done` runs when the text is kept. Letters are made
+    // lower case unless `keep_case` (a RetroAchievements password).
+    void begin_edit(std::string* target, const char* allowed, size_t max_len, std::function<void()> done,
+                    bool keep_case = false);
     void end_edit(bool keep);
     bool edit_key(int key);  // 0 keep, 1 cancel, 2 delete, 3 next char, 4 previous char, 5 add
     // Leaving the MODS pages after a change: the app applies it.
@@ -470,7 +484,14 @@ private:
     const char* edit_allowed_ = "";
     size_t edit_max_ = 0;
     std::function<void()> edit_done_;
+    bool edit_keep_case_ = false;
     std::string port_text_;  // the PORT row's text while it is typed
+    // RETROACHIEVEMENTS (issue #167): the name and password being typed. The
+    // password is only ever here, and is wiped once LOG IN has passed it on
+    // or the page is left.
+    std::string ra_user_, ra_password_;
+    bool edit_before_is_password_ = false;  // edit_before_ holds a password
+    void forget_password();
 };
 
 } // namespace chaotix

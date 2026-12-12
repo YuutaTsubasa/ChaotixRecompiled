@@ -203,6 +203,8 @@ bool Config::load(const std::string& path) {
             else if (k.rfind("Key2.", 0) == 0) keys2[k.substr(5)] = v;
             else if (k.rfind("Pad2.", 0) == 0) pads2[k.substr(5)] = v;
             else if (k.rfind("Pad.", 0) == 0) pads[k.substr(4)] = v;
+        } else if (section == "RetroAchievements") {
+            if (k == "Enabled") ra_enabled = parse_bool(v, ra_enabled);
         } else if (section == "Extras") {
             if (k == "Rewind") rewind = parse_bool(v, rewind);
             else if (k == "StateSlot") state_slot = std::clamp(std::atoi(v.c_str()), 1, kStateSlots);
@@ -320,6 +322,9 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "Enabled = %s\nCodes = %s\n\n", enabled.c_str(), cheat_codes.c_str());
     std::fprintf(f, "[Achievements]\n# Local achievements from assets/achievements.ini (nothing leaves this machine)\n");
     std::fprintf(f, "Enabled = %s\n\n", achievements ? "true" : "false");
+    std::fprintf(f, "[RetroAchievements]\n# Casual mode with your RetroAchievements account (OPTIONS > EXTRAS > RETROACHIEVEMENTS).\n");
+    std::fprintf(f, "# The account's name and token are kept in a file of their own, not here.\n");
+    std::fprintf(f, "Enabled = %s\n\n", ra_enabled ? "true" : "false");
     std::fprintf(f, "[Mods]\n# Write each graphic the game draws (Mega Drive tiles, 32X sprites) to Mods/Textures/Dump, for replacements\n");
     std::fprintf(f, "DumpGraphics = %s\n", dump_graphics ? "true" : "false");
     std::fprintf(f, "# Mod packs (folders in Mods with a mod.ini, docs/MOD_PACKS.md), by folder name: their order,\n");

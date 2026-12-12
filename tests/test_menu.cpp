@@ -2850,3 +2850,104 @@ TEST(menu, a_game_button_can_be_bound_to_a_trigger) {
     m.close();
     CHECK(!m.on_pad_trigger("righttrigger"));
 }
+
+TEST(menu, retroachievements_is_off_until_asked_and_the_password_is_not_kept) {
+    // Issue #167: OPTIONS > EXTRAS > RETROACHIEVEMENTS. Off by default, and
+    // only offered where the build has it.
+    Config cfg;
+    cfg.set_defaults();
+    CHECK(!cfg.ra_enabled);
+    {
+        Menu m;
+        m.bind(cfg);
+        open_category(m, "EXTRAS");
+        CHECK(!select_row(m, "RETROACHIEVEMENTS"));  // no hooks: not in this build
+    }
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    std::string got_user, got_password, status = "OFF";
+    int logins = 0, logouts = 0, changes = 0;
+    h.ra_available = [] { return true; };
+    h.ra_user = [] { return std::string("Kept"); };
+    h.ra_login = [&](const std::string& u, const std::string& p) { got_user = u; got_password = p; ++logins; };
+    h.ra_logout = [&] { ++logouts; };
+    h.ra_status = [&] { return status; };
+    h.ra_changed = [&] { ++changes; };
+    m.set_hooks(h);
+    open_category(m, "EXTRAS");
+    CHECK(select_row(m, "RETROACHIEVEMENTS"));
+    CHECK_STR(m.selected_value(), "OFF");
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "retroachievements");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK(cfg.ra_enabled);
+    CHECK_EQ(changes, 1);
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK(!cfg.ra_enabled);
+    CHECK_EQ(changes, 2);
+
+    // The name kept from last time; typed again with its capitals.
+    CHECK(select_row(m, "USERNAME"));
+    CHECK_STR(m.selected_value(), "KEPT");
+    m.on_key(SDLK_RETURN);
+    for (int i = 0; i < 8; ++i) m.on_key(SDLK_BACKSPACE);
+    m.on_text("MyName_1 !");  // a space and a "!" are not in a name
+    m.on_key(SDLK_RETURN);
+    // The password: capitals and symbols kept, never shown.
+    CHECK(select_row(m, "PASSWORD"));
+    CHECK_STR(m.selected_value(), "TYPE IT");
+    m.on_key(SDLK_RETURN);
+    m.on_text("Pa$$ word!");
+    CHECK_STR(m.selected_value(), "**********_");
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.selected_value(), "**********");
+    CHECK(select_row(m, "LOG IN"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(logins, 1);
+    CHECK_STR(got_user, "MyName_1");
+    CHECK_STR(got_password, "Pa$$ word!");
+    CHECK(cfg.ra_enabled);  // logging in switches it on
+    // Passed on once and forgotten.
+    CHECK(select_row(m, "PASSWORD"));
+    CHECK_STR(m.selected_value(), "TYPE IT");
+    // LOG IN without one does nothing.
+    CHECK(select_row(m, "LOG IN"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(logins, 1);
+    // Typed and then left behind: forgotten as well.
+    CHECK(select_row(m, "PASSWORD"));
+    m.on_key(SDLK_RETURN);
+    m.on_text("secret");
+    m.on_key(SDLK_RETURN);
+    CHECK(select_row(m, "BACK"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "extras");
+    CHECK(select_row(m, "RETROACHIEVEMENTS"));
+    m.on_key(SDLK_RETURN);
+    CHECK(select_row(m, "PASSWORD"));
+    CHECK_STR(m.selected_value(), "TYPE IT");
+
+    status = "3/40 UNLOCKED";
+    CHECK(!select_row(m, "STATUS"));  // shown, not selected
+    CHECK(select_row(m, "LOG OUT"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(logouts, 1);
+
+    // Kept in the settings; the account is not (it has a file of its own).
+    const std::string path = (std::filesystem::temp_directory_path() / "chaotix_ra_test.ini").string();
+    CHECK(cfg.save(path));
+    Config back;
+    CHECK(back.load(path));
+    CHECK(back.ra_enabled);
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::string text;
+    if (f) {
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+        std::fclose(f);
+    }
+    CHECK(text.find("[RetroAchievements]") != std::string::npos);
+    CHECK(text.find("Token") == std::string::npos);
+    std::filesystem::remove(path);
+}
