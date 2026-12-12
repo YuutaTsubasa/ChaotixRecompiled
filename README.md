@@ -34,7 +34,9 @@ unmodified game, which is checked by a test. The title screen's horizon fills
 the sides too ([issue #77](docs/ISSUE_77_WIDE_TITLE.md)), and so does the rock
 behind DATA LOAD, TRAINING, PLAY STYLE and PLAYER SELECT
 ([issue #135](docs/ISSUE_135_WIDE_MENUS.md)); other scenes outside levels stay
-4:3. Where a level narrows the 32X picture itself, as AMAZING ARENA's boss
+4:3. The opening scene with Eggman and Metal Sonic is widened as well, with
+Eggman walking on off the wider screen where the game leaves him just outside
+the 4:3 one ([issue #5](docs/ISSUE_5_WIDESCREEN_FIXES.md)). Where a level narrows the 32X picture itself, as AMAZING ARENA's boss
 does for its entrance, the game's own bounds are kept
 ([issue #147](docs/ISSUE_147_ARENA_BOSS.md)).
 

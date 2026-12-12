@@ -178,7 +178,12 @@ TEST(widescreen_render, extra_rows_display_shadow_sprites_including_centre) {
     }
 }
 
-TEST(widescreen_render, intro_script_restores_native_clip_without_changing_viewport_size) {
+TEST(widescreen_render, the_intro_eggman_scene_is_widened) {
+    // Issue #5: INTRODUCTION level 0's scripted scene (Eggman, then Metal
+    // Sonic) used to be kept 4:3 while the script's C21C bit 2 was set.
+    // It is widened like the rest of the level now; Eggman, whom the game
+    // leaves standing just outside the 4:3 screen, walks on off the widened
+    // one host-side (runtime/intro_exit.h).
     auto m = level_machine();
     stand_in_for_the_engine_in(*m, 6, 0); // INTRODUCTION, level zero
     m->vdp.cram[0] = 0x000E;
@@ -190,51 +195,26 @@ TEST(widescreen_render, intro_script_restores_native_clip_without_changing_viewp
     // The encounter sets bit2; unrelated camera bits are already present.
     m->wram[0xC21C] = 0x24;
     m->run_frame();
-    CHECK(!m->wide_active);
+    CHECK(m->wide_active);
     CHECK_EQ(m->fb_width, 426);
     CHECK_EQ(m->fb_height, 240);
-    CHECK(std::equal(std::begin(native_clip), std::end(native_clip),
-                     m->sdram + patches::kClipRectSdram));
-    bool sides_black = true, bottom_black = true, centre_preserved = true;
-    for (int y = 0; y < m->fb_height; ++y) {
-        for (int x = 0; x < m->fb_width; ++x) {
-            const auto px = m->framebuffer[y * kScreenWidth + x];
-            if (y >= kActiveLines) bottom_black &= px == 0xFF000000u;
-            else if (x < 53 || x >= 373) sides_black &= px == 0xFF000000u;
-            else centre_preserved &= px == 0xFFFF0000u;
-        }
-    }
-    CHECK(sides_black);
-    CHECK(bottom_black);
-    CHECK(centre_preserved);
-    // The scene may keep its flag until the next level finishes loading.
-    stand_in_for_the_engine_in(*m, 6, 5);
-    m->run_frame();
-    CHECK(m->wide_active);
+    CHECK(!std::equal(std::begin(native_clip), std::end(native_clip),
+                      m->sdram + patches::kClipRectSdram));
     CHECK_EQ(m->framebuffer[0], 0xFFFF0000u);
+    CHECK_EQ(m->framebuffer[425], 0xFFFF0000u);
 }
 
-TEST(widescreen_render, intro_mask_does_not_cover_gameplay_or_other_level_events) {
+TEST(widescreen_render, the_intro_scene_flag_changes_nothing) {
+    // No level is narrowed by the camera flags any more, the encounter's
+    // bit 2 included.
     auto m = level_machine();
-    for (uint8_t flags : {uint8_t(0), uint8_t(2), uint8_t(0x20), uint8_t(0x80)}) {
-        stand_in_for_the_engine_in(*m, 6, 0);
-        m->wram[0xC21C] = flags;
-        patches::begin_frame(*m);
-        CHECK(m->wide_active);
-    }
-    for (uint8_t zone : {uint8_t(0), uint8_t(3), uint8_t(5)}) {
-        stand_in_for_the_engine_in(*m, zone, 0);
-        m->wram[0xC21C] = 4;
-        patches::begin_frame(*m);
-        CHECK(m->wide_active);
-    }
-    stand_in_for_the_engine_in(*m, 6, 0);
-    m->wram[0xC21C] = 4;
-    patches::begin_frame(*m);
-    CHECK(!m->wide_active);
-    m->wram[0xC21C] = 0; // reset/reload the same introduction
-    patches::begin_frame(*m);
-    CHECK(m->wide_active);
+    for (uint8_t flags : {uint8_t(0), uint8_t(2), uint8_t(4), uint8_t(0x24), uint8_t(0x80)})
+        for (uint8_t zone : {uint8_t(0), uint8_t(3), uint8_t(5), uint8_t(6)}) {
+            stand_in_for_the_engine_in(*m, zone, 0);
+            m->wram[0xC21C] = flags;
+            patches::begin_frame(*m);
+            CHECK(m->wide_active);
+        }
 }
 
 TEST(widescreen_render, the_special_stage_is_found_whatever_the_game_mode) {
@@ -455,7 +435,9 @@ TEST(widescreen_render, the_lobby_entrance_shows_plane_b_left_of_the_origin) {
 }
 
 #ifdef CHAOTIX_TEST_ROM
-TEST(widescreen_render, intro_eggman_exit_is_masked_and_training_reopens_with_local_rom) {
+// Issue #5: the scene is widened throughout, before, during and after the
+// encounter, and Eggman's walk off the margins is carried on (intro_exit.h).
+TEST(widescreen_render, intro_eggman_scene_is_widened_with_local_rom) {
     auto m = std::make_unique<Machine>();
     std::string error;
     const bool loaded = m->load_rom(CHAOTIX_TEST_ROM, &error);
@@ -489,21 +471,26 @@ TEST(widescreen_render, intro_eggman_exit_is_masked_and_training_reopens_with_lo
             ++checked;
         }
         if (m->frame_count == 2400 || m->frame_count == 2900 || m->frame_count == 3500) {
-            CHECK(!m->wide_active);
-            bool masked = true, has_scene = false;
-            for (int y = 0; y < kActiveLines; ++y) {
+            CHECK(m->wide_active);
+            int left = 0, right = 0;
+            for (int y = 0; y < kActiveLines; ++y)
                 for (int x = 0; x < m->fb_width; ++x) {
                     const auto px = m->framebuffer[y * kScreenWidth + x];
-                    if (x < 53 || x >= 373) masked &= px == 0xFF000000u;
-                    else has_scene |= px != 0xFF000000u;
+                    if (x < 53) left += px != 0xFF000000u;
+                    else if (x >= 373) right += px != 0xFF000000u;
                 }
-            }
-            CHECK(masked);
-            CHECK(has_scene);
+            // The level in both margins, not black bars.
+            CHECK(left > 53 * kActiveLines / 2);
+            CHECK(right > 53 * kActiveLines / 2);
             ++checked;
         }
     }
     CHECK_EQ(checked, 5);
+    // His walk was carried on for some pictures (about 15 at 53 px), and
+    // then left alone.
+    CHECK(m->intro_exit.pictures_carried >= 8);
+    CHECK(m->intro_exit.pictures_carried <= 40);
+    CHECK(!m->intro_exit.walking_on);
 }
 #endif
 

@@ -1,4 +1,4 @@
-# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending)
+# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction)
 
 A list of widescreen problems was reported on issue #5 (2026-11-24). All of
 them were reproduced on 0.15.24 with `chaotix_headless --wide 53` (16:9).
@@ -7,14 +7,15 @@ Three were left for the owner, who then asked for all three to be widescreen:
 the black strip at the lobby's outdoor entrance (2), the Combi Catcher and
 roulette room in 4:3 (4, the margins now show what is beside the room) and the white
 ending in 4:3 (9); all three are done. Not reproduced, and not touched: the
-Combi Catcher's sky (3) and the launcher (7).
+Combi Catcher's sky (3) and the launcher (7). Asked for afterwards: the
+INTRODUCTION Eggman scene in 4:3 (10), done.
 
 In every case the game runs exactly as before: the 4:3 picture, the 68K work
 RAM and the timing are unchanged, and the interpreter and the recompiled code
 agree frame for frame. Only what the margins show changes.
 
 Screenshots: left or top before (0.15.24 for 1, 5, 6, 8; 0.15.25 for 2,
-4 and 9), right or bottom after.
+4 and 9; 0.16.0 for 10), right or bottom after.
 
 ## 1. Special stage: rings, spheres and stars stop at the 4:3 picture
 
@@ -361,7 +362,7 @@ their empty planes: the bonus stage loads itself as WORLD ENTRANCE 3 for
 about 20 frames, with its picture in the planes and the level engine
 stopped, and those frames stay as they were. The ending's camera is left
 alone (no bottom clamp), as the lobby's. WORLD ENTRANCE 7 (a black screen)
-and the INTRODUCTION Eggman scene stay 4:3.
+stays 4:3, and so did the INTRODUCTION Eggman scene until item 10.
 
 **Verification.** `widescreen_ending_white_margins` (frame 1200; 0.15.25's
 hash differs), `widescreen_ending_{3,5,6}_centre_and_ram_match_4_3` (3000
@@ -375,6 +376,109 @@ before.
 loops; the real ending, reached by beating the final boss, was not played
 through (no recording reaches it). A sprite that its script brings in from
 off-screen there would show in the margins earlier than in 4:3.
+
+## 10. INTRODUCTION's Eggman scene is 4:3
+
+![intro](images/issue-5-intro.png)
+
+(Frame 2380 of `--stage 600:6:0:0:2:7:0 --press 1400:right:3600` with C
+pressed for 14 frames every 120 from 1440, as `time_attack_ends_a_finished_run`
+plays it, at `--wide 53`. Left 0.16.0, right after.)
+
+Asked for on issue #5 after item 9: the game's opening scene, Eggman by his
+capsule and then Metal Sonic, was the one scene of the story that went 4:3
+between widened scenes.
+
+**Cause.** The scene is INTRODUCTION level 0 (place 6) itself, in story mode
+(game mode `0x58`) or from the stage select (`0x18`): a level whose script
+takes over when the player reaches the arena (`$8A6CB8` sets bit 2 of
+`$FFC21C`). That bit is what kept it 4:3 (`wide_scene_active`), since issue
+#5's rendering fixes, for two reasons given then: Eggman is "parked" at screen
+X -49, and Metal Sonic is staged off the 4:3 screen. WIDE LOBBY (issue #21)
+widened it anyway, and was taken out for the first of them: Eggman stood in
+the left margin, then blinked away.
+
+**What the game does there.** Followed draw by draw (the 32X sprite log)
+and in its actor (`$FFB708`, routine `$8A6EAC`):
+
+- Eggman (graphics bank 107) runs out of his capsule to the left at about
+  3.5 px a picture, his walk cycle frames 6 to 10, five pictures each. When
+  his world X passes `0xBD0` the actor stops him and puts him in his
+  standing pose, frame 1, which is 49 px left of the 4:3 screen, and he is
+  drawn there, unmoving, for about 680 pictures, until the script brings him
+  back in the middle of the screen in his machine. In 4:3 that is out of
+  sight. Widened, the margin showed him standing there, face on, for the
+  whole scene.
+- Metal Sonic only ever moves: he comes in from the left, scaled up, and
+  leaves to the right at 6 px a picture. Over the scene, nothing but Eggman
+  is drawn in the margins standing still (the 32X sprite log, every second
+  picture from the scene's start to its end).
+- The planes are the level's: left of the arena the margin shows the
+  scenery that is there (the rock and a pillar), as in the rest of the level.
+  The camera is the 4:3 one in the arena (the capsule is at the same place in
+  the 4:3 picture).
+
+So the only thing wrong is Eggman standing in the margin.
+
+**Fix, host-side.** The scene is widened like the rest of the level: the
+bit no longer narrows it. Eggman's actor, its world X, the 68K's command
+list and the SH-2's drawing stay the game's; the host follows Eggman's draws
+instead (`runtime/intro_exit.h`), output only, like the title card's pieces
+(item 6). At each picture it notes the bank 107 graphic drawn, where, and
+the margin bytes it wrote with what was under them. When Eggman, right after
+walking, is drawn wholly outside the 4:3 picture in a pose that is not of
+his walk (or still where he was):
+
+- his still draw is taken out of the margins (each margin byte he wrote
+  shows what was under it before he was drawn, unless something was drawn
+  over him since);
+- and his walk goes on there: his last walk cycle replayed (the shortest
+  period his graphics repeat with: 25 pictures), at the speed of his last
+  cycle, until nothing of him is left on the widened screen (10 pictures
+  at 53 px, 13 at 64 px, 17 at 80 px; `chaotix_headless` reports it).
+
+Once the game draws him anywhere else or in another pose, its own drawing is
+shown as it is. A still Eggman left of the 4:3 picture whose walk was not
+followed (a state was loaded meanwhile) is only taken out of the margins,
+from his third picture after the load.
+None of this is in the machine or its save states; loading a state forgets
+it. Only margin bytes are drawn: the 4:3 picture is never touched.
+
+![intro exit](images/issue-5-intro-exit.png)
+
+The left margin at frames 2400, 2408, 2416 and 2440 of the same run (2x):
+top, widened as it was before this fix (WIDE LOBBY's picture); bottom,
+after.
+
+**Verification.**
+
+- The 68K work RAM is the same on every frame with the scene widened and
+  with it kept 4:3, over the whole scene into the next level, from the stage
+  select (5200 frames) and in story mode (DATA LOAD > NEW, a spin dash past
+  the quarter pipe, 6000 frames). The centre 320 columns of all 27 frames
+  taken every 60 from 2200 to 3760 are 0.16.0's pixel for pixel, the fade at
+  the end included.
+- `widescreen_intro_eggman_walks_off` (2404 and 2408 walking in the margin,
+  2416 and 2600 gone), `widescreen_intro_story_eggman_walks_off` (the same
+  at 3633, 3637, 3645 and 3900 in story mode), `intro_eggman_scene_4_3_unchanged`
+  (0.16.0's hashes in 4:3), `lockstep_widescreen_intro_eggman_scene` (3900
+  frames bit-identical), and the unit tests
+  `widescreen_render.the_intro_eggman_scene_is_widened`,
+  `the_intro_scene_flag_changes_nothing` and
+  `intro_eggman_scene_is_widened_with_local_rom` (the margins show the level
+  at 2400, 2900 and 3500, and the walk is carried on for 8 to 40 pictures),
+  which replace the three tests of the 4:3 mask.
+- Checked by eye at 53 px and at 80 px with 16 rows below the screen.
+
+**Not perfect.**
+
+- What is carried on is his walk as it was, replayed: if he had been
+  carrying something, or turned, it would not show. Here he walks straight.
+- Metal Sonic leaving to the right is drawn by the game until he is all but
+  past the widened screen's edge: in the last two pictures before it stops
+  drawing him, only a few columns of him are left at the very edge.
+- With replacement graphics for Eggman (a sprite pack), his replacement
+  standing pose is taken out only where the original's bytes were.
 
 ## Also
 
@@ -391,3 +495,5 @@ Full `ctest` and the 33-run lockstep sweep (all special stages, levels,
 bonus stage, hub, random input) on Windows (MinGW), with the ROM.
 
 Items 2, 4 and 9: the same, 167/167 and 33/33 bit-identical, 0 warnings.
+
+Item 10: 186/186 and 33/33 bit-identical, 0 warnings.

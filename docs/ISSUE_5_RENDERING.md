@@ -24,6 +24,8 @@ is included in these changes.
   the level initializer clears it. Restricting the mask to zone 6/level 0 and
   that bit keeps playable approach/training widescreen without timers or
   changing the output size. It also hides Metal Sonic's offscreen staging.
+  (Superseded: the scene is widened since, and Eggman walks on off the
+  widened screen; see ISSUE_5_WIDESCREEN_FIXES.md, item 10.)
 - The extra right edge at widths above 448 pixels can display MD rings at
   X384..399. Only the added H40 level range is reinterpreted; ordinary nine-bit
   coordinates and real X0 sprite masking retain their native behavior.
@@ -95,4 +97,5 @@ Use `chaotix_headless --rom <local-ROM> --frames 4000 --wide 53
 --stage 600:6:0:0:2:7:0 --press 1400:right:2600`, with 14-frame C presses
 starting at 1440 and repeated every 120 frames through 3720. The approach at
 2200 and training at 3800 should retain wide content; captures 2400, 2900 and 3500
-should have black side margins and visible native-width action.
+should have black side margins and visible native-width action. (Since
+ISSUE_5_WIDESCREEN_FIXES.md item 10 they are widened as well.)

@@ -357,6 +357,7 @@ void Machine::start_line() {
             mars.fb_display = mars.fb_select_req;
             if (sprites) sprites->flipped(*this);
             card_exit::flipped(*this);
+            intro_exit::flipped(*this);
         }
         for (int c = 0; c < 2; ++c) mars.irq_pending[c] |= 0x08;
     }
@@ -545,6 +546,7 @@ void Machine::run_frame() {
     chaos_forms::begin_frame(*this);
     patches::begin_frame(*this);
     card_exit::begin_frame(*this);
+    intro_exit::begin_frame(*this);
     // The sprite recorder's hooks, on the master SH-2 (the only one that
     // draws). Set every frame: a copy of a machine shares the recorder but
     // must report its own state.
