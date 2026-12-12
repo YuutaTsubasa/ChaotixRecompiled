@@ -17,7 +17,10 @@
 // scaled by kMinScaleJump or more in the picture before is drawn unscaled, at
 // least kMinJump pixels away. In play the partner is scaled too, as it comes
 // back from the background, but its scale steps by 2 to 4 a frame to 0x100:
-// that is no jump.
+// that is no jump. Draws far off the screen (the hotspot over 160 px left or
+// right of it, or 128 px above or below) are no character's place and are
+// left alone: in WORLD ENTRANCE with one character the picture it is put
+// down in also holds its draws at Y 512, the end of its fall from the sky.
 #pragma once
 #include <cstdint>
 #include <vector>
