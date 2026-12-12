@@ -18,7 +18,8 @@ constexpr int kDigits = 0, kLetters = 10, kQuestion = 36, kExclaim = 37, kDash =
 constexpr int kRomGlyphs = kGameFontTileCount / 2;
 // Made here, after the ROM's glyphs (see game_font_from_tiles).
 constexpr int kColon = kRomGlyphs, kLess = kRomGlyphs + 1, kGreater = kRomGlyphs + 2, kSlash = kRomGlyphs + 3,
-              kOpenBracket = kRomGlyphs + 4, kCloseBracket = kRomGlyphs + 5, kGlyphTotal = kRomGlyphs + 6;
+              kOpenBracket = kRomGlyphs + 4, kCloseBracket = kRomGlyphs + 5, kPlus = kRomGlyphs + 6,
+              kGlyphTotal = kRomGlyphs + 7;
 // The palette entries the letters use: their yellow, and the black of the
 // drop shadow every glyph has.
 constexpr int kLetterInk = 10, kShadowInk = 5;
@@ -198,7 +199,13 @@ bool game_font_from_tiles(const std::vector<uint8_t>& tiles, const std::array<ui
         at(kOpenBracket, 4, y) = at(kOpenBracket, 5, y) = kLetterInk;
         at(kCloseBracket, 2, y) = at(kCloseBracket, 3, y) = kLetterInk;
     }
-    for (int g : {kSlash, kOpenBracket, kCloseBracket})
+    // '+' (SELECT + START, issue #166): two strokes two pixels thick, as
+    // wide as it is tall, crossing level with the middle of a capital.
+    for (int i = 1; i <= 6; ++i) {
+        at(kPlus, i, 7) = at(kPlus, i, 8) = kLetterInk;
+        at(kPlus, 3, i + 4) = at(kPlus, 4, i + 4) = kLetterInk;
+    }
+    for (int g : {kSlash, kOpenBracket, kCloseBracket, kPlus})
         for (int y = 15; y >= 0; --y)
             for (int x = 7; x >= 0; --x)
                 if (at(g, x, y) == kLetterInk && x + 1 < 8 && y + 1 < 16 && at(g, x + 1, y + 1) == 0)
@@ -238,6 +245,7 @@ bool game_font_from_tiles(const std::vector<uint8_t>& tiles, const std::array<ui
     out.glyph[size_t('/')] = kSlash;
     out.glyph[size_t('[')] = kOpenBracket;
     out.glyph[size_t(']')] = kCloseBracket;
+    out.glyph[size_t('+')] = kPlus;
     return true;
 }
 

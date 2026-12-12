@@ -99,6 +99,7 @@ add_library(chaotix_runtime STATIC
     src/frontend/ghost.cpp
     src/frontend/save_transfer.cpp
     src/input/input.cpp
+    src/input/menu_chord.cpp
     src/input/touch_controls.cpp
     src/net/rollback.cpp
     src/net/protocol.cpp

@@ -15,6 +15,7 @@
 
 #include "frontend/backdrop.h"
 #include "frontend/config.h"
+#include "input/menu_chord.h"
 #include "frontend/ghost.h"
 #include "frontend/level_select.h"
 #include "frontend/speedrun.h"
@@ -322,7 +323,10 @@ const PadButton kPadButtons[] = {
 
 // The buttons the emulated 6-button pad leaves alone, so opening the menu
 // never costs the game one. SDL's own names, with what they are called on the
-// controllers people actually have.
+// controllers people actually have. SELECT ("back") is the pad's MODE, which
+// this game never reads, so it can be the menu's instead; and SELECT + START
+// together leaves START pausing the game on its own (issue #166: a ROG Ally's
+// Guide button opens the handheld's own overlay). See input/menu_chord.h.
 struct MenuButtonChoice { const char* name; const char* label; };
 const MenuButtonChoice kMenuButtons[] = {
     {"leftstick", "LEFT STICK CLICK"},
@@ -330,6 +334,8 @@ const MenuButtonChoice kMenuButtons[] = {
     {"guide", "GUIDE / HOME / PS"},
     {"touchpad", "TOUCHPAD CLICK"},
     {"misc1", "SHARE / CAPTURE"},
+    {menu_chord::kSelect, "SELECT"},
+    {menu_chord::kSelectStart, "SELECT + START"},
 };
 constexpr int kMenuButtonCount = int(sizeof kMenuButtons / sizeof kMenuButtons[0]);
 
@@ -373,6 +379,21 @@ bool bound_to_game(const Config* c, const std::string& name) {
         for (const auto& [button, bound] : *binds)
             if (bound == name) return true;
     return false;
+}
+
+// Whether the menu button may be this choice: not a button fast-forward,
+// rewind or the save states use (one button, one job), nor one a Mega Drive
+// button other than MODE is bound to, which would stop working. SELECT +
+// START is never taken: START alone still pauses and SELECT is still MODE.
+bool menu_choice_free(const Config* c, const std::string& name) {
+    if (name == menu_chord::kSelectStart) return true;
+    if (name == c->ff_button || name == c->rewind_button || name == c->state_save_button ||
+        name == c->state_load_button)
+        return false;
+    for (const auto* binds : {&c->pads, &c->pads2})
+        for (const auto& [button, bound] : *binds)
+            if (bound == name && button != "mode") return false;
+    return true;
 }
 
 std::string upper(std::string v) {
@@ -441,11 +462,9 @@ void Menu::build_controls() {
                           int i = 0;
                           for (int k = 0; k < kMenuButtonCount; ++k)
                               if (c->menu_button == kMenuButtons[k].name) i = k;
-                          // Not the fast-forward button: one button, one job.
+                          // SELECT + START is always free, so this ends.
                           do i = (i + step + kMenuButtonCount) % kMenuButtonCount;
-                          while (c->ff_button == kMenuButtons[i].name || c->rewind_button == kMenuButtons[i].name ||
-                                 c->state_save_button == kMenuButtons[i].name ||
-                                 c->state_load_button == kMenuButtons[i].name);
+                          while (!menu_choice_free(c, kMenuButtons[i].name));
                           c->menu_button = kMenuButtons[i].name;
                       }});
     // Fast-forward (issue #45): Tab and the right trigger to begin with.
@@ -497,11 +516,24 @@ std::string* Menu::capture_target(const std::string& what) const {
 
 void Menu::bind_pad(const char* name) {
     auto& binds = keys_player_ == 0 ? cfg_->pads : cfg_->pads2;
-    binds[awaiting_] = name;
+    const std::string button = awaiting_;
+    binds[button] = name;
     awaiting_.clear();
     for (std::string Config::*f : {&Config::ff_button, &Config::rewind_button, &Config::state_save_button,
                                    &Config::state_load_button})
         if (cfg_->*f == name) cfg_->*f = "none";
+    // A game button bound to the menu button would either never reach the
+    // game (SELECT, issue #166) or open the menu as well, so the menu moves
+    // to the next button that is free. MODE on SELECT is the exception: the
+    // game never reads it.
+    if (cfg_->menu_button == name && button != "mode") {
+        int i = 0;
+        for (int k = 0; k < kMenuButtonCount; ++k)
+            if (cfg_->menu_button == kMenuButtons[k].name) i = k;
+        do i = (i + 1) % kMenuButtonCount;
+        while (!menu_choice_free(cfg_, kMenuButtons[i].name));
+        cfg_->menu_button = kMenuButtons[i].name;
+    }
 }
 
 // Save states (issue #40), from the pause menu: the slot quick save and quick
@@ -1921,6 +1953,14 @@ bool Menu::on_pad_trigger(const char* name) {
     // The triggers do nothing else in the menu; fast-forward and rewind,
     // which may use them, are read as held, not here.
     if (!awaiting_.empty() && !capture_target(awaiting_) && keys_pad_ && cfg_ && name && *name) bind_pad(name);
+    return true;
+}
+
+bool Menu::on_menu_chord() {
+    if (!open()) return false;
+    // Typing, or waiting for a button to bind: as for the one-button menu
+    // button, the press is theirs.
+    if (!editing_ && awaiting_.empty()) back_out();
     return true;
 }
 

@@ -342,9 +342,11 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "# Who drives each player: keyboard | pad1..padN | none\n");
     std::fprintf(f, "Device1 = %s\nDevice2 = %s\n", device[0].c_str(), device[1].c_str());
     std::fprintf(f, "# Gamepad button that opens this menu (the emulated pad uses every other one):\n");
-    std::fprintf(f, "# leftstick | rightstick | guide | touchpad | misc1\n");
+    std::fprintf(f, "# leftstick | rightstick | guide | touchpad | misc1 | back (SELECT, the pad's unused MODE)\n");
+    std::fprintf(f, "# | back+start (SELECT and START together; START alone still pauses)\n");
     std::fprintf(f, "MenuButton = %s\n", menu_button.c_str());
-    std::fprintf(f, "# Fast-forward: a key, a gamepad button (as MenuButton, or lefttrigger | righttrigger | none),\n");
+    std::fprintf(f, "# Fast-forward: a key, a gamepad button (leftstick | rightstick | guide | touchpad | misc1 |\n");
+    std::fprintf(f, "# lefttrigger | righttrigger | none),\n");
     std::fprintf(f, "# an on-screen button, Hold | Toggle, and 2x | 4x | Max. Never during a time attack run.\n");
     std::fprintf(f, "FastForwardKey = %s\nFastForwardButton = %s\nTouchFastForward = %s\n", ff_key.c_str(),
                  ff_button.c_str(), touch_ff ? "true" : "false");

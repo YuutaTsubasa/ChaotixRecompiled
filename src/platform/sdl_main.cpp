@@ -47,6 +47,7 @@
 #include "runtime/title_hold.h"
 #include "game/recomp_dispatch.h"
 #include "input/input.h"
+#include "input/menu_chord.h"
 #include "input/touch_controls.h"
 #include "net/machine_game.h"
 #include "net/netplay.h"
@@ -131,6 +132,10 @@ struct App {
     // Which triggers are pressed on each pad (left, right), so a press is
     // seen once as it crosses half way (issue #113).
     std::map<SDL_JoystickID, std::array<bool, 2>> triggers;
+    // SELECT and START on each pad, for a menu button of SELECT + START
+    // (issue #166). Reading the pad for the game settles what it may see,
+    // which is why the const reads below may change it.
+    mutable std::map<SDL_JoystickID, menu_chord::Chord> chords;
     TouchControls touch;
     bool touch_enabled = false;
     std::map<SDL_FingerID, uint16_t> fingers;
@@ -569,9 +574,18 @@ void warn_about_dead_bindings(const App& app) {
 
 // The Mega Drive pad the game sees, from whatever the player bound to it.
 // Defaults are in Config::set_defaults; anything here can be rebound,
-// triggers included (issue #113).
-uint16_t gamepad_buttons(SDL_Gamepad* g, const std::map<std::string, std::string>& binds) {
-    return pad_input::mega_drive_buttons(g, binds);
+// triggers included (issue #113). A menu button of SELECT, or SELECT +
+// START, keeps what belongs to the menu from the game (issue #166); the pad
+// word is what netplay sends and recordings keep, so a replay matches.
+uint16_t gamepad_buttons(const App& app, SDL_Gamepad* g, const std::map<std::string, std::string>& binds) {
+    const std::string& menu = app.cfg.menu_button;
+    if (menu != menu_chord::kSelect && menu != menu_chord::kSelectStart)
+        return pad_input::mega_drive_buttons(g, binds);
+    menu_chord::Chord& chord = app.chords[SDL_GetGamepadID(g)];
+    const uint64_t now = SDL_GetTicks();
+    return pad_input::mega_drive_buttons(g, binds, [&](const std::string& name, bool held) {
+        return menu_chord::game_sees(menu, chord, name, held, now);
+    });
 }
 
 // Which physical device drives a player: "auto", "keyboard", "padN", "none".
@@ -582,7 +596,7 @@ uint16_t device_buttons(const App& app, int player) {
     if (dev.rfind("pad", 0) == 0) {
         const size_t i = size_t(std::atoi(dev.c_str() + 3)) - 1;  // pad1 is the first
         const auto& binds = player == 0 ? app.cfg.pads : app.cfg.pads2;
-        return i < app.pads.size() ? gamepad_buttons(app.pads[i], binds) : uint16_t(0);
+        return i < app.pads.size() ? gamepad_buttons(app, app.pads[i], binds) : uint16_t(0);
     }
     uint16_t out = keyboard_buttons(app, player);
     // "auto" also answers to every gamepad, which is what someone who has
@@ -592,7 +606,7 @@ uint16_t device_buttons(const App& app, int player) {
         const auto& binds = player == 0 ? app.cfg.pads : app.cfg.pads2;
         for (size_t i = 0; i < app.pads.size(); ++i) {
             if (other == "pad" + std::to_string(i + 1)) continue;
-            out |= gamepad_buttons(app.pads[i], binds);
+            out |= gamepad_buttons(app, app.pads[i], binds);
         }
     }
     return out;
@@ -708,9 +722,6 @@ void stop_ghost(App& app) {
 
 std::string ghost_dir(const App& app) { return ghost::folder(app.store.root(), *app.m); }
 
-// Every face and shoulder button is taken by the emulated 6-button pad (and
-// Back is its Mode button), so the menu is on the left stick click, which
-// nothing else uses. While the menu is open it drives the menu, not the game.
 // Back to the title screen. The game has no way there itself, so the copy
 // taken when we handed over is put back. That copy carries pointers into the
 // machine it came from, so the buses are re-pointed afterwards.
@@ -764,10 +775,16 @@ void menu_back(App& app) {
     if (app.handed_over) app.menu.toggle(); else app.menu.open_front();
 }
 
-// Escape's counterpart on a controller. Which button that is comes from the
-// settings (CONTROLS -> MENU BUTTON); the left stick click stands in when the
-// name there is not one SDL knows.
+// Escape's counterpart on a controller. Every face and shoulder button is
+// taken by the emulated 6-button pad, so it is one the game leaves alone,
+// chosen under CONTROLS -> MENU BUTTON: a stick click, Guide, the touchpad,
+// Share, or SELECT -- the pad's MODE button, which this game never reads, so
+// with SELECT chosen the game no longer sees it (issue #166). The left stick
+// click stands in when the name there is not one SDL knows. SELECT + START is
+// two buttons, not one; handle_pad_button sees to it, and this says none.
+// While the menu is open the pad drives the menu, not the game.
 SDL_GamepadButton menu_pad_button(const App& app) {
+    if (app.cfg.menu_button == menu_chord::kSelectStart) return SDL_GAMEPAD_BUTTON_INVALID;
     const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(app.cfg.menu_button.c_str());
     return b == SDL_GAMEPAD_BUTTON_INVALID ? SDL_GAMEPAD_BUTTON_LEFT_STICK : b;
 }
@@ -2027,9 +2044,31 @@ void draw_fps_counter(App& app, int ow, int oh) {
     SDL_SetRenderScale(app.renderer, 1, 1);
 }
 
-void handle_pad_button(App& app, Uint8 button) {
-    if (app.menu.on_pad(button)) return;
-    if (SDL_GamepadButton(button) == menu_pad_button(app)) menu_back(app);
+// SELECT or START on a pad (issue #166), which the chord follows whatever the
+// menu button is, so a change of setting finds it up to date.
+bool chord_button(Uint8 button, menu_chord::Button* out) {
+    const char* name = SDL_GetGamepadStringForButton(SDL_GamepadButton(button));
+    return name && menu_chord::chord_button(name, out);
+}
+
+void handle_pad_button(App& app, const SDL_GamepadButtonEvent& e) {
+    // SELECT + START opens the menu, or backs out of it as the one-button
+    // menu button does, ahead of the menu's own use of the buttons -- unless
+    // the menu is waiting for a button to bind, which takes whatever is
+    // pressed.
+    menu_chord::Button b;
+    if (chord_button(e.button, &b) && app.chords[e.which].press(b, SDL_NS_TO_MS(e.timestamp)) &&
+        app.cfg.menu_button == menu_chord::kSelectStart && !app.menu.capturing()) {
+        if (!app.menu.on_menu_chord()) menu_back(app);
+        return;
+    }
+    if (app.menu.on_pad(e.button)) return;
+    if (SDL_GamepadButton(e.button) == menu_pad_button(app)) menu_back(app);
+}
+
+void handle_pad_button_up(App& app, const SDL_GamepadButtonEvent& e) {
+    menu_chord::Button b;
+    if (chord_button(e.button, &b)) app.chords[e.which].release(b, SDL_NS_TO_MS(e.timestamp));
 }
 
 // SDL sends the triggers as axis motion, not presses. Crossing half way is
@@ -3424,7 +3463,8 @@ int main(int argc, char** argv) {
             case SDL_EVENT_QUIT: app.running = false; break;
             case SDL_EVENT_KEY_DOWN: handle_key(app, e.key); break;
             case SDL_EVENT_TEXT_INPUT: app.menu.on_text(e.text.text); break;
-            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: handle_pad_button(app, e.gbutton.button); break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: handle_pad_button(app, e.gbutton); break;
+            case SDL_EVENT_GAMEPAD_BUTTON_UP: handle_pad_button_up(app, e.gbutton); break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION: handle_pad_axis(app, e.gaxis); break;
             case SDL_EVENT_GAMEPAD_ADDED:
                 if (SDL_Gamepad* g = SDL_OpenGamepad(e.gdevice.which)) {
@@ -3434,7 +3474,7 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_GAMEPAD_REMOVED:
                 for (size_t i = 0; i < app.pads.size(); ++i)
-                    if (SDL_GetGamepadID(app.pads[i]) == e.gdevice.which) { app.triggers.erase(e.gdevice.which); SDL_CloseGamepad(app.pads[i]); app.pads.erase(app.pads.begin() + long(i)); break; }
+                    if (SDL_GetGamepadID(app.pads[i]) == e.gdevice.which) { app.triggers.erase(e.gdevice.which); app.chords.erase(e.gdevice.which); SDL_CloseGamepad(app.pads[i]); app.pads.erase(app.pads.begin() + long(i)); break; }
                 break;
             case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: {
                 app.touch_enabled = app.cfg.touch != TouchMode::Off;

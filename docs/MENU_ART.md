@@ -45,9 +45,10 @@ them straight to the VDP data port from $9C4B20 (ROM bank 2).
   (yellow, brown, dark red), the shadow entry 5 (black).
 
 `renderer/game_font.*` decodes it (`nemesis_decode`, `build_game_font`) and
-builds an atlas of 53 glyphs, 424x24: the ROM's 47, plus `:` (the full
+builds an atlas of 54 glyphs, 432x24: the ROM's 47, plus `:` (the full
 stop's dot twice), `<` `>` (triangles in the letters' yellow with the
-shadow), `/` and `[` `]` (strokes in the same colours), which the menu's
+shadow), `/`, `[` `]` and `+` (strokes in the same colours; `+` for SELECT +
+START, issue #166), which the menu's
 values, arrows, hints and notes need. Under the full 8x16 glyphs are small 8x8 ones, the
 same letters with each pair of rows folded into one: a capital fills rows
 1-14 with its shadow on row 15, so rows 1-14 fold into seven, a letter pixel
