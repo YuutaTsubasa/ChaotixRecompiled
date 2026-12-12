@@ -380,6 +380,20 @@ attraction, as every leader, with every partner), which the list shows the
 progress of. Each was checked by driving the game to it rather than by
 reading the conditions.
 
+## RetroAchievements
+
+[RetroAchievements](https://retroachievements.org/)' own set for Knuckles'
+Chaotix (32X) works here too, in **casual mode** (issue #167): RA lets
+recompilations use a game's existing set that way, with no approval, but
+takes no hardcore unlocks from them. Off by default; OPTIONS > EXTRAS >
+RETROACHIEVEMENTS switches it on and logs in with your RA account. The
+password is sent once and never stored: the device keeps only the token RA
+gives back, in `Config/retroachievements.ini` (LOG OUT removes it). RA's
+unlocks appear as banners of their own beside the awards above. It pauses
+while the game is not the original one: with cheats, ROM patches or the
+gameplay mods on, and in LEVEL SELECT, TIME ATTACK, ZONE TOUR and netplay.
+See [docs/RETROACHIEVEMENTS.md](docs/RETROACHIEVEMENTS.md).
+
 ## Cheats
 
 OPTIONS > EXTRAS > CHEATS has 99 RINGS and SPEED SHOES, and `[Cheats] Codes` in the

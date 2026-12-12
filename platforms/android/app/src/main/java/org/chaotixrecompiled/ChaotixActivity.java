@@ -148,4 +148,50 @@ public class ChaotixActivity extends SDLActivity {
             if (c != null) c.disconnect();
         }
     }
+
+    /**
+     * RetroAchievements (issue #167, src/platform/http_get.cpp): one HTTPS
+     * request, a POST of postData (as contentType) when it is not null, else
+     * a GET, with the given User-Agent. Answers "<status>\n<body>" (the body
+     * at most 1 MB, whatever the status), or null when no answer came. Called
+     * from a thread of the game's own, never the UI thread.
+     */
+    public static String httpRequest(String address, String postData, String contentType, String userAgent) {
+        HttpURLConnection c = null;
+        try {
+            URL url = new URL(address);
+            if (!"https".equals(url.getProtocol())) return null;
+            c = (HttpURLConnection) url.openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", userAgent);
+            if (postData != null) {
+                byte[] bytes = postData.getBytes("UTF-8");
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                if (contentType != null && !contentType.isEmpty()) c.setRequestProperty("Content-Type", contentType);
+                c.setFixedLengthStreamingMode(bytes.length);
+                try (java.io.OutputStream out = c.getOutputStream()) {
+                    out.write(bytes);
+                }
+            }
+            int status = c.getResponseCode();
+            InputStream stream = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (stream != null) {
+                try (InputStream in = stream) {
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        out.write(buf, 0, n);
+                        if (out.size() > (1 << 20)) return null;
+                    }
+                }
+            }
+            return status + "\n" + out.toString("UTF-8");
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
 }

@@ -82,6 +82,11 @@ struct Config {
     // The chosen zone's index in backdrop_specs(); -1 for Cycle and Plain.
     int menu_backdrop_zone() const;
     bool achievements = true;  // local achievement tracking (assets/achievements.ini)
+    // [RetroAchievements] (issue #167, docs/RETROACHIEVEMENTS.md): casual
+    // mode with the player's own RA account. Off by default. The account's
+    // name and token are not kept here but in a file of their own
+    // (retro::credentials_path), so this file can be shared without them.
+    bool ra_enabled = false;
     // Write each graphic drawn (Mega Drive tiles, 32X sprites) to
     // Mods/Textures/Dump (issue #35).
     bool dump_graphics = false;

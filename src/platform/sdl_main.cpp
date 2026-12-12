@@ -32,6 +32,7 @@
 #endif
 #include "platform/backdrops.h"
 #include "frontend/portrait.h"
+#include "frontend/retro_achievements.h"
 #include "frontend/update_check.h"
 #include "platform/frame_pacing.h"
 #include "platform/http_get.h"
@@ -380,6 +381,18 @@ struct App {
         bool own_handed_over = false;
     } net;
     bool text_input_on = false;   // the system's text input, for a text row of the menu
+    // RetroAchievements (issue #167, frontend/retro_achievements.h): the
+    // client while it is switched on, the box its requests' threads hand
+    // their answers through (emptied before the client goes, so a late
+    // answer finds nobody), where the account is kept, and the ROM's hash.
+    struct RaBox {
+        std::mutex lock;
+        retro::Client* client = nullptr;
+    };
+    std::unique_ptr<retro::Client> ra;
+    std::shared_ptr<RaBox> ra_box;
+    std::string ra_credentials_path;
+    std::string ra_hash;
     // --netplay-host PORT / --netplay-join ADDRESS: a session started as soon
     // as the game is up, as HOST / JOIN on the NETPLAY page would.
     int cli_net_host = -1;
@@ -754,6 +767,7 @@ bool return_to_title(App& app) {
     app.m->sprites = app.sprites;
     if (app.sprites) app.sprites->reset();
     app.handed_over = false;
+    if (app.ra) app.ra->reset();  // the title again, as after a reset
     return true;
 }
 
@@ -936,6 +950,7 @@ void after_time_jump(App& app) {
     app.m->audio_out.clear();
     if (app.audio) SDL_ClearAudioStream(app.audio);
     app.achievements.forget_previous();
+    if (app.ra) app.ra->time_jump();
 }
 
 void load_state(App& app, int slot) {
@@ -996,6 +1011,7 @@ void rewind_step(App& app) {
     auto it = app.rewind_music.find(app.m->frame_count);
     if (it != app.rewind_music.end()) app.music.load_position(it->second);
     app.achievements.forget_previous();
+    if (app.ra) app.ra->time_jump();
     app.m->input.pad[0] = app.m->input.pad[1] = 0;
     app.m->run_frame();
     app.m->audio_out.clear();
@@ -1615,6 +1631,87 @@ std::string netplay_status(const App& app) {
         return t;
     }
     default: return "OFF";
+    }
+}
+
+// RetroAchievements (issue #167, docs/RETROACHIEVEMENTS.md). Switched on in
+// OPTIONS > EXTRAS > RETROACHIEVEMENTS, never in autotests (they must not
+// depend on the network).
+void ra_start(App& app) {
+    if (app.ra || !app.m || !app.cfg.ra_enabled || app.autotest_frames || !retro::available()) return;
+    auto box = std::make_shared<App::RaBox>();
+    const std::string agent = retro::user_agent(savestate::game_version());
+    // Each request on a thread of its own, as the update check does: the
+    // frame never waits for the network.
+    app.ra = std::make_unique<retro::Client>(
+        [box, agent](uint64_t id, const retro::Request& r) {
+            std::thread([box, agent, id, r] {
+                HttpAnswer answer;
+                retro::Response response;
+                if (http_request(r.url, r.post_data, r.content_type, agent, &answer)) {
+                    response.status = answer.status;
+                    response.body = std::move(answer.body);
+                }
+                const std::lock_guard<std::mutex> hold(box->lock);
+                if (box->client) box->client->respond(id, std::move(response));
+            }).detach();
+        },
+        agent);
+    box->client = app.ra.get();
+    app.ra_box = box;
+    app.ra->attach(app.m.get());
+    if (app.ra_hash.empty()) app.ra_hash = retro::game_hash(app.m->rom);
+    LOGI("ra", "on, as %s; game hash %s", agent.c_str(), app.ra_hash.c_str());
+    app.ra->set_game(app.ra_hash);
+    retro::Credentials kept;
+    if (retro::load_credentials(app.ra_credentials_path, &kept)) app.ra->login_token(kept.user, kept.token);
+}
+
+void ra_stop(App& app) {
+    if (!app.ra) return;
+    {
+        const std::lock_guard<std::mutex> hold(app.ra_box->lock);
+        app.ra_box->client = nullptr;
+    }
+    app.ra.reset();
+    app.ra_box.reset();
+    LOGI("ra", "off");
+}
+
+// Why this frame is not the original game's, for RetroAchievements: empty
+// when it is (retro::pause_reason).
+std::string ra_pause_reason(const App& app) {
+    retro::Situation s;
+    s.cheats = app.cheating;
+    s.tether = tether::any(*app.m);
+    s.chaos_forms = app.m->chaos_forms;
+    s.lobby_shortcuts = app.cfg.lobby_shortcuts;
+    s.rom_changed = !app.m->rom.patched.empty();
+    s.level_select = app.ls.running;
+    s.time_attack = app.ta.running;
+    s.zone_tour = app.tour.running;
+    s.netplay = app.net.on;
+    return retro::pause_reason(s);
+}
+
+// Each pass round the main loop: the answers that came, the account to keep
+// or forget, and the notices, as banners of their own (not awards: they
+// never wait their turn or fold into "N MORE AWARDS").
+void ra_update(App& app, int frames_run) {
+    if (!app.ra) return;
+    // Netplay runs the game's frames itself: none of them count, and
+    // afterwards the achievements start again.
+    if (!frames_run && app.net.on) app.ra->frame("NETPLAY");
+    app.ra->pump();
+    retro::Credentials keep;
+    if (app.ra->take_credentials(&keep.user, &keep.token) &&
+        !retro::save_credentials(app.ra_credentials_path, keep))
+        LOGW("ra", "cannot write %s", app.ra_credentials_path.c_str());
+    for (const retro::Notice& n : app.ra->take_notices()) {
+        std::string caption = "RETROACHIEVEMENTS";
+        if (n.kind == retro::Notice::Kind::Unlock)
+            caption += ": " + std::to_string(n.points) + (n.points == 1 ? " POINT" : " POINTS");
+        app.toasts.push_back({n.title, n.description, SDL_GetTicks() + 5000, caption});
     }
 }
 
@@ -2818,6 +2915,17 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(user_dir, ec);
     }
     app.store = SaveStore(user_dir);
+    // The RetroAchievements account (issue #167): beside the settings, which
+    // are the app's own files everywhere but iOS, whose settings are in the
+    // Documents folder the Files app shows; there it goes with the app's
+    // private files instead.
+    app.ra_credentials_path = app.store.config_dir() + "retroachievements.ini";
+#ifdef SDL_PLATFORM_IOS
+    if (char* own = SDL_GetPrefPath("ChaotixRecompiled", "ChaotixRecompiled")) {
+        app.ra_credentials_path = std::string(own) + "retroachievements.ini";
+        SDL_free(own);
+    }
+#endif
     if (!app.cfg.load(app.store.config_file())) {
         app.cfg.set_defaults();
         app.cfg.save(app.store.config_file());
@@ -3197,6 +3305,30 @@ int main(int argc, char** argv) {
             return shown.texture;
         };
         hooks.character_sprite = [&app](int who, float* w, float* h) { return character_sprite(app, who, w, h); };
+        hooks.ra_available = [] { return retro::available(); };
+        hooks.ra_user = [&app] {
+            retro::Credentials kept;
+            retro::load_credentials(app.ra_credentials_path, &kept);
+            return kept.user;
+        };
+        hooks.ra_login = [&app](const std::string& user, const std::string& password) {
+            ra_start(app);
+            if (app.ra) app.ra->login_password(user, password);
+        };
+        hooks.ra_logout = [&app] {
+            if (app.ra) app.ra->logout();
+            retro::save_credentials(app.ra_credentials_path, {});
+        };
+        hooks.ra_status = [&app]() -> std::string {
+            if (!retro::available()) return "NOT IN THIS BUILD";
+            if (!app.cfg.ra_enabled) return "OFF";
+            if (!app.ra) return app.autotest_frames ? "NOT IN TESTS" : "OFF";
+            return app.ra->status();
+        };
+        hooks.ra_changed = [&app] {
+            if (app.cfg.ra_enabled) ra_start(app);
+            else ra_stop(app);
+        };
         hooks.music_replaced = [&app](uint8_t id) { return app.music.has(id); };
         app.start_stage = hooks.start_stage;
         hooks.new_version = [&app] { return update_check::display_version(app.new_version); };
@@ -3346,6 +3478,7 @@ int main(int argc, char** argv) {
                  app.achievements.list().size(), app.achievements.points_earned(), app.achievements.points_total());
         }
     }
+    ra_start(app);  // RetroAchievements, if switched on (issue #167)
     app.texture = SDL_CreateTexture(app.renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, kScreenWidth, kScreenHeight);
     SDL_SetTextureScaleMode(app.texture, app.cfg.linear_filter ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     apply_window_mode(app);
@@ -3718,6 +3851,9 @@ int main(int argc, char** argv) {
                 app.achievements.forget_previous();
                 app.achievements_paused = true;
             }
+            // RetroAchievements sees every frame of the original game, fast-
+            // forwarded ones included (issue #167).
+            if (app.ra) app.ra->frame(ra_pause_reason(app));
             // After the awards: the end of a level moves its progress on and
             // goes to the lobby within one frame, and this puts the title
             // screen back, so it is the only frame they can see it in.
@@ -3725,6 +3861,7 @@ int main(int argc, char** argv) {
             if (autotest && !app.fast_forward) accumulator -= frame_ticks;
             ++steps;
         }
+        ra_update(app, steps);
         if (!autotest) accumulator = plan.reset_accumulator ? 0 : accumulator - plan.ticks * frame_ticks;
         else if (app.fast_forward) accumulator = 0;
         if (app.m->vdp.tiles != app.tiles) app.m->vdp.tiles = app.tiles;
@@ -3973,6 +4110,7 @@ int main(int argc, char** argv) {
     // The other player hears that this one left, rather than waiting for the
     // link to time out; a client gets its own game and save back first.
     netplay_leave(app);
+    ra_stop(app);
     if (!app.autotest_frames) {
         if (app.m->sram_dirty) app.store.store_sram(*app.m);
         app.cfg.save(app.store.config_file());

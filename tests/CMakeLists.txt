@@ -48,9 +48,13 @@ add_executable(chaotix_tests
     test_netplay.cpp
     test_input.cpp
     test_save_transfer.cpp
+    test_retro_achievements.cpp
 )
 find_package(Threads REQUIRED)  # test_game_font plays beside a backdrop thread
-target_link_libraries(chaotix_tests PRIVATE chaotix_game chaotix_runtime Threads::Threads)
+target_link_libraries(chaotix_tests PRIVATE chaotix_game chaotix_runtime chaotix_retro Threads::Threads)
+# test_retro_achievements plays RetroAchievements' server with rcheevos' own
+# request and answer formats when it is built in.
+target_compile_definitions(chaotix_tests PRIVATE CHAOTIX_HAVE_RCHEEVOS=$<BOOL:${CHAOTIX_RETROACHIEVEMENTS}>)
 # test_achievements checks the shipped definitions as well as the engine.
 target_compile_definitions(chaotix_tests PRIVATE
     CHAOTIX_ACHIEVEMENTS_INI="${CMAKE_SOURCE_DIR}/assets/achievements.ini")

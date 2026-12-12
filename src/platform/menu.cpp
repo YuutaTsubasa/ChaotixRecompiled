@@ -62,7 +62,7 @@ bool Menu::is_list_page(Page p) {
            p == Page::Input || p == Page::Extras || p == Page::Lobby || p == Page::Mods || p == Page::ModInfo ||
            p == Page::Music || p == Page::Speedrun || p == Page::Netplay ||
            p == Page::Tether || p == Page::LevelSelect || p == Page::SaveData ||
-           p == Page::Tour || p == Page::TourSlot;
+           p == Page::Tour || p == Page::TourSlot || p == Page::RetroAchievements;
 }
 
 // Where BACK and Escape go from a page below another one.
@@ -74,6 +74,7 @@ Menu::Page Menu::parent_of(Page p) {
     case Page::SaveData: return Page::Options;
     case Page::TourSlot: case Page::TourRoute: return Page::Tour;
     case Page::Speedrun: return Page::Extras;
+    case Page::RetroAchievements: return Page::Extras;
     case Page::Mods: return Page::Extras;
     case Page::ModInfo: return Page::Mods;
     case Page::Keys: case Page::StateKeys: return Page::Controls;
@@ -83,6 +84,7 @@ Menu::Page Menu::parent_of(Page p) {
 
 void Menu::set_page(Page p) {
     if (p != Page::Mods && p != Page::ModInfo) leave_mods();
+    forget_password();
     if (is_row_page(p) || p == Page::Front) return_to_ = p;
     const Page from = page_;
     page_ = p;
@@ -114,7 +116,10 @@ void Menu::set_page(Page p) {
     else if (p == Page::SaveData) build_save_data();
     else if (p == Page::Speedrun) build_speedrun();
     else if (p == Page::Netplay) build_netplay();
-    else if (p == Page::Tour) {
+    else if (p == Page::RetroAchievements) {
+        ra_user_ = hooks_.ra_user ? hooks_.ra_user() : std::string();
+        build_retro();
+    } else if (p == Page::Tour) {
         build_tour();
         if (from == Page::TourSlot || from == Page::TourRoute) selected_ = std::clamp(tour_slot_, 0, int(items_.size()) - 1);
     } else if (p == Page::TourSlot) build_tour_slot();
@@ -139,6 +144,7 @@ void Menu::set_page(Page p) {
 
 void Menu::close() {
     if (editing_) end_edit(true);
+    forget_password();
     leave_mods();
     page_ = Page::Closed;
 }
@@ -173,6 +179,7 @@ bool Menu::show_page(const std::string& name) {
     else if (name == "savedata") set_page(Page::SaveData);
     else if (name == "speedrun") set_page(Page::Speedrun);
     else if (name == "netplay") set_page(Page::Netplay);
+    else if (name == "retroachievements") set_page(Page::RetroAchievements);
     else if (name == "controls") set_page(Page::Controls);
     else if (name == "keys1" || name == "keys2" || name == "pad1" || name == "pad2") {
         keys_pad_ = name.rfind("pad", 0) == 0;
@@ -219,6 +226,7 @@ std::string Menu::page_name() const {
     case Page::SaveData: return "savedata";
     case Page::Speedrun: return "speedrun";
     case Page::Netplay: return "netplay";
+    case Page::RetroAchievements: return "retroachievements";
     case Page::Mods: return "mods";
     case Page::ModInfo: return "modinfo";
     case Page::Music: return "music";
@@ -1239,6 +1247,13 @@ void Menu::build_extras() {
     items_.push_back({"AWARDS",
                       [c] { return on_off(c->achievements); },
                       [c](int s) { if (s) c->achievements = !c->achievements; }});
+    // Issue #167: a page of its own, with the login.
+    if (hooks_.ra_available && hooks_.ra_available()) {
+        items_.push_back({"RETROACHIEVEMENTS", [c] { return on_off(c->ra_enabled); },
+                          [this](int step) { if (step == 0) set_page(Page::RetroAchievements); },
+                          "casual mode, with your RetroAchievements account"});
+        items_.back().pressed = true;
+    }
     // Issue #90. Takes effect at the next start, which is when it asks.
     items_.push_back({"CHECK FOR UPDATES",
                       [c] { return on_off(c->check_updates); },
@@ -1479,12 +1494,93 @@ void Menu::build_netplay() {
     items_.push_back({"BACK", {}, [this](int) { back_out(); }});
 }
 
-void Menu::begin_edit(std::string* target, const char* allowed, size_t max_len, std::function<void()> done) {
+// Issue #167 (frontend/retro_achievements.h, docs/RETROACHIEVEMENTS.md):
+// RetroAchievements in casual mode. Off until switched on here; the login
+// asks for the account's name and password once, keeps only the token RA
+// gives back, and forgets the password as soon as it is sent.
+void Menu::build_retro() {
+    items_.clear();
+    Config* c = cfg_;
+    if (!c) return;
+    items_.push_back({"RETROACHIEVEMENTS", [c] { return on_off(c->ra_enabled); },
+                      [this, c](int s) {
+                          if (!s) return;
+                          c->ra_enabled = !c->ra_enabled;
+                          if (hooks_.ra_changed) hooks_.ra_changed();
+                      },
+                      "casual mode only; off by default"});
+    // Names are letters and digits; passwords anything printable, with
+    // their capitals kept.
+    static const char kNameChars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+    static const char kPasswordChars[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+    items_.push_back({"USERNAME",
+                      [this] {
+                          if (editing_ == &ra_user_) return upper(ra_user_) + "_";
+                          return ra_user_.empty() ? std::string("TYPE IT") : upper(ra_user_);
+                      },
+                      [this](int step) {
+                          if (step == 0) begin_edit(&ra_user_, kNameChars, 32, {}, /*keep_case=*/true);
+                      },
+                      "your RetroAchievements account", false, /*pressed=*/true});
+    items_.push_back({"PASSWORD",
+                      [this] {
+                          // Never shown: a star a letter while typed.
+                          if (editing_ == &ra_password_) return std::string(ra_password_.size(), '*') + "_";
+                          return ra_password_.empty() ? std::string("TYPE IT") : std::string(ra_password_.size(), '*');
+                      },
+                      [this](int step) {
+                          if (step == 0) begin_edit(&ra_password_, kPasswordChars, 128, {}, /*keep_case=*/true);
+                      },
+                      "sent once to log in, never kept", false, /*pressed=*/true});
+    items_.push_back({"LOG IN", {}, [this, c](int step) {
+        if (step != 0 || ra_user_.empty() || ra_password_.empty()) return;
+        // Logging in is asking for it: on, too.
+        if (!c->ra_enabled) {
+            c->ra_enabled = true;
+            if (hooks_.ra_changed) hooks_.ra_changed();
+        }
+        if (hooks_.ra_login) hooks_.ra_login(ra_user_, ra_password_);
+        forget_password();
+    }});
+    items_.push_back({"STATUS", [this] { return hooks_.ra_status ? hooks_.ra_status() : std::string("OFF"); },
+                      [](int) {}, "", /*read_only=*/true});
+    items_.push_back({"LOG OUT", {}, [this](int step) {
+        if (step != 0) return;
+        forget_password();
+        if (hooks_.ra_logout) hooks_.ra_logout();
+    }, "forget the account on this device"});
+    Item note{"PAUSED WITH CHEATS, LEVEL SELECT, TIME ATTACK", {}, {}};
+    note.read_only = true;
+    items_.push_back(std::move(note));
+    items_.push_back({"BACK", {}, [this](int) { set_page(Page::Extras); }});
+}
+
+void Menu::forget_password() {
+    // Overwritten before they are let go, so no copy lingers in a freed
+    // block: the password, and the copy a second edit of it keeps to put
+    // back on Escape.
+    auto wipe = [](std::string& s) {
+        std::fill(s.begin(), s.end(), '\0');
+        s.clear();
+    };
+    if (editing_ == &ra_password_ || edit_before_is_password_) {
+        if (editing_ == &ra_password_) editing_ = nullptr;
+        wipe(edit_before_);
+        edit_before_is_password_ = false;
+    }
+    wipe(ra_password_);
+}
+
+void Menu::begin_edit(std::string* target, const char* allowed, size_t max_len, std::function<void()> done,
+                      bool keep_case) {
     editing_ = target;
     edit_before_ = *target;
+    edit_before_is_password_ = target == &ra_password_;
     edit_allowed_ = allowed;
     edit_max_ = max_len;
     edit_done_ = std::move(done);
+    edit_keep_case_ = keep_case;
 }
 
 void Menu::end_edit(bool keep) {
@@ -1502,8 +1598,8 @@ bool Menu::on_text(const char* text) {
     if (!editing_ || !text) return false;
     for (const char* p = text; *p; ++p) {
         char ch = *p;
-        if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
-        if (!std::strchr(edit_allowed_, ch) || editing_->size() >= edit_max_) continue;
+        if (ch >= 'A' && ch <= 'Z' && !edit_keep_case_) ch = char(ch - 'A' + 'a');
+        if (!ch || !std::strchr(edit_allowed_, ch) || editing_->size() >= edit_max_) continue;
         editing_->push_back(ch);
     }
     return true;

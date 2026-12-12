@@ -120,6 +120,19 @@ set_source_files_properties(src/runtime/save_state.cpp PROPERTIES
     COMPILE_DEFINITIONS CHAOTIX_VERSION_STRING="${PROJECT_VERSION}")
 chaotix_set_warnings(chaotix_runtime)
 
+# RetroAchievements (issue #167, frontend/retro_achievements.h): the
+# program's side, over rcheevos when it is built in.
+add_library(chaotix_retro STATIC src/frontend/retro_achievements.cpp)
+target_link_libraries(chaotix_retro PUBLIC chaotix_runtime)
+if(CHAOTIX_RETROACHIEVEMENTS)
+    include(ChaotixRcheevos)
+    target_link_libraries(chaotix_retro PUBLIC rcheevos)
+    target_compile_definitions(chaotix_retro PRIVATE CHAOTIX_HAVE_RCHEEVOS=1)
+else()
+    target_compile_definitions(chaotix_retro PRIVATE CHAOTIX_HAVE_RCHEEVOS=0)
+endif()
+chaotix_set_warnings(chaotix_retro)
+
 # ---------------------------------------------------------------------------
 # Host tools: ROM analyzer and static recompiler
 # ---------------------------------------------------------------------------
@@ -270,7 +283,7 @@ if(CHAOTIX_BUILD_FRONTEND)
     endif()
     # The menu's zone pictures are made on a thread of their own (issue #8).
     find_package(Threads REQUIRED)
-    target_link_libraries(chaotix PRIVATE chaotix_game SDL3::SDL3 SDL3_ttf::SDL3_ttf Threads::Threads)
+    target_link_libraries(chaotix PRIVATE chaotix_game chaotix_retro SDL3::SDL3 SDL3_ttf::SDL3_ttf Threads::Threads)
     chaotix_set_warnings(chaotix)
     if(APPLE)
         # The bundle's Info.plist; scripts/package_apple.sh adds the icon,
