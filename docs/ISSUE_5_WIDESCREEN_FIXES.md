@@ -9,7 +9,9 @@ roulette room in 4:3 (4, the margins now show what is beside the room) and the w
 ending in 4:3 (9); all three are done. Not reproduced, and not touched: the
 Combi Catcher's sky (3) and the launcher (7). Asked for afterwards: the
 INTRODUCTION Eggman scene in 4:3 (10), done. Reported on 0.16.1: the
-flash as Espio breaks out of his capsule there was 4:3 (11), fixed.
+flash as Espio breaks out of his capsule there was 4:3 (11), fixed. Reported
+on 0.16.4: a thin pole in the lobby entrance's left margin while walking (2,
+issue #179), fixed.
 
 In every case the game runs exactly as before: the 4:3 picture, the 68K work
 RAM and the timing are unchanged, and the interpreter and the recompiled code
@@ -75,6 +77,45 @@ the lobby's own black columns (a room, a fade) stay black.
 and the lobby's existing centre, palette and lockstep tests. The return to
 the lobby after a level (`finished_run.txt`, frames 4850-5600, at NIGHT)
 shows the same picture in its own colours.
+
+### A pole beside the entrance while walking (issue #179)
+
+![a pole in the left margin](images/issue-179-world-entrance.png)
+
+(Frame 650 of the walk above; top 0.16.4, bottom the fix; right, the left
+margin enlarged.)
+
+**Reported** on 0.16.4: in WORLD ENTRANCE, widened, a thin vertical line
+in the left margin from the sky down to the floor, next to the EXIT sign,
+coming and going as the player moves.
+
+**Cause.** The game moves the camera in RAM during the frame, a few dozen
+lines down; the picture keeps the scroll the VBlank gave it until the next
+one. `margin_cut` read the camera from RAM for every line, so on the lines
+drawn after the move it put the origin a pixel (or more) right of where the
+picture has it. Walking right, the plane-B-only columns then stopped a
+column short, and one column of plane A at world X -1 showed: the ring's
+stale tiles there, a one-pixel pole from the line of the move down to the
+floor band (plane A has nothing in front of the floor's rows). It moves
+with the camera, one pixel a frame left as the player walks right, and is
+gone when the camera stands still, which is why it flickered. Walking left
+the opposite happened: column 0 of the layout was hidden on those lines.
+Reproduced at 53 px (MORNING, EVENING, NIGHT), 64 and 80 px: walking right
+for 40 frames and back for 30 at the entrance, 0.16.4 shows it on 32 of 161
+frames at 64 and 80 px, the fix on none.
+
+**Fix.** Given the line, `margin_cut` takes the origin from that line's
+plane A scroll (`patches::shown_camera_x`: the VDP's 10-bit scroll,
+negated, placed next to the RAM camera). Render only; nothing the game sees
+changes. The rest of the lobby's margins (the rooms, the palette areas) are
+worked out once a frame at its start, when RAM and the picture agree.
+
+**Verification.** `widescreen_lobby_entrance_no_pole_while_walking` (frame
+650; 0.16.4: 4fb981be4b6c9901), the unit test
+`widescreen_render.the_lobby_entrance_origin_follows_the_line_scroll`. The
+walk across the whole lobby (every other frame, 560-2000, MORNING and
+NIGHT) differs from 0.16.4 only on 15 frames at the entrance, only in
+columns 1-52 of the left margin, and the 4:3 centre checks still pass.
 
 ## 4. The Combi Catcher and the roulette room in 4:3
 
@@ -567,3 +608,5 @@ Items 2, 4 and 9: the same, 167/167 and 33/33 bit-identical, 0 warnings.
 Item 10: 186/186 and 33/33 bit-identical, 0 warnings.
 
 Item 11: 190/190 and 33/33 bit-identical, 0 warnings.
+
+Issue #179 (item 2): 204/204 and 33/33 bit-identical, 0 warnings.

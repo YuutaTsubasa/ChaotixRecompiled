@@ -455,6 +455,39 @@ TEST(widescreen_render, the_lobby_entrance_shows_plane_b_left_of_the_origin) {
     CHECK_EQ(level.backdrop, 0);
 }
 
+TEST(widescreen_render, the_lobby_entrance_origin_follows_the_line_scroll) {
+    // Issue #179: the game moves the camera in RAM during the frame, while
+    // the lines keep the scroll given at VBlank. Taken from RAM, the origin
+    // was a pixel right of the picture's on the lines drawn after the move,
+    // and one column of plane A's ring (stale tiles: a thin pole from the
+    // sky to the floor) showed left of it while the camera moved right.
+    auto m = level_machine();
+    auto put = [&](uint32_t at, int v) { m->wram[at] = uint8_t(v >> 8); m->wram[at + 1] = uint8_t(v); };
+    stand_in_for_the_engine_in(*m, 7, 0);
+    put(patches::kPlaneAStruct + 0xA, 0);
+    put(patches::kPlaneAStruct + 0x8, 7872);
+    patches::begin_frame(*m);
+    CHECK(m->wide_active);
+    // Scroll by line: line 100 is drawn with the camera at 4, RAM says 5.
+    m->vdp.reg[11] = 3;
+    m->vdp.reg[13] = 0x3C;  // table at 0xF000
+    const uint32_t hs = 0xF000 + 100 * 4;
+    const int scroll = -4 & 0x3FF;
+    m->vdp.vram[hs] = uint8_t(scroll >> 8);
+    m->vdp.vram[hs + 1] = uint8_t(scroll);
+    put(patches::kPlaneAStruct, 5);
+    CHECK_EQ(patches::shown_camera_x(*m, 100), 4);
+    CHECK_EQ(patches::margin_cut(*m, 53, 100).backdrop, 49);
+    CHECK_EQ(patches::margin_cut(*m, 53).backdrop, 48);
+    // Moving left, RAM a pixel behind: column 0 of the layout is shown.
+    put(patches::kPlaneAStruct, 3);
+    CHECK_EQ(patches::margin_cut(*m, 53, 100).backdrop, 49);
+    // Far from the origin, the scroll's 10 bits are placed by the RAM camera.
+    put(patches::kPlaneAStruct, 1029);
+    CHECK_EQ(patches::shown_camera_x(*m, 100), 1028);
+    CHECK_EQ(patches::margin_cut(*m, 53, 100).backdrop, 0);
+}
+
 #ifdef CHAOTIX_TEST_ROM
 // Issue #5: the scene is widened throughout, before, during and after the
 // encounter, and Eggman's walk off the margins is carried on (intro_exit.h).
