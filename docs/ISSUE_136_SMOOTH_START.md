@@ -57,6 +57,9 @@ same path, with the characters' draws put elsewhere
    - A character drawn larger than life was nearer than the whirlwind, and
      hidden in it. Espio, in Botanic Base, starts at his own size rather
      than as a giant popping out of the whirlwind.
+   - A character that was falling (drawn scaled at one X for 4 pictures or
+     more, never rising or growing larger) keeps the size it was drawn at
+     and goes on falling: ISOLATED ISLAND, below.
 4. **Composing.** Each moved draw is composed like a replaced one.
    - Its original pixels are taken away, and what lay under them shows.
    - It is drawn again at the new hotspot and scale by the host-side
@@ -153,3 +156,63 @@ When player and partner are the same character they share a colour offset
 (CHARACTERS.md), so the glide cannot tell them apart. While they circle the
 whirlwind at a level's start, a picture can take one for the other and
 glide it across the circle (frame 1183 of the recording, as on 0.16.2).
+
+## ISOLATED ISLAND
+
+Reported on 0.16.4: WORLD ENTRANCE was fixed, but the start of ISOLATED
+ISLAND (the first level of a new game, Knuckles alone) still jumped.
+
+![The start of ISOLATED ISLAND from frame 545, every second frame: SMOOTH START off (top) and on (bottom)](images/issue-136-isolated-island.png)
+
+### What the game does
+
+Measured as a new game starts the island (`chaotix_headless --zone-tour 0
+--sprites-log ...`; ZONE TOUR starts it as START on an empty slot of DATA
+LOAD does, $8BEF6C). LEVEL SELECT and TIME ATTACK do not offer the island.
+
+- Knuckles falls into the level as a ball from the top of the screen, at
+  X 160. He is drawn scaled from 0x22 (very near, many times his size) to
+  0xB0 (about one and a half times his size), at Y 55 on the last picture.
+- On the next picture (frame 546, 547 widened) he is drawn unscaled at
+  (168, 112), on the ground: 57 px lower, a third smaller. The 32X does the
+  same.
+
+### Why it still jumped
+
+The glide saw the jump and glided him down, as in a level. But it started
+him at his own size, the rule for a character hidden in the whirlwind
+(Espio, larger than life at the end of his circle, starts at his own size).
+The ball Knuckles falls in at 0xB0 lost a third of its width in one
+picture, and that was the jump the player saw. The lone character in WORLD
+ENTRANCE falls the same way, but ends its fall at 0xE6: its size changed
+by a tenth there and it was barely seen.
+
+### The repair
+
+A character falling (drawn scaled at one X for at least 4 pictures, never
+rising and never drawn larger than the picture before) is not in a
+whirlwind: the glide starts at the size it was drawn and the scale is mixed
+to its own size on the way (`fall_` in `runtime/start_glide.cpp`). The
+characters circling a whirlwind move across the screen, 13 to 14 px a
+picture, so they are never falling.
+
+Checked against 0.16.4 with `--hash-every 1 --state-hash-every 1`:
+
+- Off, every frame is 0.16.4's: the island to frame 700 (4:3 and widened),
+  BOTANIC BASE 1, MARINA MADNESS 1, a new lobby (4:3 and widened), the
+  finished-run recording to 4900 (4:3 and widened).
+- On, the island differs from 0.16.4 on frames 546 to 560 only, the glide.
+  The lone character into WORLD ENTRANCE differs on its glide, 4864 to
+  4877: it now keeps its falling size too (the image above that section is
+  0.16.4's). Every other entrance (the levels' whirlwinds, the
+  two-character lobby, the recording's other glides) is frame for frame
+  0.16.4's.
+- On against off, the state hash differs on exactly the frames the picture
+  differs: the machine is the same.
+- `--lockstep --start-glide` from a new game to frame 600: bit-identical.
+
+Tests: `start_glide.a_falling_character_keeps_its_size_and_goes_on_falling`,
+`smooth_start_isolated_island_falls_into_place` (and `_widescreen`),
+`smooth_start_off_isolated_island_unchanged`,
+`lockstep_smooth_start_isolated_island`; the WORLD ENTRANCE tests' hashes
+for the lone character are the new ones.

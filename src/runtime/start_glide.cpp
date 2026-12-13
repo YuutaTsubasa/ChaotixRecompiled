@@ -56,6 +56,10 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves)
         const Place before = last_[who];
         last_[who] = now;
         Glide& g = glide_[who];
+        const int fell = fall_[who];
+        const bool falls = before.seen && now.seen && before.s != 0x100 && now.s != 0x100 && now.x == before.x &&
+                           now.y >= before.y && now.s >= before.s;
+        fall_[who] = falls ? std::min(fell + 1, kMinFall) : 0;
         if (!now.seen) {
             g.step = 0;
             continue;
@@ -64,10 +68,11 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves)
             (std::abs(now.x - before.x) >= kMinJump || std::abs(now.y - before.y) >= kMinJump)) {
             g.step = 1;
             g.from = before;
-            // Drawn larger than life (S below 0x100), a character is nearer
-            // than the whirlwind and hidden in it: it starts at its own size,
-            // not as a giant popping out.
-            g.from.s = std::max<int32_t>(before.s, 0x100);
+            // Drawn larger than life (S below 0x100) at a circle's end, a
+            // character is nearer than the whirlwind and hidden in it: it
+            // starts at its own size, not as a giant popping out. Falling,
+            // it keeps the size it was drawn and goes on falling.
+            if (fell < kMinFall) g.from.s = std::max<int32_t>(before.s, 0x100);
             ++glides;
         } else if (g.step) {
             ++g.step;
@@ -110,6 +115,7 @@ void StartGlide::reset() {
     for (int who = 0; who < 2; ++who) {
         last_[who] = Place{};
         glide_[who] = Glide{};
+        fall_[who] = 0;
     }
 }
 

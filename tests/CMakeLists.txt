@@ -820,15 +820,19 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # (one comes mid-circle: the two characters share a colour, so a picture
     # can take one for the other). Off, the frames are 0.16.2's. The two-character entrance (the whirlwind, as in
     # a level) already glided: its frames are 0.16.2's too.
+    # After 0.16.4 the lone character keeps the size it was drawn falling
+    # (0xE6) and grows smaller to its own on the way, as in ISOLATED ISLAND
+    # below (0.16.4: 4864 b848833d21b9a5c9, 4870 82a25106d82cc528, 4876
+    # d8bf1dde36056d6b).
     set(_we_return --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run.txt)
     add_test(NAME smooth_start_world_entrance_alone_glides_down
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4877 --start-glide ${_we_return}
-                --expect-hash 4864:b848833d21b9a5c9 --expect-hash 4870:82a25106d82cc528
-                --expect-hash 4876:d8bf1dde36056d6b)
+                --expect-hash 4864:5248f3a01fd46d0c --expect-hash 4870:ffb7282722cb8737
+                --expect-hash 4876:35d2f4f2dc825eaf)
     add_test(NAME smooth_start_world_entrance_alone_glides_down_widescreen
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4877 --start-glide --wide 53 ${_we_return}
-                --expect-hash 4864:b848833d21b9a5c9 --expect-hash 4870:82a25106d82cc528
-                --expect-hash 4876:d8bf1dde36056d6b)
+                --expect-hash 4864:5248f3a01fd46d0c --expect-hash 4870:ffb7282722cb8737
+                --expect-hash 4876:35d2f4f2dc825eaf)
     set_tests_properties(smooth_start_world_entrance_alone_glides_down
         smooth_start_world_entrance_alone_glides_down_widescreen PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden.*start glide: 3 glide\\(s\\)"
@@ -850,6 +854,38 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4900 --lockstep --start-glide ${_we_return})
     set_tests_properties(lockstep_smooth_start_world_entrance PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lockstep: 4900 frames bit-identical.*start glide: 3 glide\\(s\\), 45 pictures composed")
+
+    # Issue #136 on 0.16.4: ISOLATED ISLAND, as a new game (and ZONE TOUR)
+    # starts it. Knuckles falls into the level as a ball drawn larger than
+    # life (scale 0xA4 to 0xB0, X 160) and is put down 57 px lower at full
+    # size on frame 546 (547 widened). 0.16.4 started the glide at his own
+    # size: the ball lost a third of its width in one picture (0.16.4: 546
+    # 12bde4d9b68dfe65, 550 718b85462b95ab4e, 554 11283b3b64d85439; widened
+    # 547 4ee3f5500bef0a4d, 550 9c18bff6b1d562cf, 554 f84decf7f3248aee). He
+    # now keeps the size he was falling at and goes on falling. Off, the
+    # frames are 0.16.4's.
+    add_test(NAME smooth_start_isolated_island_falls_into_place
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 561 --start-glide --zone-tour 0
+                --expect-hash 546:09f4db3b41c84733 --expect-hash 550:271d3ac4cd9ad933
+                --expect-hash 554:115ace73d0f8a0d7 --expect-hash 560:5d7344b9f7571d66)
+    add_test(NAME smooth_start_isolated_island_falls_into_place_widescreen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 561 --start-glide --wide 53 --zone-tour 0
+                --expect-hash 547:d4ad5247c17fbefb --expect-hash 550:91d8fd175b756663
+                --expect-hash 554:20e492e80f3b721d --expect-hash 560:641661aad69e5e42)
+    set_tests_properties(smooth_start_isolated_island_falls_into_place
+        smooth_start_isolated_island_falls_into_place_widescreen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden.*start glide: 1 glide\\(s\\)"
+        FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME smooth_start_off_isolated_island_unchanged
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 561 --zone-tour 0
+                --expect-hash 546:08b3e00b959baacb --expect-hash 550:ae15437a8a67dd78
+                --expect-hash 554:b73d9e3bf831a3f4 --expect-hash 560:be4b1d21b28245c9)
+    set_tests_properties(smooth_start_off_isolated_island_unchanged PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH|start glide")
+    add_test(NAME lockstep_smooth_start_isolated_island
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 600 --lockstep --start-glide --zone-tour 0)
+    set_tests_properties(lockstep_smooth_start_isolated_island PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lockstep: 600 frames bit-identical.*start glide: 1 glide\\(s\\), 15 pictures composed")
 
     # Knuckles glides right in BOTANIC BASE 1, then turns round by pressing
     # left with right still held, as a keyboard lets anyone do. The game sees

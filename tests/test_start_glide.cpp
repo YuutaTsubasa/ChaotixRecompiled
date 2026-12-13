@@ -141,6 +141,41 @@ TEST(start_glide, a_draw_far_off_the_screen_is_no_place_to_glide_from) {
     CHECK_EQ(h.glides, 0u);
 }
 
+TEST(start_glide, a_falling_character_keeps_its_size_and_goes_on_falling) {
+    // ISOLATED ISLAND (issue #136): Knuckles falls into the level as a ball
+    // drawn larger than life, at one X, growing smaller, and is put down 57
+    // px lower at full size. He starts the glide at the size he was drawn
+    // (0xB0), not shrunk to his own at once, and grows smaller on the way.
+    StartGlide g;
+    std::vector<SpriteMove> moves;
+    for (int i = 0; i < 6; ++i) CHECK(!g.picture(picture({character(2, 0x12, 160, 49 + i, 0xA4 + 2 * i)}), moves));
+    CHECK(g.picture(picture({character(2, 0x12, 168, 112, 0x100)}), moves));
+    CHECK_EQ(g.glides, 1u);
+    CHECK(moves.at(0).on);
+    CHECK(std::abs(moves[0].x - 160) <= 1);
+    CHECK(moves[0].y < 60);
+    CHECK(moves[0].sx < 0xB4);
+    int last_y = moves[0].y, last_s = moves[0].sx, pictures = 1;
+    while (g.picture(picture({character(2, 0x12, 168, 112, 0x100)}), moves)) {
+        CHECK(moves[0].y >= last_y && moves[0].y <= 112);
+        CHECK(moves[0].sx >= last_s && moves[0].sx <= 0x100);
+        last_y = moves[0].y;
+        last_s = moves[0].sx;
+        ++pictures;
+    }
+    CHECK_EQ(pictures, StartGlide::kPictures - 1);
+    // Fewer pictures of it, or moving across (circling), it is hidden in the
+    // whirlwind and starts at its own size.
+    StartGlide h;
+    for (int i = 0; i < 3; ++i) h.picture(picture({character(2, 0x12, 160, 49 + i, 0xA4 + 2 * i)}), moves);
+    CHECK(h.picture(picture({character(2, 0x12, 168, 112, 0x100)}), moves));
+    CHECK_EQ(moves[0].sx, 0x100);
+    StartGlide k;
+    for (int i = 0; i < 6; ++i) k.picture(picture({character(7, 0x24, 200 - 14 * i, 85, 0x82)}), moves);
+    CHECK(k.picture(picture({character(7, 0x24, 136, 101, 0x100)}), moves));
+    CHECK_EQ(moves[0].sx, 0x100);
+}
+
 TEST(start_glide, a_character_gone_from_the_picture_ends_its_glide) {
     StartGlide g;
     std::vector<SpriteMove> moves;
