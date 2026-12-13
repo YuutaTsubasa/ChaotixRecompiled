@@ -8,25 +8,29 @@ as they were.
     ISOLATED ISLAND -> BOTANIC BASE -> SPEED SLIDER -> MARINA MADNESS
         -> AMAZING ARENA -> TECHNO TOWER -> WORLD ENTRANCE (final battle) -> ending
 
-Two levels of each attraction, the game's 4 and 5 (the last, with its boss),
-shown as act 1/2 and 2/2. The lobby, the roulette room and the Combi Catcher
-are left out.
+Three levels of each attraction, the game's 3, 4 and 5 (the last, with its
+boss), shown as act 1/3, 2/3 and 3/3. The lobby, the roulette room and the
+Combi Catcher are left out. (Until 0.16.x it was two, 4 and 5; see "The file"
+for how those slots go on.)
 
 ## Playing it
 
 ![The slots](images/issue-160-slots.png)
 
 - **Three slots** of its own, apart from the game's DATA slots. A slot shows
-  where it is (`SPEED SLIDER 2/2`), its characters and its Chaos Rings. DELETE
+  where it is (`SPEED SLIDER 2/3`), its characters and its Chaos Rings. DELETE
   SLOT (press it twice) empties one, to start it over.
 - **A slot's page** shows the stop that comes next and picks PLAYER, PARTNER
   and PLAYERS, as LEVEL SELECT does. They can be changed every time the slot is
   opened from here. ISOLATED ISLAND is always Knuckles, who finds Espio there:
   the choice counts from BOTANIC BASE on.
 - **PARTNER NONE** (1 player) plays the attractions alone, as PARTNER SOLO does
-  (RING_TETHER.md). The island and the final battle keep a partner, but awards
-  are paused at every stop while NONE is picked, the final battle and the ending
-  included: a tour finished with NONE earns none of the tour's awards.
+  (RING_TETHER.md), except that the partner is called back for a moment where
+  the game cannot go on without one (see "Alone" below), so a tour alone can
+  always be finished. The island and the final battle keep a partner, but
+  awards are paused at every stop while NONE is picked, the final battle and
+  the ending included: a tour finished with NONE earns none of the tour's
+  awards.
 - **The route screen** comes up after each level: how it went, where you are,
   what comes next. Any button goes on; Escape or the menu button (LEAVE on a
   touch screen) goes to the slots.
@@ -46,8 +50,54 @@ are left out.
   leaves it: that game goes on, and the tour waits in its slot.
 
 ![A slot's page](images/issue-160-slot.png)
-![The route screen](images/issue-160-route.png)
-![BOTANIC BASE 1/2, started by the tour](images/issue-160-level.png)
+![The route screen](images/issue-160-route-3.png)
+![BOTANIC BASE, started by the tour](images/issue-160-level.png)
+
+## Alone
+
+PARTNER SOLO sends the partner away the game's own way and counts the player
+twice in the objects that wait for both characters (RING_TETHER.md, section
+3). A few places in levels 3-5 need more than that, and ZONE TOUR with PARTNER
+NONE plays a SOLO of its own (`tether::Partner::Tour`) that also handles them.
+Only the tour picks it (`tether::partner_in_force`); GAMEPLAY > PARTNER SOLO,
+LEVEL SELECT's NONE, the lobby shortcut's NONE and the original game are as
+they were.
+
+- **BOTANIC BASE 5's boss.** Walking into its arena shuts it (`FFC21C` bit 2,
+  $8A6CB8). A claw ($8B36F8, of the boss object at $8B4A68) then waits for
+  both characters in play (`FFFCEA` bit 0), flies to the partner, takes it up
+  to Eggman's robot and the fight starts with the partner held (`FFC21D` bit
+  4). With the partner away it waits for ever: an empty, locked arena. The
+  tour lends the partner: while the arena is shut and the claw waits, the
+  partner is let come back (the game's return to the player's side, as CALL
+  does) and is not sent away again until 60 frames after the claw last waited
+  for it. The claw takes it, the robot holds it as in the original, and each
+  time the claw waits again (the partner was knocked away) it is lent again.
+  Once the partner is free and nothing waits, it is sent away as before.
+- **AMAZING ARENA's weighted springs** (object 0x38, put up by 0x34; 9-15 in
+  each of levels 3-5): a spring counts the characters standing on it into
+  `+2D` and only gives way under two ($89DBE2 waiting, $89DC46 pressed down);
+  then it throws both up ($88FB26 sets their velocity). The tour counts the
+  player twice there, as SOLO does in the objects of section 3. The partner
+  stays away: the velocity it is given changes nothing while it is.
+- **AMAZING ARENA's floating platforms** (object 0x1C, $89DD98; 5-6 in each
+  of levels 3-5) wait for both to stand on them before they carry them along
+  their track ($89DE66), and again at the far end ($89E03A). Counted twice
+  the same way.
+
+![BOTANIC BASE 5's boss, alone](images/issue-160-solo-boss.png)
+![AMAZING ARENA's weighted spring, alone](images/issue-160-solo-spring.png)
+![AMAZING ARENA's floating platform, alone](images/issue-160-solo-platform.png)
+
+The rest of levels 3-5 and the bosses were looked over for anything else that
+waits for the partner: every compare of a count of both characters with 2
+after two `$88F980` calls on `[FFE034]` and `[FFE036]` (the pattern of section
+3) is handled, and of the places that read `FFFCEA` bit 0 only the claw waits
+on it (the others are the characters' own code, the camera, the tether, and
+the clock's warning, $8A9D68, which only stays quiet). The other bosses'
+arenas shut for the player alone (their trigger, $8A6C6A, looks at
+`[FFE034]` only). ISOLATED ISLAND and the final battle are outside SOLO's
+scope (they keep their partner).
 
 ## How it works
 
@@ -94,12 +144,22 @@ than it had, and no other (a save state of another tour cannot hand it six).
 level and after every change in the menu. It is under `SaveData/`, so OPTIONS >
 SAVE DATA exports and imports it (SAVE_DATA.md).
 
-    chaotix-zone-tour 1
+    chaotix-zone-tour 2
     # slot N STOP PLAYER PARTNER ALONE TWO-PLAYERS TIME CHAOS SCORE
-    slot 1 4 2 7 0 0 4 3 123400
+    slot 1 5 2 7 0 0 4 3 123400
 
-STOP is 0-11, or 12 for a finished tour. A line that makes no sense leaves its
-slot empty, and the file as it was is kept as `zone_tour.sav.bad`.
+STOP is 0-16 (0 the island, 1-15 the attractions' levels 3, 4 and 5 in
+order, 16 the final battle), or 17 for a finished tour. A line that makes no
+sense leaves its slot empty, and the file as it was is kept as
+`zone_tour.sav.bad`.
+
+A file of 0.16.x (`chaotix-zone-tour 1`, two levels of each attraction: STOP
+0-11, 12 finished) is read and its slots go on at the same level: a stop at
+an attraction's level 4 goes on at its level 4, one at level 5 at level 5, the
+battle at the battle, a finished tour stays finished (`zone_tour::stop_from_v1`).
+Nothing already cleared is asked for again, and the level 3s of zones already
+passed are not added behind the player. The file is written in the new format
+the next time a slot is saved.
 
 ## Awards
 
@@ -112,8 +172,8 @@ slot empty, and the file as it was is kept as `zone_tour.sav.bad`.
 The conditions need to know that a tour is being played, which the game's
 memory does not say: a variable can now be `host KEY`, a value the program
 gives (`Tracker::set_host`). HALFWAY THROUGH THE RIDE and LAST STOP ("reach the
-third / fifth level") are not earned on the tour, which starts at the fourth,
-nor from a save state taken in such a level: they count on the way in from the
+third / fifth level") are not earned on the tour, which starts each attraction
+at its third and so never "reaches" one, nor from a save state taken in such a level: they count on the way in from the
 lobby (or the title, for TIME ATTACK). The awards look at each frame before the
 front end puts the title back, as a level's end moves the progress on and
 leaves for the lobby in one frame.
@@ -132,6 +192,17 @@ The others count as in story mode.
   object of the level is made the goal where the player stands.
 - The fourth level of all five attractions was cleared that way. For a fifth
   level the program's test runs the game's own level end in BOTANIC BASE 5 (and
-  expects WEED KILLER); the bosses themselves were not beaten in a test, and the
-  island was not played through by hand.
+  expects WEED KILLER); the island was not played through by hand. The program's
+  test also starts from a 0.16.x slot file and checks it goes on at the same
+  level and is written back in the new format.
+- Alone: `tether_tour_*` and their `tether_solo_*` counterparts, each in
+  lockstep (`chaotix_headless --tether-partner tour` plays the tour's SOLO
+  outside a tour): BOTANIC BASE 5's boss starts with the partner lent, and is
+  beaten (the robot put one hit from its end, then jumps), the level cleared
+  with the partner away again; SOLO waits in the empty arena. AMAZING ARENA 5's
+  spring throws the player alone up its shaft and its platform carries him;
+  SOLO stands on the spring for ever and walks off the platform.
+  `zone_tour_partner_none_lends_the_partner`: the tour with NONE plays TOUR.
+- Only BOTANIC BASE 5's boss was fought this way; the other bosses were
+  checked by reading their code, not beaten in a test.
 - `tests/test_zone_tour.cpp`, `zone_tour_menu.*` in `tests/test_menu.cpp`.

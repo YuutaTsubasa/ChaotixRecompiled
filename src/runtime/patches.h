@@ -150,10 +150,11 @@ inline constexpr uint32_t kM68kHooks[] = {
     kColLeftA_X, kColRightA_X, kPlaneUpdateB, kColLeftB_X, kColRightB_X, kRowUpB_X, kRowDownB_X,
     kCamClampMax, kCamClampMin, kCamClampBottom,
     // Ring tether options (runtime/tether.h): tether::kCharsUpdate, kForce,
-    // kClampBefore, kClampAfter, kPartnerSide and the kBothObjects compares.
+    // kClampBefore, kClampAfter, kPartnerSide, the kBothObjects compares,
+    // and ZONE TOUR's kTourBothObjects and kLendSites (issue #160).
     0x889C10, kShoesTempo, kShoesTempoDone, 0x89138E, 0x891392, 0x8913A2, 0x891494,
-    0x896566, 0x898C48, 0x898E6C, 0x89A2C8, 0x89FF7A, 0x8A3266,
-    kFillSplitX, kSoundRequest, kSoundDone,
+    0x896566, 0x898C48, 0x898E6C, 0x89A2C8, 0x89DBE2, 0x89DC46, 0x89DE66, 0x89E03A, 0x89FF7A, 0x8A3266,
+    0x8B36F8, kFillSplitX, kSoundRequest, kSoundDone,
 };
 
 constexpr bool hooks_sorted() {

@@ -75,12 +75,19 @@ class Machine;
 namespace tether {
 
 enum class Strength : uint8_t { Normal = 0, Weak = 1, Strong = 2 };
-enum class Partner : uint8_t { Normal = 0, Follow = 1, Solo = 2 };
+// Tour is SOLO as ZONE TOUR plays it with PARTNER NONE (issue #160): SOLO,
+// and the partner is lent back where the game cannot go on without one
+// (kLendSites, kTourBothObjects). Not a setting: only the front end picks it,
+// for a tour's levels (partner_in_force), so it is not among the
+// kPartnerCount that OPTIONS and chaotix.ini offer.
+enum class Partner : uint8_t { Normal = 0, Follow = 1, Solo = 2, Tour = 3 };
 inline constexpr int kStrengthCount = 3;
 inline constexpr int kPartnerCount = 3;
-// Menu and config names, indexed by the enums.
+// Menu and config names, indexed by the enums; kPartnerKinds with TOUR, for
+// the headless runner and recorded sessions.
 inline constexpr const char* kStrengthNames[] = {"NORMAL", "WEAK", "STRONG"};
-inline constexpr const char* kPartnerNames[] = {"NORMAL", "FOLLOW", "SOLO"};
+inline constexpr const char* kPartnerNames[] = {"NORMAL", "FOLLOW", "SOLO", "TOUR"};
+inline constexpr int kPartnerKinds = 4;
 
 // 68K addresses (the hooks are in patches::kM68kHooks).
 enum : uint32_t {
@@ -101,12 +108,39 @@ inline constexpr BothObject kBothObjects[] = {
     {0x89A2C8, 0x2C}, {0x89FF7A, 0x2C}, {0x8A3266, 0x2D},
 };
 
+// ZONE TOUR's SOLO only (Partner::Tour): the same count, of AMAZING
+// ARENA's objects found after kBothObjects (docs/ZONE_TOUR.md, "Alone").
+// Each reads its count into d0 just before the compare, so the hook is on
+// that read.
+//  - The weighted spring (type 0x38, put up by 0x34): it counts the
+//    characters standing on it into +2D and only gives way under two
+//    ($89DBE2 waiting, $89DC46 pressed down); then it throws both up
+//    ($88FB26 sets their velocity, which the partner, away, does not use).
+//  - The floating platform (type 0x1C, $89DD98): it waits for both to
+//    stand on it before it carries them along its track ($89DE66), and
+//    again at its far end ($89E03A).
+inline constexpr BothObject kTourBothObjects[] = {
+    {0x89DBE2, 0x2D}, {0x89DC46, 0x2D}, {0x89DE66, 0x2C}, {0x89E03A, 0x2C},
+};
+
+// ZONE TOUR's SOLO only: where the game waits for the partner itself, not
+// just a second character on a switch, so the partner is lent: it comes back
+// the game's way (its return to the player's side) and is not sent away
+// again until kLendFrames after the game last waited for it.
+//  - BOTANIC BASE 5's boss: a claw ($8B36F8, of the boss at $8B4A68) waits
+//    for both in play (FFFCEA bit 0), flies to the partner, takes it up to
+//    the boss, and the fight starts with the partner held. Without the
+//    partner the arena stays locked and empty.
+inline constexpr uint32_t kLendSites[] = {0x8B36F8};
+inline constexpr uint8_t kLendFrames = 60;
+
 // Work RAM (offsets in FF0000-FFFFFF).
 inline constexpr uint32_t kPlayerObj = 0xE034;   // word: the player's object
 inline constexpr uint32_t kPartnerObj = 0xE036;  // word: the partner's object
 inline constexpr uint32_t kPlayerPad = 0xE04C;   // player's buttons: +2 held, +3 pressed
 inline constexpr uint32_t kPartnerPad = 0xE05C;  // partner's: first byte negative = CPU
 inline constexpr uint32_t kCombiFlags = 0xFCEA;  // bit 0 both in play, bit 2 tether on
+inline constexpr uint32_t kArenaFlags = 0xC21C;  // bit 2: a boss's arena has shut (ZONE TOUR's SOLO)
 inline constexpr uint32_t kForceLevel = 0xFCE2;  // the force byte + 1, -1 past the limit
 inline constexpr uint8_t kHoldButton = 0x10;     // logical B (after the button map)
 inline constexpr uint8_t kCallButton = 0x40;     // logical A
@@ -127,8 +161,10 @@ bool any(const Machine& m);
 // the player picked NONE for a partner -- LEVEL SELECT's PARTNER card for that
 // session, or the lobby shortcuts' PARTNER (lobby::kPartnerNone) in story
 // mode -- whatever OPTIONS > GAMEPLAY says; otherwise GAMEPLAY's own setting.
-inline Partner partner_in_force(int gameplay, bool time_attack, bool picked_none) {
+// ZONE TOUR with PARTNER NONE (`tour_none`) plays as Partner::Tour.
+inline Partner partner_in_force(int gameplay, bool time_attack, bool picked_none, bool tour_none = false) {
     if (time_attack) return Partner::Normal;
+    if (tour_none) return Partner::Tour;
     if (picked_none) return Partner::Solo;
     return gameplay > 0 && gameplay < kPartnerCount ? Partner(gameplay) : Partner::Normal;
 }
@@ -140,6 +176,10 @@ void on_partner_side(Machine& m, m68k::State* c);
 void on_clamp_before(Machine& m, m68k::State* c);
 void on_clamp_after(Machine& m, m68k::State* c);
 void on_both_object(Machine& m, m68k::State* c, uint32_t pc);
+// kTourBothObjects and kLendSites (ZONE TOUR's SOLO).
+void on_tour_site(Machine& m, m68k::State* c, uint32_t pc);
+// SOLO or ZONE TOUR's SOLO.
+bool solo(const Machine& m);
 // The mode dispatcher: a new scene, so a partner called back in SOLO goes
 // away again in the next level.
 void on_scene_change(Machine& m);

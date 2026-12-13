@@ -218,9 +218,13 @@ the start, the lift carries Knuckles from y 0xC4D to 0xB4C with Espio; alone
 and without the SOLO hook below he stands in it at 0xC4D for ever.
 
 Three routines of an object at `$8B36F8`-`$8B37A6` wait for `FFFCEA` bit 0
-and place themselves on the partner; no session in `coverage/` and no
-random play reached them, and they are not in the five attractions' levels
-as far as could be found (probably a scripted scene).
+and place themselves on the partner: BOTANIC BASE 5's boss's claw, which
+takes the partner up to Eggman's robot before the fight starts (issue #160).
+With SOLO it waits for ever; ZONE TOUR's SOLO lends the partner there, and
+counts the player twice on AMAZING ARENA's weighted springs and floating
+platforms, which the search above misses (their counts are read into `d0`
+before the compare). GAMEPLAY > PARTNER SOLO is left as it was: CALL is its way
+past them. See docs/ZONE_TOUR.md, "Alone".
 
 ## 4. The options
 
@@ -307,7 +311,9 @@ time_attack, picked_none)` is SOLO when NONE is picked, nothing changed in
 TIME ATTACK, and GAMEPLAY's setting otherwise. The app works it out before
 every frame (`apply_tether`) and never changes the GAMEPLAY setting, so that
 is back as soon as the session ends or the shortcut is off. TETHER strength
-stays GAMEPLAY's. The emulation sees an ordinary SOLO in
+stays GAMEPLAY's. ZONE TOUR's NONE is a SOLO of its own,
+`tether::Partner::Tour` (`partner_in_force`'s `tour_none`), that also lends
+the partner where the game waits for it (docs/ZONE_TOUR.md, "Alone"). The emulation sees an ordinary SOLO in
 `Machine::tether_partner`, so everything below (fairness, state, netplay)
 is SOLO's.
 
@@ -326,13 +332,14 @@ is SOLO's.
 
 The settings are, like the lobby shortcuts, given to the machine before
 every frame and are not in save states. What SOLO latches -- the partner was
-called back -- is (`Machine::tether_called`; save state format 2). FOLLOW's
+called back -- is (`Machine::tether_called`; save state format 2), and so
+is how long ZONE TOUR's SOLO still lends it (`Machine::tether_lend`; format
+5). FOLLOW's
 note of the player's place lives only between two instructions of one
 routine.
 
 ## 5. Not determined
 
 - `FFFCEA` bits 1, 3 and 5.
-- What the object at `$8B36F8` is.
 - Whether objects other than those of section 3 need both characters in a
   way random play did not meet; SOLO's held CALL is the way out of those.

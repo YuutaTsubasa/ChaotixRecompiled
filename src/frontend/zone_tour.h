@@ -1,5 +1,5 @@
 // ZONE TOUR (issue #160): the game as one straight road, the way the classic
-// Sonic games go -- ISOLATED ISLAND, two levels of each attraction, the final
+// Sonic games go -- ISOLATED ISLAND, three levels of each attraction, the final
 // battle -- without the lobby, the roulette and the Combi Catcher between.
 // docs/ZONE_TOUR.md has the long form.
 //
@@ -32,14 +32,15 @@ struct Stop {
     int place, level;    // as the game numbers them
     int act, acts;       // as the tour does: act 1 of 2
 };
-// The attractions' levels 4 and 5: the longest and last of each, boss and all.
+// The attractions' levels 3, 4 and 5: the last three of each, boss and all
+// (two of each until 0.16.x; see kOldStops).
 inline constexpr Stop kStops[] = {
     {6, 0, 1, 1},                              // ISOLATED ISLAND
-    {0, 4, 1, 2}, {0, 5, 2, 2},                // BOTANIC BASE
-    {1, 4, 1, 2}, {1, 5, 2, 2},                // SPEED SLIDER
-    {4, 4, 1, 2}, {4, 5, 2, 2},                // MARINA MADNESS
-    {2, 4, 1, 2}, {2, 5, 2, 2},                // AMAZING ARENA
-    {3, 4, 1, 2}, {3, 5, 2, 2},                // TECHNO TOWER
+    {0, 3, 1, 3}, {0, 4, 2, 3}, {0, 5, 3, 3},  // BOTANIC BASE
+    {1, 3, 1, 3}, {1, 4, 2, 3}, {1, 5, 3, 3},  // SPEED SLIDER
+    {4, 3, 1, 3}, {4, 4, 2, 3}, {4, 5, 3, 3},  // MARINA MADNESS
+    {2, 3, 1, 3}, {2, 4, 2, 3}, {2, 5, 3, 3},  // AMAZING ARENA
+    {3, 3, 1, 3}, {3, 4, 2, 3}, {3, 5, 3, 3},  // TECHNO TOWER
     {7, 2, 1, 1},                              // WORLD ENTRANCE: the final battle
 };
 inline constexpr int kStopCount = int(sizeof kStops / sizeof kStops[0]);
@@ -53,7 +54,7 @@ inline constexpr int kZoneCount = int(sizeof kZones / sizeof kZones[0]);
 const char* zone_name(int place);
 // Which of kZones a stop is in; kZoneCount once finished.
 int zone_of(int stop);
-// "SPEED SLIDER 2/2", "ISOLATED ISLAND", "COMPLETE".
+// "SPEED SLIDER 2/3", "ISOLATED ISLAND", "COMPLETE".
 std::string stop_label(int stop);
 
 // ---------------------------------------------------------------------------
@@ -81,13 +82,23 @@ struct Slot {
 };
 bool valid(const Slot& s);
 
+// The first file format ("chaotix-zone-tour 1", 0.16.x) had two levels of
+// each attraction, 4 and 5: 12 stops, 12 meaning finished. Its slots are read
+// into the same place on the new route: the same level next (level 4 is
+// level 4, level 5 level 5), so that a level already cleared is not asked
+// for again and nothing is skipped that was still to come.
+inline constexpr int kOldStopCount = 12;
+int stop_from_v1(int old_stop);
+
 struct File {
     Slot slots[kSlotCount];
 };
 enum class Loaded { Ok, Missing, Damaged };
 std::string write_text(const File& f);
 // A line that makes no sense leaves its slot empty; Damaged says there was
-// one, or that this is not such a file (or one from a later version).
+// one, or that this is not such a file (or one from a later version). A
+// file of the first format is read and moved onto this route (stop_from_v1);
+// it is written in the new format the next time the slots are saved.
 Loaded read_text(const std::string& text, File& f);
 std::string file_path(const std::string& save_dir);
 // A damaged file is copied to "<path>.bad" before anything is written over it.

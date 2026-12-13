@@ -275,6 +275,11 @@ public:
     // Latched by the SOLO partner's hook: CALL brought the partner back, so
     // it stays until the next scene. In save states.
     bool tether_called = false;
+    // ZONE TOUR's SOLO (tether::Partner::Tour, issue #160): frames for which
+    // the partner is still lent, because something of the game waits for it
+    // (tether::kLendSites); the partner comes back and is not sent away
+    // until this has run out. In save states (format 5).
+    uint8_t tether_lend = 0;
     // Chaos Forms (runtime/chaos_forms.h). `chaos_forms` is a setting the app
     // gives before every frame (off: the original game); the rest is the
     // form's own bookkeeping and is in save states. `chaos_pal` is output

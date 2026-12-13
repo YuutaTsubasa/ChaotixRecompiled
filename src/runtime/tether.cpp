@@ -82,6 +82,10 @@ bool in_scope(const Machine& m) {
 
 bool cpu_partner(const Machine& m) { return m.wram[kPartnerPad] & 0x80; }
 
+bool solo(const Machine& m) {
+    return Partner(m.tether_partner) == Partner::Solo || Partner(m.tether_partner) == Partner::Tour;
+}
+
 uint16_t scaled_force(Strength s, uint16_t force) {
     switch (s) {
     case Strength::Weak: return uint16_t((force + 1) / 2);
@@ -136,7 +140,7 @@ void on_clamp_after(Machine& m, m68k::State* c) {
 }
 
 void on_both_object(Machine& m, m68k::State* c, uint32_t pc) {
-    if (Partner(m.tether_partner) != Partner::Solo || !in_scope(m) || !cpu_partner(m)) return;
+    if (!solo(m) || !in_scope(m) || !cpu_partner(m)) return;
     const uint32_t partner = rd16(m, kPartnerObj);
     if (!partner || m.wram[partner + kObjState] != kStateAway) return;
     for (const BothObject& b : kBothObjects) {
@@ -147,21 +151,53 @@ void on_both_object(Machine& m, m68k::State* c, uint32_t pc) {
     }
 }
 
+void on_tour_site(Machine& m, m68k::State* c, uint32_t pc) {
+    if (Partner(m.tether_partner) != Partner::Tour || !in_scope(m) || !cpu_partner(m)) return;
+    const uint32_t partner = rd16(m, kPartnerObj);
+    if (!partner) return;
+    for (const BothObject& b : kTourBothObjects) {
+        if (b.pc != pc) continue;
+        if (m.wram[partner + kObjState] != kStateAway) return;
+        uint8_t& count = m.wram[(c->a[6] + b.counter) & 0xFFFF];
+        if (count == 1) count = 2;  // the player is on it: as if both were
+        return;
+    }
+    // The claw waits from the start of the level; it only matters once the
+    // player has walked into the boss's arena and it has shut (kArenaFlags
+    // bit 2, set by the arena's trigger, $8A6CB8).
+    for (uint32_t l : kLendSites)
+        if (l == pc && !(m.wram[kCombiFlags] & 0x01) && (m.wram[kArenaFlags] & 0x04)) m.tether_lend = kLendFrames;
+}
+
 void on_chars_update(Machine& m) {
     if (!in_scope(m) || !cpu_partner(m)) return;
     const uint32_t player = rd16(m, kPlayerObj), partner = rd16(m, kPartnerObj);
     if (!player || !partner || player == partner) return;
     const uint8_t state = m.wram[partner + kObjState];
     const bool away = state == kStateAway && rd16(m, partner + kObjAwaySpeed) == kAwayForGood;
-    if (Partner(m.tether_partner) != Partner::Solo) {
+    if (!solo(m)) {
         // Not (or no longer) SOLO: a partner it kept away comes back. In the
         // attractions only SOLO keeps one away for good.
         if (away) wr16(m, partner + kObjAwaySpeed, kReturnSpeed);
+        m.tether_lend = 0;
         return;
     }
     if (state == 0x00) {  // created: a level (re)starts
         m.tether_called = false;
+        m.tether_lend = 0;
         return;
+    }
+    // ZONE TOUR's SOLO: lent, because the game waits for the partner
+    // (kLendSites). It comes back the way CALL brings it, and stays while
+    // the game holds it or the lending lasts; then it is sent away below.
+    if (m.tether_lend) {
+        if (Partner(m.tether_partner) != Partner::Tour) {
+            m.tether_lend = 0;
+        } else {
+            --m.tether_lend;
+            if (away) wr16(m, partner + kObjAwaySpeed, kReturnSpeed);
+            return;
+        }
     }
     if (m.tether_called) return;
     if (away) {
@@ -191,6 +227,9 @@ void on_chars_update(Machine& m) {
     if (can_send_away(state) && !(m.wram[partner + kObjFlags] & 0x20)) send_away(m, partner, player);
 }
 
-void on_scene_change(Machine& m) { m.tether_called = false; }
+void on_scene_change(Machine& m) {
+    m.tether_called = false;
+    m.tether_lend = 0;
+}
 
 } // namespace chaotix::tether

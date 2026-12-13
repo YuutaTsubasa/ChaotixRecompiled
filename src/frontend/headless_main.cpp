@@ -9,9 +9,10 @@
 //                    [--save-state FRAME:FILE] [--load-state FILE] [--state-hash-every N]
 //                    [--rewind INTERVAL[:BUDGET_MB]]   (issue #40, runtime/save_state.h)
 //                    [--lobby-partner ID|none] [--lobby-time 0-3]   (issue #44, runtime/lobby.h)
-//                    [--tether-strength weak|normal|strong] [--tether-partner normal|follow|solo]
+//                    [--tether-strength weak|normal|strong] [--tether-partner normal|follow|solo|tour]
 //                    [--tether-at FRAME:STRENGTH:PARTNER]   (issue #43, runtime/tether.h)
 //                    [--zone-tour STOP[:TIME:PLAYER:PARTNER:CHAOS[:none]]]   (issue #160, frontend/zone_tour.h)
+//                    [--dump-wram FRAME:FILE]   (the 68K work RAM after that frame)
 //                    [--hold-title FROM:TO]   (the front end's hold, issue #3, runtime/title_hold.h)
 //                    [--mods-dir DIR [--mods-order A,B] [--mods-disable C] [--mods-no-loose]]
 //                                 (mod packs as the app loads them, issue #42, runtime/mod_packs.h)
@@ -472,6 +473,9 @@ int main(int argc, char** argv) {
     std::vector<Poke> pokes;
     struct Peek { uint64_t every; uint32_t addr; uint32_t bytes; bool z80 = false; };
     std::vector<Peek> peeks;
+    // --dump-wram FRAME:FILE writes the 68K's 64 KB of work RAM after that
+    // frame (looking through objects, which --peek-every is too narrow for).
+    std::vector<std::pair<uint64_t, std::string>> wram_dumps;
     // --sound-log prints every sound the driver is asked for ("sound FRAME
     // ID"); --sound FRAME:ID asks for a sound effect before that frame runs
     // (patches::request_sound); --chaos-sound ID: a transformation's sound.
@@ -803,14 +807,14 @@ int main(int argc, char** argv) {
         else if (a == "--tether-strength" || a == "--tether-partner") {
             const bool strength = a == "--tether-strength";
             const int k = strength ? tether_value(next(), tether::kStrengthNames, tether::kStrengthCount)
-                                   : tether_value(next(), tether::kPartnerNames, tether::kPartnerCount);
+                                   : tether_value(next(), tether::kPartnerNames, tether::kPartnerKinds);
             if (k < 0) { std::fprintf(stderr, "bad %s\n", a.c_str()); return 2; }
             (strength ? tether_strength : tether_partner) = k;
         }
         else if (a == "--tether-at") {
             auto parts = split(next(), ':');
             const int ts = parts.size() == 3 ? tether_value(parts[1], tether::kStrengthNames, tether::kStrengthCount) : -1;
-            const int tp = parts.size() == 3 ? tether_value(parts[2], tether::kPartnerNames, tether::kPartnerCount) : -1;
+            const int tp = parts.size() == 3 ? tether_value(parts[2], tether::kPartnerNames, tether::kPartnerKinds) : -1;
             if (ts < 0 || tp < 0) { std::fprintf(stderr, "bad --tether-at\n"); return 2; }
             tether_events[std::strtoull(parts[0].c_str(), nullptr, 10)] = {ts, tp};
         }
@@ -835,6 +839,12 @@ int main(int argc, char** argv) {
             auto parts = split(next(), ':');
             if (parts.size() != 2) { std::fprintf(stderr, "bad --sound\n"); return 2; }
             sound_requests.push_back({std::strtoull(parts[0].c_str(), nullptr, 10), uint8_t(std::strtoul(parts[1].c_str(), nullptr, 16))});
+        }
+        else if (a == "--dump-wram") {
+            const std::string v = next();
+            const size_t colon = v.find(':');
+            if (colon == std::string::npos) { std::fprintf(stderr, "bad --dump-wram\n"); return 2; }
+            wram_dumps.push_back({std::strtoull(v.substr(0, colon).c_str(), nullptr, 10), v.substr(colon + 1)});
         }
         else if (a == "--peek-z80-every") {
             // N:ADDR:BYTES, the same as --peek-every for Z80 RAM.
@@ -1311,8 +1321,9 @@ int main(int argc, char** argv) {
     };
     set_tether(tether_strength, tether_partner);
     auto partner_in_force = [&](uint64_t frame) {
-        const bool picked_none = ls.solo_now() || tour.solo_now() || (!ls.running && m->lobby_partner == lobby::kPartnerNone);
-        const int want = int(tether::partner_in_force(gameplay_partner, false, picked_none));
+        const bool picked_none = ls.solo_now() || (!ls.running && m->lobby_partner == lobby::kPartnerNone);
+        const bool tour_none = tour.solo_now() || gameplay_partner == int(tether::Partner::Tour);
+        const int want = int(tether::partner_in_force(gameplay_partner, false, picked_none, tour_none));
         if (want == m->tether_partner) return;
         for (Machine* x : {m.get(), ref.get(), nat.get()})
             if (x) x->tether_partner = uint8_t(want);
@@ -1962,6 +1973,12 @@ int main(int argc, char** argv) {
                     std::printf("%02X", p.z80 ? m->zram[(p.addr + i) & 0x1FFF] : m->wram[(p.addr + i) & 0xFFFF]);
                 std::printf("\n");
             }
+        for (const auto& d : wram_dumps)
+            if (m->frame_count == d.first)
+                if (FILE* df = std::fopen(d.second.c_str(), "wb")) {
+                    std::fwrite(m->wram, 1, 0x10000, df);
+                    std::fclose(df);
+                }
         for (uint8_t id : m->sound_log) std::printf("sound %llu %02X\n", (unsigned long long)m->frame_count, unsigned(id));
         m->sound_log.clear();
     }
