@@ -258,9 +258,14 @@ computers, where it costs no frame rate, and OFF on phones, which may not
 have the time for a second game. See [docs/GHOSTS.md](docs/GHOSTS.md).
 
 ZONE TOUR plays the game as one straight road, the way the classic Sonic games
-go: ISOLATED ISLAND, two levels of each of the five attractions, the final
-battle and the ending, with no lobby, roulette or Combi Catcher between. Pick
-the two characters, and a route screen between levels shows where you are. It
+go: ISOLATED ISLAND, three levels of each of the five attractions (3, 4 and
+5), the final battle and the ending, with no lobby, roulette or Combi Catcher
+between. Pick the two characters, and a route screen between levels shows
+where you are. With PARTNER NONE it is played alone, and the partner is called
+back for a moment only where the game cannot go on without one (BOTANIC
+BASE 5's boss; AMAZING ARENA's weighted springs and floating platforms carry
+the player alone), so a tour alone can always be finished. A slot from 0.16.x
+goes on at the level it was at. It
 has three slots of its own, saved after every level (your DATA slots are never
 touched, and SAVE DATA exports them), keeps the Chaos Rings you win, which
 decide the ending as ever, and has three awards. Not during netplay. See

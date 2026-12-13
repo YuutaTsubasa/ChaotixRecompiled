@@ -182,6 +182,10 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
     case tether::kBothObjects[3].pc: case tether::kBothObjects[4].pc: case tether::kBothObjects[5].pc:
         tether::on_both_object(*m, c, pc);
         return;
+    case tether::kTourBothObjects[0].pc: case tether::kTourBothObjects[1].pc:
+    case tether::kTourBothObjects[2].pc: case tether::kTourBothObjects[3].pc: case tether::kLendSites[0]:
+        tether::on_tour_site(*m, c, pc);
+        return;
     case kObjectScreenXY: {
         if (!m->hud_shift) return;
         const uint32_t map = m68k::rd32(c, c->a[0] + 0x10);

@@ -1140,9 +1140,11 @@ void apply_lobby_shortcuts(App& app) {
 // worked out afresh every frame and the setting itself is never changed.
 void apply_tether(App& app) {
     const bool on = !app.ta.running;
-    const bool picked_none = app.ls.solo_now() || app.tour.solo_now() || app.m->lobby_partner == lobby::kPartnerNone;
+    const bool picked_none = app.ls.solo_now() || app.m->lobby_partner == lobby::kPartnerNone;
     const int strength = on ? std::clamp(app.cfg.tether_strength, 0, tether::kStrengthCount - 1) : 0;
-    const int partner = int(tether::partner_in_force(app.cfg.tether_partner, !on, picked_none));
+    // ZONE TOUR's NONE is SOLO that lends the partner back where the game
+    // needs one (tether::Partner::Tour, issue #160).
+    const int partner = int(tether::partner_in_force(app.cfg.tether_partner, !on, picked_none, app.tour.solo_now()));
     if (strength == app.m->tether_strength && partner == app.m->tether_partner) return;
     app.m->tether_strength = uint8_t(strength);
     app.m->tether_partner = uint8_t(partner);

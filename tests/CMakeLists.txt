@@ -1253,7 +1253,7 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --lockstep --zone-tour 0 ${_island_goal})
     set_tests_properties(zone_tour_the_island_goes_on_to_botanic_base PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION
-        "reached mode 0058 zone 6 level 0 at frame 379, save slot FFFF.*zone tour: cleared at frame 1871, next BOTANIC BASE 1/2.*reached mode 0018 zone 0 level 4.*save RAM changed on 0 frames.*lockstep: 2400 frames bit-identical")
+        "reached mode 0058 zone 6 level 0 at frame 379, save slot FFFF.*zone tour: cleared at frame 1871, next BOTANIC BASE 1/3.*reached mode 0018 zone 0 level 3.*save RAM changed on 0 frames.*lockstep: 2400 frames bit-identical")
     # BOTANIC BASE 4 with two Chaos Rings and 50 rings: the goal 0x60 under
     # the player puts its giant ring on them, the third special stage is won
     # (as in the Chaos Ring award tests), and the next level has three.
@@ -1264,11 +1264,11 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         --poke 1000:8165:00 --poke 1000:8166:00 --poke 1000:8167:00 --poke 1000:8168:00 --poke 1000:8169:00
         --poke 1000:816A:00 --poke 1000:816B:00 --poke 1000:816C:00 --poke 1000:816D:00)
     add_test(NAME zone_tour_a_chaos_ring_goes_on_to_the_next_level
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3600 --lockstep --zone-tour 1:2:4:3:2 ${_ring_goal}
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3600 --lockstep --zone-tour 2:2:4:3:2 ${_ring_goal}
                 --poke-sdram 2500:7DF0:03 --poke-fb 2700:3100:1FF:01 --peek-every 3600:E01A:2)
     set_tests_properties(zone_tour_a_chaos_ring_goes_on_to_the_next_level PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION
-        "zone tour: cleared at frame 3249, next BOTANIC BASE 2/2, time 4, Chaos Rings 3.*reached mode 0018 zone 0 level 5.*peek 3600 E01A 0003.*save RAM changed on 0 frames.*lockstep: 3600 frames bit-identical")
+        "zone tour: cleared at frame 3249, next BOTANIC BASE 3/3, time 4, Chaos Rings 3.*reached mode 0018 zone 0 level 5.*peek 3600 E01A 0003.*save RAM changed on 0 frames.*lockstep: 3600 frames bit-identical")
     # AMAZING ARENA is not cleared with its lights out (the game's rule).
     set(_arena_goal
         --poke 1100:AD4E:01 --poke 1100:AD4F:C8 --poke 1100:AD50:01 --poke 1100:AD51:58 --poke 1100:AD52:00
@@ -1277,13 +1277,13 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         --poke 1100:AD71:00 --poke 1100:AD72:00 --poke 1100:AD73:00 --poke 1100:AD74:00 --poke 1100:AD75:00
         --poke 1100:AD76:00 --poke 1100:AD77:00 --poke 1100:AD78:00 --poke 1100:AD79:00)
     add_test(NAME zone_tour_the_arena_comes_again_with_its_lights_out
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --zone-tour 7 ${_arena_goal})
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --zone-tour 11 ${_arena_goal})
     set_tests_properties(zone_tour_the_arena_comes_again_with_its_lights_out PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "zone tour: again, the lights are out at frame 2018, next AMAZING ARENA 1/2")
+        PASS_REGULAR_EXPRESSION "zone tour: again, the lights are out at frame 2018, next AMAZING ARENA 2/3")
     # The final battle, its boss put in the state it ends in (FFB1EF): the
     # ending, which the Chaos Rings decide ($885D00), and the tour's awards.
     add_test(NAME zone_tour_the_final_battle_finishes_it
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4000 --lockstep ${_ach} --zone-tour 11:0:2:7:6
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4000 --lockstep ${_ach} --zone-tour 16:0:2:7:6
                 --poke 2400:B1EF:28 --peek-every 2750:E29A:1)
     set_tests_properties(zone_tour_the_final_battle_finishes_it PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION
@@ -1511,6 +1511,81 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --press 850:right:1000 --tether-partner solo --peek-every 1500:AD54:2 --peek-every 1500:AE0F:1)
     set_tests_properties(tether_solo_takes_the_lift_meant_for_two PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "peek 1500 AD54 0B4C\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
+    # ZONE TOUR's SOLO (issue #160, tether::Partner::Tour): SOLO that lends the
+    # partner back where the game cannot go on without one. Each against
+    # plain SOLO, which stays as it was.
+    # BOTANIC BASE 5's boss: walked into its arena from x 0xCC0, the arena
+    # shuts (FFC21C bit 2). Its claw waits for both characters in play; SOLO
+    # the partner stays away (state $14) and no boss comes (FFC21D 20). TOUR
+    # lends it: it comes back, the claw takes it up (state $0E) and the fight
+    # starts (FFC21D bit 4).
+    set(_bb5_arena --level-select --stage 300:0:5:0:2:7:0
+        --poke 900:AE10:0C --poke 900:AE11:C0 --poke 900:AE14:04 --poke 900:AE15:B0
+        --poke 900:AED0:0C --poke 900:AED1:A0 --poke 900:AED4:04 --poke 900:AED5:B0 --press 1000:right:400)
+    add_test(NAME tether_tour_lends_the_partner_to_botanic_base_boss
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 --lockstep ${_bb5_arena} --tether-partner tour
+                --peek-every 1500:AECF:1 --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
+    set_tests_properties(tether_tour_lends_the_partner_to_botanic_base_boss PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1500 AECF 14\n.*peek 2100 AECF 0E\npeek 2100 C21C 2E30\n.*lockstep: 2100 frames bit-identical")
+    add_test(NAME tether_solo_waits_for_ever_at_botanic_base_boss
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 --lockstep ${_bb5_arena} --tether-partner solo
+                --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
+    set_tests_properties(tether_solo_waits_for_ever_at_botanic_base_boss PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 2100 AECF 14\npeek 2100 C21C 2E20\n.*lockstep: 2100 frames bit-identical")
+    # And the fight can be won: jumps from frame 2000 on, the robot one hit
+    # from the end (FFB4BC), and it is beaten; the level is cleared (FFC21C
+    # bit 0) with the partner sent away again (state $14).
+    set(_bb5_fight --poke 2600:B4BC:01)
+    foreach(_f RANGE 2000 4920 40)
+        math(EXPR _i "((${_f} - 2000) / 240) % 2")
+        if(_i EQUAL 0)
+            list(APPEND _bb5_fight --press ${_f}:right+c:20)
+        else()
+            list(APPEND _bb5_fight --press ${_f}:left+c:20)
+        endif()
+    endforeach()
+    add_test(NAME tether_tour_wins_botanic_base_boss
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 5000 --lockstep ${_bb5_arena} ${_bb5_fight}
+                --tether-partner tour --peek-every 5000:B4BC:1 --peek-every 5000:AECF:1 --peek-every 5000:C21C:2)
+    set_tests_properties(tether_tour_wins_botanic_base_boss PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "peek 5000 B4BC 00\npeek 5000 AECF 14\npeek 5000 C21C 2E31\n.*lockstep: 5000 frames bit-identical")
+    # AMAZING ARENA 5, walked to the right from the start: a weighted spring
+    # that gives way under two. SOLO Knuckles stands on it for ever (y 0xB46,
+    # its count FFB2F5 at 1); TOUR counts him twice and it throws him up the
+    # shaft, as it throws both (y 0xA2B at frame 1400), the partner still away.
+    set(_aa5_walk --level-select --stage 300:2:5:0:2:7:0 --press 800:right:300)
+    add_test(NAME tether_tour_takes_amazing_arena_spring_meant_for_two
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner tour
+                --peek-every 1400:AD54:2 --peek-every 1400:AE0F:1)
+    set_tests_properties(tether_tour_takes_amazing_arena_spring_meant_for_two PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B\npeek 1400 AE0F 14\n.*lockstep: 1400 frames bit-identical")
+    add_test(NAME tether_solo_waits_on_amazing_arena_spring
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner solo
+                --peek-every 1400:AD54:2 --peek-every 1400:B2F5:1)
+    set_tests_properties(tether_solo_waits_on_amazing_arena_spring PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1400 AD54 0B46\npeek 1400 B2F5 01\n.*lockstep: 1400 frames bit-identical")
+    # Its floating platform (x 0x530) waits for both to stand on it before it
+    # carries them along its track: TOUR, Knuckles alone rides it to x 0xA30
+    # as the pair does; SOLO it stays and he walks off it.
+    set(_aa5_platform --level-select --stage 300:2:5:0:2:7:0
+        --poke 900:AD50:04 --poke 900:AD51:80 --poke 900:AD54:0A --poke 900:AD55:E0
+        --poke 900:AE10:04 --poke 900:AE11:70 --poke 900:AE14:0A --poke 900:AE15:E0 --press 1000:right:200)
+    add_test(NAME tether_tour_rides_amazing_arena_platform_meant_for_two
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner tour
+                --peek-every 1500:AD50:2 --peek-every 1500:AE0F:1)
+    set_tests_properties(tether_tour_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
+    add_test(NAME tether_solo_misses_amazing_arena_platform
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner solo
+                --peek-every 1500:AD50:2)
+    set_tests_properties(tether_solo_misses_amazing_arena_platform PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1500 AD50 06F2\n.*lockstep: 1500 frames bit-identical")
+    # ZONE TOUR with PARTNER NONE plays as TOUR, not as SOLO.
+    add_test(NAME zone_tour_partner_none_lends_the_partner
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep --zone-tour 3:0:2:7:0:none)
+    set_tests_properties(zone_tour_partner_none_lends_the_partner PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "tether: partner TOUR from frame [0-9]+\n.*reached mode 0018 zone 0 level 5.*lockstep: 1500 frames bit-identical"
+        FAIL_REGULAR_EXPRESSION "partner SOLO")
     # The recorded run that finishes BOTANIC BASE 1, SOLO from frame 3000:
     # the goal is reached (FFFDC5 up by frame 3500), the level hands over to
     # the lobby as before (zone 7 by 4700), where the partner is the game's

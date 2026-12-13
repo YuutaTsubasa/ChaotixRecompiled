@@ -2178,11 +2178,11 @@ TEST(zone_tour_menu, a_slot_shows_its_progress_and_goes_on_in_two_presses) {
     TourMenu t;
     zone_tour::Slot& s = t.slots.slots[0];
     s.used = true;
-    s.stop = 4;
+    s.stop = 6;
     s.chaos = 3;
     CHECK(t.m.show_page("zonetour"));
     CHECK_STR(t.m.selected_label(), "SLOT 1");
-    CHECK_STR(t.m.selected_value(), "SPEED SLIDER 2/2");
+    CHECK_STR(t.m.selected_value(), "SPEED SLIDER 3/3");
     CHECK_STR(t.m.selected_note(), "KNUCKLES - ESPIO - 3 CHAOS RINGS");
     CHECK(t.m.on_key(SDLK_RETURN));
     CHECK_STR(t.m.selected_label(), "START");
@@ -2192,7 +2192,7 @@ TEST(zone_tour_menu, a_slot_shows_its_progress_and_goes_on_in_two_presses) {
     CHECK_EQ(int(shown.level), 5);
     CHECK(t.m.on_key(SDLK_RETURN));
     CHECK_EQ(t.started, 0);
-    CHECK_EQ(s.stop, 4);
+    CHECK_EQ(s.stop, 6);
     CHECK_EQ(s.chaos, 3);
 }
 

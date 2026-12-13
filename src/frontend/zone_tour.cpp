@@ -19,7 +19,8 @@ constexpr uint32_t kMode = 0xDFDE, kZone = 0xDFF2, kLevel = 0xDFF4, kProgress = 
 constexpr unsigned kModeLevel = 0x18, kModeSpecial = 0x20, kModeEnding = 0x28, kModePlayerSelect = 0x48,
                    kModeBonus = 0x50, kModeIntro = 0x58;
 
-constexpr char kHeader[] = "chaotix-zone-tour 1";
+constexpr char kHeader[] = "chaotix-zone-tour 2";
+constexpr char kHeaderV1[] = "chaotix-zone-tour 1";
 
 } // namespace
 
@@ -51,6 +52,16 @@ bool valid(const Slot& s) {
            s.time <= 6 && !(s.time & 1) && s.chaos >= 0 && s.chaos <= kMostWins;
 }
 
+int stop_from_v1(int old_stop) {
+    if (old_stop <= 0) return 0;                       // the island
+    if (old_stop >= kOldStopCount) return kFinished;   // finished
+    if (old_stop == kOldStopCount - 1) return kFinished - 1;  // the final battle
+    // Old 1 + 2k + j (j = 0 for level 4, 1 for level 5) of the k-th
+    // attraction is new 1 + 3k + 1 + j.
+    const int k = (old_stop - 1) / 2, j = (old_stop - 1) % 2;
+    return 1 + 3 * k + 1 + j;
+}
+
 std::string write_text(const File& f) {
     std::ostringstream out;
     out << kHeader << "\n# slot N STOP PLAYER PARTNER ALONE TWO-PLAYERS TIME CHAOS SCORE\n";
@@ -72,7 +83,9 @@ Loaded read_text(const std::string& text, File& f) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         return true;
     };
-    if (!next() || line != kHeader) return Loaded::Damaged;
+    if (!next()) return Loaded::Damaged;
+    const bool v1 = line == kHeaderV1;
+    if (!v1 && line != kHeader) return Loaded::Damaged;
     Loaded result = Loaded::Ok;
     while (next()) {
         if (line.empty() || line[0] == '#') continue;
@@ -87,6 +100,7 @@ Loaded read_text(const std::string& text, File& f) {
         s.no_partner = none == 1;
         s.two_players = two == 1;
         s.score = uint32_t(score);
+        if (v1) s.stop = s.stop >= 0 && s.stop <= kOldStopCount ? stop_from_v1(s.stop) : -1;
         if (!read || word != "slot" || n < 1 || n > kSlotCount || f.slots[n - 1].used || none < 0 || none > 1 ||
             two < 0 || two > 1 || score < 0 || score > 0xFFFFFFFFll || !valid(s)) {
             result = Loaded::Damaged;
