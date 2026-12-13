@@ -853,6 +853,9 @@ people below. Thank you all: every report here led to a fix or a feature.
 - **[RGXsupersonic](https://github.com/RGXsupersonic)**: SELECT and SELECT + START as the
   menu button, for handhelds that keep Guide for themselves
   ([#166](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/166)).
+- **[mechasalesman](https://github.com/mechasalesman)**: ZONE TOUR alone (the partner
+  lent where the game needs two) and three levels per zone
+  ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
 
 ### Thanks also to
 
