@@ -1,5 +1,6 @@
 // Runtime game patches (see patches.h).
 #include "runtime/patches.h"
+#include "runtime/attract_wide.h"
 #include "runtime/card_exit.h"
 #include "runtime/intro_exit.h"
 #include "runtime/chaos_forms.h"
@@ -579,7 +580,7 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
     // even when it returns before card_exit::polygon looks at it.
     m.card_exit.current = 0;
     const int e = m.level_poly_margin;
-    if (!m.level_poly_on || m.wide_special || c.id != 0 || sdram16(m, kSh2Polygon & 0x3FFFF) != kSh2PolygonCode) return;
+    if (!(m.level_poly_on || m.attract_wide) || m.wide_special || c.id != 0 || sdram16(m, kSh2Polygon & 0x3FFFF) != kSh2PolygonCode) return;
     m.level_poly_valid = false;
     if (!rect_is(m, kFullRect)) return;  // the game's own clip: it is the native one only at full screen
     // The polygon, in SDRAM (cached or cache-through).
@@ -604,7 +605,8 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
     m.level_poly_word = uint16_t(c.r[13]);
     m.level_poly_y0 = ymin;
     m.level_poly_y1 = ymax;
-    const int eb = std::clamp(m.wide_extra_bottom, 0, kMaxWideExtraBottom);
+    // The attract (attract_wide.h) has no rows below the screen.
+    const int eb = m.attract_wide ? 0 : std::clamp(m.wide_extra_bottom, 0, kMaxWideExtraBottom);
     const int top = kFullRect[2], bottom = kFullRect[3] + eb;
     // Wholly inside the native columns and rows: nothing for the margins.
     if (xmin >= 0 && xmax < kNativeWidth && ymax <= kFullRect[3] && !is_screen_flash(n, vx, vy)) return;
@@ -647,6 +649,8 @@ void sh2_hook(Machine& m, sh2::State& c, uint32_t pc) {
     if (m.card_exit.running) card_exit::blit(m, c, pc);
     // Eggman in INTRODUCTION (intro_exit.h).
     if (m.intro_exit.on) intro_exit::blit(m, c, pc);
+    // The opening's sprites beyond the 4:3 screen (attract_wide.h).
+    if (m.attract_wide) attract_wide::blit(m, c, pc);
     if (pc != kSh2BlitScaled || c.id != 0 || c.pr != kBonusItemReturn) return;
     if (!m.wide_special || PolyScene(m.poly_scene) != PolyScene::Bonus) return;
     // As far right as the centre the handler was given.
@@ -1070,6 +1074,15 @@ void begin_frame(Machine& m) {
     m.level_poly_on = level && !m.wide_special && (e > 0 || eb > 0);
     m.level_poly_margin = m.level_poly_on ? e : 0;
     m.level_poly_valid = false;
+    // The opening (issue #180, attract_wide.h): output only, the game is
+    // left as it is. Its polygons' margin parts are drawn as a level's.
+    m.attract_wide = !m.wide_active && m.wide_enabled && e > 0 && title_margins(m);
+    if (m.attract_wide) {
+        m.level_poly_margin = e;
+    } else {
+        m.fb_margin[0][attract_wide::kMark] = 0;
+        m.fb_margin[1][attract_wide::kMark] = 0;
+    }
     // The HUD keeps to the left edge of what the margin shows of the level.
     if (level && m.wide_hud_edges && e) {
         const MarginCut cut = margin_cut(m, e);
@@ -1101,6 +1114,7 @@ void install(Machine& m) {
     m.level_poly_margin = 0;
     m.level_poly_on = false;
     m.level_poly_valid = false;
+    m.attract_wide = false;
     m.plane_fill_clamped = true;
     m.tether_called = false;
     card_exit::reset(m);

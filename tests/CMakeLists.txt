@@ -157,7 +157,8 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         set_tests_properties(idle_skip_changes_nothing PROPERTIES TIMEOUT 900)
         # Issue #77: the title's horizon goes on in the widescreen margins
         # (the mirror of the other side, the 4:3 edge carried on, the centre
-        # unchanged); the SEGA logo and the city keep their bars.
+        # unchanged); the SEGA logo keeps its bars. Issue #180: the opening's
+        # city, beams and fireball go on into the margins.
         add_test(NAME widescreen_title_horizon
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_wide_title.py"
                     $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}")
@@ -722,6 +723,49 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --expect-hash 803:3c1933ff7f3624c2)
     set_tests_properties(widescreen_title_card_leaves_the_margin_64 PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # Issue #180: the opening (the title's game mode $08) in widescreen. Its
+    # 32X sprites and polygons are clipped to the 4:3 screen by the game; the
+    # host draws each call again with the clip widened and keeps what lies in
+    # the margins (runtime/attract_wide.h). The searchlight beams (520), the
+    # fireball (920), the city (1100, 1180 with the beams), the city
+    # shrinking onto the road (1252), the hand (1440) and the logo zooming in
+    # (1470). 0.16.4's hashes at 53 px: 3962c3d421f0c880, 7c5203c582b86ad5,
+    # 2db468da44805776, b562c33d890e7a5c, 88e1232f9290f9ec, 6c3ca507990b3dca,
+    # 9bab3e0b589bbf26; the settled title (1700) is unchanged.
+    add_test(NAME widescreen_attract_goes_on_into_the_margins
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1701 --wide 53
+                --expect-hash 520:2a2268eadbc8bb3a --expect-hash 920:5e7abf5e89916b18
+                --expect-hash 1100:a1a1fbef0f029e6e --expect-hash 1180:03083c5f4d2e04ec
+                --expect-hash 1252:9e88822382171a12 --expect-hash 1440:f220efd699ca620c
+                --expect-hash 1470:4a284bf5f41a9dbd --expect-hash 1700:0aa5a7407a09a598)
+    # At the widest margin (0.16.4: 33ae528dc5f0247e, f7cd2f44e89df19d,
+    # 35d1e7a0ef2add5e, 64861d1cfb360f88).
+    add_test(NAME widescreen_attract_goes_on_into_the_margins_80
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1471 --wide 80
+                --expect-hash 520:8e790328e9fd36e0 --expect-hash 920:36469cfe8d3bf375
+                --expect-hash 1252:7edd5b555de4116c --expect-hash 1470:6803e0c56b035d43)
+    # In 4:3 nothing changes: 0.16.4's hashes.
+    add_test(NAME attract_4_3_unchanged
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1471
+                --expect-hash 520:eb52ad339f4b85be --expect-hash 920:fd3ec29a1bd7321d
+                --expect-hash 1100:fdf3b53b8c0beb8c --expect-hash 1252:5843b81385abd73e
+                --expect-hash 1470:2e71b2eec2bff82c)
+    set_tests_properties(widescreen_attract_goes_on_into_the_margins widescreen_attract_goes_on_into_the_margins_80
+        attract_4_3_unchanged PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # The game runs as in 4:3 through the whole opening and title: the 68K
+    # work RAM is the 4:3 run's on every frame up to the attract demo (a
+    # level from 2024, whose RAM differs widened in any case, issue #7)...
+    add_test(NAME widescreen_attract_ram_matches_4_3
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2020 --wide 53 --compare-ram)
+    set_tests_properties(widescreen_attract_ram_matches_4_3 PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "RAM check: work RAM identical to 4:3 on 2020 frames" FAIL_REGULAR_EXPRESSION "MISMATCH")
+    # ... and the interpreter and the recompiled code agree through it and
+    # into the demo.
+    add_test(NAME lockstep_widescreen_attract
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2800 --wide 53 --lockstep)
+    set_tests_properties(lockstep_widescreen_attract PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "lockstep: 2800 frames bit-identical")
     # Issue #5: INTRODUCTION's Eggman scene (place 6, level 0) is widened. It
     # was kept 4:3: Eggman walks off to the left, and the game puts him down
     # in his standing pose 49 px left of the 4:3 screen (his world X past

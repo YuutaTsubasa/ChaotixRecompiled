@@ -63,6 +63,12 @@ zoom, and judged by the topmost lines only it blacked out the top dotted line
 of the horizon on the settled title. Showing the planes as the game draws them
 was the only rule that is stable on every frame.
 
+Issue #180 later widened the intro's 32X picture after all: the city, the
+beams, the shrink and the zoom are sprites and polygons that the game clips
+at the 4:3 edges, with real art beyond them, which the host now draws into
+the margins (see [ISSUE_180_WIDE_ATTRACT.md](ISSUE_180_WIDE_ATTRACT.md)). The
+settled title is unchanged: none of its pieces reaches past the 4:3 screen.
+
 ## The change
 
 `patches::title_margins` (game mode $08) lets `Machine::render_output_line`

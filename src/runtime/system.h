@@ -231,6 +231,9 @@ public:
     // level_polygon_margins), 0: none; worked out at the start of each frame.
     int level_poly_margin = 0;
     bool level_poly_on = false;  // margins or rows below: the hook draws
+    // The opening's sprites and polygons go on into the margins this frame
+    // (runtime/attract_wide.h); worked out at the start of each frame.
+    bool attract_wide = false;
     // The polygon the rasterizer is drawing in a widened level (render only:
     // patches::fill_clears_margins): its fill word and rows.
     bool level_poly_valid = false;

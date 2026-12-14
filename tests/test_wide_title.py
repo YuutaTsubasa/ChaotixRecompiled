@@ -1,4 +1,4 @@
-"""The title screen in widescreen (issue #77); supply a locally owned ROM.
+"""The title screen and its opening in widescreen (issues #77, #180); supply a locally owned ROM.
 
 Run: python tests/test_wide_title.py path/to/chaotix_headless path/to/game.32x
 
@@ -11,7 +11,10 @@ and at the widest margin (80), with a 4:3 run beside them:
   the margins hold the floor on every line below the horizon and the black sky
   above it, and carry on across the 4:3 edge in the edge's colours; the left margin is the exact mirror of the right one, as the
   floor is (anything the game had not drawn there would not be);
-- the SEGA logo (100) and the city (600), which are all 32X: black margins.
+- the SEGA logo (100), all 32X with nothing beyond the screen: black margins;
+- the opening (issue #180): the searchlight beams (520), the fireball (920)
+  and the city (1100) go on into the margins with the game's own art, which
+  the 4:3 screen clips; the centre is still the 4:3 picture.
 """
 from pathlib import Path
 import struct
@@ -24,7 +27,7 @@ import zlib
 EXE, ROM = (Path(p).resolve() for p in sys.argv[1:3])
 del sys.argv[1:3]
 
-FRAMES = (100, 600, 1320, 1700)
+FRAMES = (100, 520, 920, 1100, 1320, 1470, 1700)
 HORIZON = 97  # the first line of the floor on the settled title
 
 
@@ -121,12 +124,33 @@ class WideTitle(unittest.TestCase):
                     for y in range(HORIZON - 1):
                         self.assertEqual(set(left[y]), {black}, (wide, f, y))
 
-    def test_the_sega_logo_and_the_city_keep_their_bars(self):
+    def test_the_sega_logo_keeps_its_bars(self):
         for wide in (53, 80):
-            for f in (100, 600):
-                rows, left, right = self.margins(wide, f)
-                self.assertEqual({p for side in (left, right) for r in side for p in r}, {(0, 0, 0)}, (wide, f))
-                self.assertTrue(any(p != (0, 0, 0) for r in rows for p in r), (wide, f))
+            rows, left, right = self.margins(wide, 100)
+            self.assertEqual({p for side in (left, right) for r in side for p in r}, {(0, 0, 0)}, wide)
+            self.assertTrue(any(p != (0, 0, 0) for r in rows for p in r), wide)
+
+    def lit(self, side, y0, y1):
+        """The share of a margin's pixels on lines [y0, y1) that are not black."""
+        px = [p for r in side[y0:y1] for p in r]
+        return sum(p != (0, 0, 0) for p in px) / len(px)
+
+    def test_the_opening_goes_on_into_the_margins(self):
+        for wide in (53, 80):
+            # The city: its two halves reach 120 px past each 4:3 edge, down
+            # to the bottom of the screen (black margins on 0.16.4).
+            rows, left, right = self.margins(wide, 1100)
+            self.assertGreater(self.lit(left, 184, 224), 0.95, wide)
+            self.assertGreater(self.lit(right, 184, 224), 0.95, wide)
+            # The night sky above it stays black.
+            self.assertEqual(self.lit(left, 0, 40), 0, wide)
+            # The right searchlight beam, polygons cut at the 4:3 edge.
+            rows, left, right = self.margins(wide, 520)
+            self.assertGreater(self.lit(right, 0, 60), 0.3, wide)
+            # The fireball, coming in from the left.
+            rows, left, right = self.margins(wide, 920)
+            white = sum(min(p) > 200 for r in left for p in r)
+            self.assertGreater(white, len(left) * wide // 2, wide)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
 #include "runtime/patches.h"
+#include "runtime/attract_wide.h"
+#include "cpu/sh2/sh2.h"
 #include "runtime/system.h"
 #include "game/recomp_dispatch.h"
 #include "test_framework.h"
@@ -316,6 +318,66 @@ TEST(widescreen_render, the_title_shows_its_margins_without_patching_the_game) {
     CHECK(!m->wide_special);
     CHECK(!m->clip_overridden);
     CHECK(std::memcmp(sdram, m->sdram + patches::kClipRectSdram, sizeof sdram) == 0);
+}
+
+TEST(widescreen_render, the_opening_draws_its_margins_host_side) {
+    // Issue #180: in the title's mode $08 the blitters' calls are drawn again
+    // by the host with the clip widened, and what lies outside the native
+    // columns goes to the margin shadow. The machine is not touched: the
+    // clip, the frame buffer and the SH-2's view stay the game's.
+    auto m = level_machine();
+    m->wide_enabled = true;
+    m->level_seen_frame = ~0ull;
+    auto mode = [&](uint16_t v) { m->wram[patches::kGameMode] = uint8_t(v >> 8); m->wram[patches::kGameMode + 1] = uint8_t(v); };
+    for (uint16_t v : {0x00, 0x14, 0x08, 0x18, 0x38, 0x60}) {
+        mode(v);
+        patches::begin_frame(*m);
+        CHECK_EQ(m->attract_wide, v == 0x08);
+    }
+    mode(0x08);
+    m->wide_extra = 0;
+    patches::begin_frame(*m);
+    CHECK(!m->attract_wide);  // 4:3: nothing to draw
+    m->wide_extra = 53;
+    patches::begin_frame(*m);
+    CHECK(m->attract_wide);
+    CHECK(!m->level_poly_on);  // not a level: its title card and Eggman stay off
+    // The plain blitter's first instruction, and a graphic in SDRAM: 16
+    // pixels of colour 5 on its line 0, from 8 left of its hotspot.
+    m->sdram[patches::kSh2Blit & 0x3FFFF] = 0xD9;
+    m->sdram[(patches::kSh2Blit & 0x3FFFF) + 1] = 0x1A;
+    const uint8_t graphic[] = {0xFF, 0xF8, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x08, 0x00, 0x00,
+                               5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 0, 0, 0, 0};
+    std::copy(std::begin(graphic), std::end(graphic), m->sdram + 0x30000);
+    uint8_t before[0x40];
+    std::memcpy(before, m->sdram + patches::kClipRectSdram, sizeof before);
+    std::vector<uint8_t> fb(m->mars.fb[m->mars.fb_display ^ 1], m->mars.fb[m->mars.fb_display ^ 1] + 0x20000);
+    sh2::State c{};
+    c.id = 0;
+    c.r[1] = 4;    // hotspot x: columns -4..11
+    c.r[2] = 100;  // line 100
+    c.r[3] = 0;
+    c.r[4] = 0x06030000;
+    const int back = (m->mars.fb_display ^ 1) & 1;
+    std::memset(m->fb_margin[back], 0, sizeof m->fb_margin[back]);
+    patches::sh2_hook(*m, c, patches::kSh2Blit);
+    const uint32_t line = patches::kFbLineBase + 100 * patches::kFbLineStride;
+    for (int x = -4; x < 0; ++x) CHECK_EQ(m->fb_margin[back][(line + uint32_t(x)) & 0x1FFFF], 5);
+    CHECK_EQ(m->fb_margin[back][(line - 5) & 0x1FFFF], 0);
+    for (int x = 0; x < 12; ++x) CHECK_EQ(m->fb_margin[back][line + uint32_t(x)], 0);  // the game draws those
+    CHECK(std::memcmp(before, m->sdram + patches::kClipRectSdram, sizeof before) == 0);
+    CHECK(std::equal(fb.begin(), fb.end(), m->mars.fb[back]));
+    // Shown only once the attract's own clear has been into that picture.
+    CHECK(!attract_wide::shown(*m));
+    m->mars.fb_display ^= 1;
+    CHECK(!attract_wide::shown(*m));
+    m->fb_margin[back][attract_wide::kMark] = 1;
+    CHECK(attract_wide::shown(*m));
+    // Out of the title, the marks go.
+    mode(0x18);
+    patches::begin_frame(*m);
+    CHECK(!attract_wide::shown(*m));
+    CHECK_EQ(m->fb_margin[back][attract_wide::kMark], 0);
 }
 
 TEST(widescreen_render, the_menus_carry_their_tiled_backdrop_into_the_margins) {
