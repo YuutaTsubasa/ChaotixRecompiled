@@ -30,10 +30,12 @@ public:
     DirectInputCheck(const DirectInputCheck&) = delete;
     DirectInputCheck& operator=(const DirectInputCheck&) = delete;
 
+#ifdef _WIN32  // only Windows has DirectInput; elsewhere the class does nothing
 private:
     void* done_ = nullptr;    // event the thread sets when it has finished
     void* thread_ = nullptr;
     unsigned long long started_ms_ = 0;
+#endif
 };
 
 }  // namespace chaotix
