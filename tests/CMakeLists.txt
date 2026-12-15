@@ -385,6 +385,17 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --stage 300:7:0:0:2:7:0 --press 600:right:2600 --expect-hash 600:7afa144de8e25772)
     set_tests_properties(widescreen_lobby_entrance_left_of_the_origin PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # Issue #179: walking right from the entrance, the game moves the camera
+    # in RAM during the frame; the lines drawn after that kept the scroll
+    # given at VBlank, so the origin taken from RAM was a pixel off and one
+    # column of plane A's ring, stale tiles, stood in the left margin as a
+    # thin pole from the sky to the floor (0.16.4: 4fb981be4b6c9901). The
+    # origin now follows each line's plane A scroll.
+    add_test(NAME widescreen_lobby_entrance_no_pole_while_walking
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 651 --wide 53
+                --stage 300:7:0:0:2:7:0 --press 600:right:2600 --expect-hash 650:42c49da36bdfd651)
+    set_tests_properties(widescreen_lobby_entrance_no_pole_while_walking PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
     # The Combi Catcher scrolls down into a room narrower than the view: the
     # 4:3 centre throughout. Its TIME UP, scaled up past the screen, used to
     # flip a frame late when the SH-2 drew it into margins that show none of

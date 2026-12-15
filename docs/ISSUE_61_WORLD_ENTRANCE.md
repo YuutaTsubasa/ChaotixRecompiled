@@ -73,7 +73,8 @@ on down), instead of all black (ISSUE_5_WIDESCREEN_FIXES.md, item 4).
 
 The lobby's outdoor entrance, where the camera is at X 0..12, now shows
 plane B's outdoor picture left of the origin instead of black (issue #5,
-item 2).
+item 2; since issue #179 the origin is taken from each line's scroll, not the
+camera in RAM, which the game moves during the frame).
 
 ### The palette areas
 

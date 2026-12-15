@@ -668,8 +668,18 @@ CameraRange camera_range(const Machine& m);
 // characters walk on, a 512 px picture that the floor's line scroll already
 // wraps round as the player walks. Those columns (`backdrop`, after the
 // black `left` ones) show plane B and leave plane A out.
+// Issue #179: the game moves the camera in RAM during the frame, while the
+// picture keeps the scroll it was given at the last VBlank. A line drawn
+// after the move is a pixel or more behind the RAM camera, and the origin
+// taken from RAM left a column of plane A's ring (stale tiles, a thin pole
+// from the sky to the floor) beside the lobby entrance's plane-B-only
+// columns while the camera moved right. Given a line, the lobby's origin
+// is where that line's plane A scroll puts it (shown_camera_x).
 struct MarginCut { int left = 0, right = 0, backdrop = 0; };
-MarginCut margin_cut(const Machine& m, int extra);
+MarginCut margin_cut(const Machine& m, int extra, int line = -1);
+// The camera X a line is drawn with: plane A's horizontal scroll for that
+// line (the VDP's 10 bits, negated), placed next to the RAM camera.
+int shown_camera_x(const Machine& m, int line);
 
 // Host-side per-frame step (start of Machine::run_frame): applies or removes
 // the 32X clip override. Runs identically in every machine, so lockstep

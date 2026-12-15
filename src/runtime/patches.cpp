@@ -910,7 +910,23 @@ CameraRange camera_range(const Machine& m) {
 
 int camera_y(const Machine& m) { return int(int16_t((m.wram[(kPlaneAStruct + 0x10) & 0xFFFF] << 8) | m.wram[(kPlaneAStruct + 0x11) & 0xFFFF])); }
 
-MarginCut margin_cut(const Machine& m, int extra) {
+int shown_camera_x(const Machine& m, int line) {
+    const Vdp& v = m.vdp;
+    const int x = camera_x(m);
+    const int hs_line = std::clamp(line, 0, v.height() - 1);
+    uint32_t a = uint32_t(v.reg[13] & 0x3F) << 10;
+    switch (v.reg[11] & 3) {
+    case 2: a += uint32_t(hs_line & ~7) * 4; break;
+    case 3: a += uint32_t(hs_line) * 4; break;
+    default: break;
+    }
+    const int hs = ((v.vram[a & 0xFFFF] << 8) | v.vram[(a + 1) & 0xFFFF]) & 0x3FF;
+    // -hs is the camera modulo 1024: the one nearest the RAM camera.
+    const int d = (((-hs - x) % 1024) + 1024 + 512) % 1024 - 512;
+    return x + d;
+}
+
+MarginCut margin_cut(const Machine& m, int extra, int line) {
     // Only the part of the left margin left of the level's origin is blacked
     // out: there is no layout there, so the ring holds unrelated tiles. The
     // camera clamp keeps the margins inside the level's camera range while it
@@ -919,7 +935,10 @@ MarginCut margin_cut(const Machine& m, int extra) {
     MarginCut c;
     // The ending's planes are empty: nothing in the ring to hide.
     if (m.ending_wide) return c;
-    const int origin = std::clamp(extra - camera_x(m), 0, extra);
+    // In the lobby, where plane A's scroll is the camera's, by the line
+    // (issue #179); a level's camera clamp keeps its origin out of view.
+    const bool by_line = line >= 0 && in_lobby(m);
+    const int origin = std::clamp(extra - (by_line ? shown_camera_x(m, line) : camera_x(m)), 0, extra);
     c.left = origin;
     if (in_lobby(m)) {
         // WORLD ENTRANCE: worked out for this frame by lobby_margins. Left of

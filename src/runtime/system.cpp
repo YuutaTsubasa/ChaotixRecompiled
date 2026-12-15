@@ -400,7 +400,7 @@ void Machine::render_output_line(int src_line, int dst_row) {
     else if (src_line == 0) patches::boss_plane_a_margins(vdp, extra);
     // A widened level's margins (black where nothing is there to show).
     const patches::MarginCut level_cut =
-        extra && wide_active && !wide_special ? patches::margin_cut(*this, extra) : patches::MarginCut{};
+        extra && wide_active && !wide_special ? patches::margin_cut(*this, extra, src_line) : patches::MarginCut{};
     // A room one screen wide (patches::kRoomFloorY).
     const bool room = extra && wide_active && !wide_special && room_on;
     vdp.room_left = room && lobby_room_left;
