@@ -21,6 +21,14 @@
 // right of it, or 128 px above or below) are no character's place and are
 // left alone: in WORLD ENTRANCE with one character the picture it is put
 // down in also holds its draws at Y 512, the end of its fall from the sky.
+//
+// A character drawn larger than life at a circle's end was nearer than the
+// whirlwind, hidden in it, and starts the glide at its own size. One that
+// was falling (kMinFall pictures or more drawn scaled at one X, never
+// rising or drawn larger: ISOLATED ISLAND's start, a lone character into
+// WORLD ENTRANCE) starts at the size it was drawn and goes on falling to
+// its place: dropped to its own size at once, the ball Knuckles falls into
+// the island in at 0xB0 lost a third of its width in one picture.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -40,6 +48,7 @@ public:
     static constexpr int kPictures = 16;  // about a quarter of a second
     static constexpr int kMinJump = 6;         // pixels
     static constexpr int kMinScaleJump = 0x10;  // 8.8
+    static constexpr int kMinFall = 4;          // pictures
 
     // A picture went on display, with its draw list complete. `moves` gets
     // one entry per draw; true if any draw moves.
@@ -64,6 +73,7 @@ private:
     static Place place_of(const SpriteList& list, int who);
     Place last_[2];
     Glide glide_[2];
+    int fall_[2] = {0, 0};  // pictures falling (see above) up to the last
 };
 
 } // namespace chaotix
