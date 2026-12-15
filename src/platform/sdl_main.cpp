@@ -2853,6 +2853,7 @@ int main(int argc, char** argv) {
     directinput.finish_or_turn_off(3000);
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        SDL_Quit();
         return 1;
     }
     // --user-dir puts settings, saves and the installed ROM in a folder of the
