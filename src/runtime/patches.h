@@ -488,7 +488,9 @@ bool wide_scene_active(const Machine& m);
 // do not extend; beside it they show the sky (the black backdrop) and the
 // floor, which is what lies there. Nothing is patched, so the game runs as
 // ever; only the side bars go. The SEGA logo and the boot screens (other
-// modes) are all 32X and keep their bars.
+// modes) are all 32X and keep their bars. The intro's 32X sprites and
+// polygons, which the game clips at the 4:3 edges, are drawn on into the
+// margins by the host (issue #180, runtime/attract_wide.h).
 bool title_margins(const Machine& m);
 
 // DATA LOAD (game mode $60), TRAINING and PLAY STYLE ($68) and PLAYER SELECT

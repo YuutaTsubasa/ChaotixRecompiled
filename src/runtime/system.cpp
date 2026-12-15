@@ -2,6 +2,7 @@
 #include "log.h"
 #include "cpu/m68k/m68k_interp.h"
 #include "runtime/patches.h"
+#include "runtime/attract_wide.h"
 #include "runtime/chaos_forms.h"
 #include "runtime/divide.h"
 #include "audio/gain_ramp.h"
@@ -434,7 +435,9 @@ void Machine::render_output_line(int src_line, int dst_row) {
     if (src_line == 0) menu_tiled = extra && wide_enabled && patches::menu_margins(*this) && patches::menu_backdrop_tiled(*this);
     const bool menu = menu_tiled && extra && !wide_active && !wide_special && !stage;
     const bool merged = indexed && debug_layer == 0 && n == kNativeWidth + 2 * extra && !menu;
-    render_line32x(src_line, row, extra, wide_active, merged ? top : nullptr, cram_rgb,
+    // The opening's margins (issue #180) come from the shadow as a level's.
+    const bool wide_src = wide_active || (extra && attract_wide::shown(*this));
+    render_line32x(src_line, row, extra, wide_src, merged ? top : nullptr, cram_rgb,
                    menu ? patches::kMenuTile : 0);
     if (menu) {
         // Their Mega Drive planes are 512 px wide, and a banner running off
@@ -555,7 +558,7 @@ void Machine::run_frame() {
     sh2::State& ms = sh2[0];
     const bool bonus = wide_special && patches::PolyScene(poly_scene) == patches::PolyScene::Bonus;
     // A widened level's polygons too (patches.h, level_polygon_margins).
-    ms.hook = bonus || level_poly_on ? machine_sh2_hook : sprites ? sprite_sh2_hook : nullptr;
+    ms.hook = bonus || level_poly_on || attract_wide ? machine_sh2_hook : sprites ? sprite_sh2_hook : nullptr;
     ms.hook_user = this;
     ms.hook_pcs = patches::kSh2Hooks;
     ms.hook_count = patches::kSh2HookCount;

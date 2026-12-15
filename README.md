@@ -31,7 +31,9 @@ draw real tiles, objects and sprites in the extra area, rather than stretching
 or cropping a 4:3 image. Anything from 1.24:1 (320×240) to 2:1 (480×224) is
 filled — 426×224 at 16:9 — and the centre 320 pixels stay bit-identical to the
 unmodified game, which is checked by a test. The title screen's horizon fills
-the sides too ([issue #77](docs/ISSUE_77_WIDE_TITLE.md)), and so does the rock
+the sides too ([issue #77](docs/ISSUE_77_WIDE_TITLE.md)), as does the opening
+before it, the city, its searchlights and the logo zooming in, with the art the
+game clips at the 4:3 edges ([issue #180](docs/ISSUE_180_WIDE_ATTRACT.md)), and so does the rock
 behind DATA LOAD, TRAINING, PLAY STYLE and PLAYER SELECT
 ([issue #135](docs/ISSUE_135_WIDE_MENUS.md)); other scenes outside levels stay
 4:3. The opening scene with Eggman and Metal Sonic is widened as well, with
