@@ -31,6 +31,7 @@
 #include "platform/ios_document_picker.h"
 #endif
 #include "platform/backdrops.h"
+#include "platform/directinput_check.h"
 #include "frontend/portrait.h"
 #include "frontend/update_check.h"
 #include "platform/frame_pacing.h"
@@ -2840,8 +2841,19 @@ int main(int argc, char** argv) {
     // Android's back button or gesture comes to us as a key (issue #72) rather
     // than closing the app: it opens and closes the menu, which has QUIT.
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+    // Windows: DirectInput's device listing, which the gamepad subsystem does
+    // on this thread, can wait forever on a USB device that does not answer.
+    // It is tried first on a thread of its own, while video and audio start
+    // (platform/directinput_check.h).
+    DirectInputCheck directinput;
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    directinput.finish_or_turn_off(3000);
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        SDL_Quit();
         return 1;
     }
     // --user-dir puts settings, saves and the installed ROM in a folder of the
