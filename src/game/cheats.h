@@ -41,6 +41,20 @@ const std::vector<Cheat>& builtin();
 // nothing added, if any part is not a code.
 bool parse_codes(const std::string& text, std::vector<Write>& out);
 
+// Issue #181: the codes the player keeps in OPTIONS > EXTRAS > CHEATS > CODES
+// (and in the config's [Cheats] Codes). One entry may hold several parts
+// joined by '+' ("FFE008:00+FFE009:63"); entries are separated by commas.
+
+// Why `text` is not something parse_codes takes, in a few words for the menu
+// ("a Game Genie code: ..."); empty when it is one.
+std::string why_not_a_code(const std::string& text);
+// The code as it is kept: upper case, its parts joined by '+'. Text that is
+// not a code comes back only trimmed and in upper case.
+std::string normalize_code(const std::string& text);
+// A config line of codes split into entries at its commas, each normalized;
+// empty entries are dropped.
+std::vector<std::string> split_code_list(const std::string& line);
+
 // Before each frame.
 void apply(Machine& m, const std::vector<Write>& writes);
 

@@ -1,5 +1,6 @@
 #include "config.h"
 #include "frontend/backdrop.h"
+#include "game/cheats.h"
 #include "frontend/ghost.h"
 #include "frontend/speedrun.h"
 #include "runtime/lobby.h"
@@ -153,7 +154,18 @@ bool Config::load(const std::string& path) {
                     if (ch == ',' || ch == ' ') { if (!key.empty()) cheats.insert(key); key.clear(); }
                     else key += char(std::tolower(static_cast<unsigned char>(ch)));
                 }
-            } else if (k == "Codes") cheat_codes = v;
+            } else if (k == "Codes" || k == "CodesOff") {
+                // Issue #181: one key for the codes on, one for those off.
+                const bool on = k == "Codes";
+                cheat_codes.erase(std::remove_if(cheat_codes.begin(), cheat_codes.end(),
+                                                 [on](const CheatCode& c) { return c.on == on; }),
+                                  cheat_codes.end());
+                for (const std::string& code : cheats::split_code_list(v)) {
+                    const bool known = std::any_of(cheat_codes.begin(), cheat_codes.end(),
+                                                   [&](const CheatCode& c) { return c.code == code; });
+                    if (!known) cheat_codes.push_back({code, on});
+                }
+            }
         } else if (section == "Achievements") {
             if (k == "Enabled") achievements = parse_bool(v, achievements);
         } else if (section == "Mods") {
@@ -270,6 +282,14 @@ bool Config::load(const std::string& path) {
     return true;
 }
 
+bool Config::any_cheat_on() const {
+    if (!cheats.empty()) return true;
+    std::vector<cheats::Write> w;
+    for (const auto& c : cheat_codes)
+        if (c.on && cheats::parse_codes(c.code, w)) return true;
+    return false;
+}
+
 bool Config::save(const std::string& path) const {
     FILE* f = std::fopen(path.c_str(), "w");
     if (!f) return false;
@@ -313,11 +333,18 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "ModMusicVolume = %d\n", mod_music_volume);
     std::fprintf(f, "# The game's music and its sound effects, in percent of Volume\n");
     std::fprintf(f, "MusicVolume = %d\nEffectsVolume = %d\n\n", music_volume, effects_volume);
-    std::fprintf(f, "[Cheats]\n# Built-in: rings, speed, chaosrings (also in OPTIONS > CHEATS). Codes: Action Replay codes,\n");
-    std::fprintf(f, "# e.g. FFE009:63 + FFADFC:01. Awards and time attack records are not earned with any on.\n");
-    std::string enabled;
+    std::fprintf(f, "[Cheats]\n# Built-in: rings, speed, chaosrings. Codes: Action Replay codes switched on, separated by\n");
+    std::fprintf(f, "# commas, e.g. FFE009:63, FFADFC:01+FFAEBC:01; CodesOff: those switched off. All of them are\n");
+    std::fprintf(f, "# also in OPTIONS > EXTRAS > CHEATS (codes: CODES). Awards and time attack records are not\n");
+    std::fprintf(f, "# earned with any cheat on.\n");
+    std::string enabled, on_codes, off_codes;
     for (const auto& k : cheats) enabled += (enabled.empty() ? "" : ", ") + k;
-    std::fprintf(f, "Enabled = %s\nCodes = %s\n\n", enabled.c_str(), cheat_codes.c_str());
+    for (const auto& c : cheat_codes) {
+        std::string& list = c.on ? on_codes : off_codes;
+        list += (list.empty() ? "" : ", ") + c.code;
+    }
+    std::fprintf(f, "Enabled = %s\nCodes = %s\nCodesOff = %s\n\n", enabled.c_str(), on_codes.c_str(),
+                 off_codes.c_str());
     std::fprintf(f, "[Achievements]\n# Local achievements from assets/achievements.ini (nothing leaves this machine)\n");
     std::fprintf(f, "Enabled = %s\n\n", achievements ? "true" : "false");
     std::fprintf(f, "[Mods]\n# Write each graphic the game draws (Mega Drive tiles, 32X sprites) to Mods/Textures/Dump, for replacements\n");

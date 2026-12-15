@@ -186,3 +186,39 @@ TEST(cheats, request_sound_takes_the_first_free_slot) {
     patches::request_sound(*m, 0x46);
     CHECK_EQ(int(m->sound_log.size()), 1);
 }
+
+TEST(cheats, says_why_a_typed_code_is_not_one) {
+    // Issue #181: CHEATS > CODES says why, and agrees with parse_codes.
+    const char* good[] = {"FFE009:63", "ffe009:63", " FFE008:00 + FFE009:63 ", "FFFFEC:FF00", "FFADFC:01 FFAEBC:01"};
+    for (const char* t : good) {
+        std::vector<cheats::Write> w;
+        CHECK(cheats::why_not_a_code(t).empty());
+        CHECK(cheats::parse_codes(t, w));
+    }
+    const char* bad[] = {"", "   ", "SAXT-DTWA", "saxtdtwa", "AB-CD", "A15120:01", "FFE009:6", "FFE009",
+                         "FFE09:63", "FFE009:63+junk", "FFE009:6G", "FFE009:12345"};
+    for (const char* t : bad) {
+        std::vector<cheats::Write> w;
+        CHECK(!cheats::why_not_a_code(t).empty());
+        CHECK(!cheats::parse_codes(t, w));
+    }
+    CHECK(cheats::why_not_a_code("SAXT-DTWA").find("Game Genie") != std::string::npos);
+    CHECK(cheats::why_not_a_code("saxtdtwa").find("Game Genie") != std::string::npos);
+    CHECK(cheats::why_not_a_code("A15120:01").find("work RAM") != std::string::npos);
+    CHECK(cheats::why_not_a_code("FFE009:6").find("2 or 4") != std::string::npos);
+    CHECK(cheats::why_not_a_code("FFE009").find("ADDRESS:VALUE") != std::string::npos);
+}
+
+TEST(cheats, codes_are_kept_in_one_form_and_split_at_commas) {
+    CHECK_STR(cheats::normalize_code(" ffe008:00 + ffe009:63 "), "FFE008:00+FFE009:63");
+    CHECK_STR(cheats::normalize_code("FFADFC:01 FFAEBC:01"), "FFADFC:01+FFAEBC:01");
+    CHECK_STR(cheats::normalize_code(" saxt-dtwa "), "SAXT-DTWA");  // not a code: only trimmed
+    const auto list = cheats::split_code_list("FFE009:63, ffadfc:01+FFAEBC:01 ,, FFE009:63 + junk");
+    CHECK_EQ(list.size(), size_t(3));
+    if (list.size() == 3) {
+        CHECK_STR(list[0], "FFE009:63");
+        CHECK_STR(list[1], "FFADFC:01+FFAEBC:01");
+        CHECK_STR(list[2], "FFE009:63 + JUNK");
+    }
+    CHECK(cheats::split_code_list("").empty());
+}

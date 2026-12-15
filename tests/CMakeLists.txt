@@ -119,6 +119,14 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
             set_tests_properties(zone_tour_goes_on_to_the_next_level PROPERTIES TIMEOUT 600
                 PASS_REGULAR_EXPRESSION "zone tour: OK")
+            # CHEATS > CODES (issue #181): a code typed on the page is on in
+            # a level (99 rings) and counts as a cheat; off, or not a code,
+            # it does nothing.
+            add_test(NAME cheat_codes_typed_in_the_menu_work_in_game
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_cheat_codes.py"
+                        $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
+            set_tests_properties(cheat_codes_typed_in_the_menu_work_in_game PROPERTIES TIMEOUT 600
+                PASS_REGULAR_EXPRESSION "cheat codes: OK")
             # MENU SIZE (issue #49) in the program itself: each size's touch
             # targets taller than the last, and all of them on the screen, in
             # a phone-shaped, a portrait and a desktop window.
