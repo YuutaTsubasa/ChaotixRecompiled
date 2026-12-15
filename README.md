@@ -117,7 +117,13 @@ Settings live in the user data directory (`Config/chaotix.ini`), saves in
 `%APPDATA%\ChaotixRecompiled\ChaotixRecompiled` on Windows,
 `~/.local/share/ChaotixRecompiled/ChaotixRecompiled` on Linux,
 `~/Library/Application Support/ChaotixRecompiled/ChaotixRecompiled` on macOS
-and the app's Documents on iOS (the Files app's On My iPhone > Chaotix).
+and the app's Documents on iOS (the Files app's On My iPhone > Chaotix). On
+Android it is the app's private storage
+(`/data/data/org.chaotixrecompiled/files`, so the settings are
+`/data/data/org.chaotixrecompiled/files/Config/chaotix.ini`), which a file
+manager cannot open without root; everything in it is set from the menu
+instead (cheat codes too, below), and OPTIONS > SAVE DATA copies the saves
+out.
 
 To move saves to another device or give them to a friend, use OPTIONS > SAVE
 DATA: EXPORT SAVES writes your progress (DATA saves, awards, save states,
@@ -402,11 +408,16 @@ reading the conditions.
 
 ## Cheats
 
-OPTIONS > EXTRAS > CHEATS has 99 RINGS and SPEED SHOES, and `[Cheats] Codes` in the
-config takes Action Replay codes (`FFE009:63`). Game Genie codes are not
-supported: they patch the ROM's instructions, which the recompiled code does
-not read. Achievements and time attack records pause while any cheat is on.
-See [docs/CHEATS.md](docs/CHEATS.md).
+OPTIONS > EXTRAS > CHEATS has 99 RINGS, SPEED SHOES and ALL CHAOS RINGS, and
+CODES, where you type in Action Replay codes of your own (`FFE009:63`) with
+the keyboard, the phone's on-screen keyboard or a gamepad's d-pad, and switch
+each on or off or delete it. They are kept in `[Cheats] Codes` in the
+config, as before. Game Genie codes are not supported: they patch the ROM's
+instructions, which the recompiled code does not read; the page says so, as
+it says why any other code is not taken. Achievements and time attack
+records pause while any cheat is on. See [docs/CHEATS.md](docs/CHEATS.md).
+
+![CHEATS > CODES](docs/images/issue-181-codes.png)
 
 ## Lobby shortcuts
 

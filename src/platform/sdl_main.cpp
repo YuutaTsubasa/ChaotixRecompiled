@@ -191,6 +191,13 @@ struct App {
     // menu flows, which scripted pad input cannot reach.
     struct KeyAt { uint64_t frame; SDL_Keycode key; bool done = false; };
     std::vector<KeyAt> key_script;
+    // --type: text typed at given frames, handed to the menu as the system's
+    // text input would (issue #181: a cheat code typed into CHEATS > CODES).
+    // Due ones are handed over after the pass's events, so that a key
+    // pushed before them (Enter, starting the typing) is handled first.
+    struct TextAt { uint64_t frame; std::string text; bool done = false; };
+    std::vector<TextAt> text_script;
+    std::vector<std::string> text_due;
     // --shots: extra captures, so one run can show a whole flow.
     struct Shot { uint64_t frame; std::string path; bool done = false; };
     std::vector<Shot> extra_shots;
@@ -506,7 +513,7 @@ std::vector<std::string> rom_search_dirs(const App& app) {
 // not confused with one of them.
 bool option_takes_value(const std::string& a) {
     static const char* with_value[] = {"--aspect", "--autotest", "--autotest-shot", "--window-size",
-                                       "--press", "--user-dir", "--install", "--menu", "--keys", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
+                                       "--press", "--user-dir", "--install", "--menu", "--keys", "--type", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
                                        "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
                                        "--save-transfer", "--tour-file", "--poke"};
     for (const char* o : with_value)
@@ -1110,7 +1117,10 @@ void apply_cheats(App& app) {
     std::vector<cheats::Write> writes;
     for (const auto& c : cheats::builtin())
         if (app.cfg.cheats.count(c.key)) writes.insert(writes.end(), c.writes.begin(), c.writes.end());
-    if (!app.cfg.cheat_codes.empty()) cheats::parse_codes(app.cfg.cheat_codes, writes);
+    // The player's codes (issue #181): each on its own, so one that is not a
+    // code leaves the others working.
+    for (const auto& code : app.cfg.cheat_codes)
+        if (code.on) cheats::parse_codes(code.code, writes);
     app.cheating = !writes.empty();
     if (app.cheating && app.ta.running) app.ta_cheated = true;
     cheats::apply(*app.m, writes);
@@ -2927,6 +2937,13 @@ int main(int argc, char** argv) {
                 st = comma + 1;
             }
         }
+        else if (a == "--type" && i + 1 < argc) {
+            // FRAME:TEXT (the text may hold colons of its own)
+            const std::string spec = argv[++i];
+            const size_t colon = spec.find(':');
+            if (colon != std::string::npos)
+                app.text_script.push_back({std::strtoull(spec.c_str(), nullptr, 10), spec.substr(colon + 1)});
+        }
         else if (a == "--shots" && i + 1 < argc) {
             // FRAME:FILE[,FRAME:FILE...]
             std::string spec = argv[++i];
@@ -3254,7 +3271,7 @@ int main(int argc, char** argv) {
     load_tour(app);
     app.menu.open_front();
     if (!menu_page.empty() && !app.menu.show_page(menu_page))
-        LOGW("app", "--menu: unknown page '%s' (front, main, options, video, sound, input, extras, gameplay, controls, cheats, awards, music, timeattack, levelselect, zonetour, tourslot, tourroute)",
+        LOGW("app", "--menu: unknown page '%s' (front, main, options, video, sound, input, extras, gameplay, controls, cheats, codes, awards, music, timeattack, levelselect, zonetour, tourslot, tourroute)",
              menu_page.c_str());
 
     // An explicit ROM (including an Explorer drop onto the EXE) is installed
@@ -3526,6 +3543,8 @@ int main(int argc, char** argv) {
             default: break;
             }
         }
+        for (const std::string& t : app.text_due) app.menu.on_text(t.c_str());
+        app.text_due.clear();
         // TOUCH PAD as it is now (issue #124): ON shows the controls at once;
         // OFF hides them and lets go of whatever fingers were on them; AUTO
         // shows them once the screen is touched.
@@ -3680,6 +3699,11 @@ int main(int argc, char** argv) {
                 ke.key.down = true;
                 ke.key.repeat = false;
                 SDL_PushEvent(&ke);
+            }
+            for (auto& t : app.text_script) {
+                if (t.done || app.m->frame_count + app.held_frames < t.frame) continue;
+                t.done = true;
+                app.text_due.push_back(t.text);
             }
             // Scripted input is applied per emulated frame (deterministic).
             uint16_t scripted = 0;
@@ -3948,6 +3972,15 @@ int main(int argc, char** argv) {
                  unsigned(app.m->wram[patches::kGameMode] << 8 | app.m->wram[patches::kGameMode + 1]),
                  unsigned(app.m->wram[title_hold::kIdleCounter] << 8 | app.m->wram[title_hold::kIdleCounter + 1]),
                  app.handed_over ? "handed over" : "front end", app.menu.open() ? app.menu.page_name().c_str() : "closed");
+            // For tests of CHEATS > CODES (issue #181): the codes as the menu
+            // left them, whether a cheat is on, and the ring count it sets.
+            {
+                std::string codes;
+                for (const auto& c : app.cfg.cheat_codes)
+                    codes += (codes.empty() ? "" : ", ") + c.code + (c.on ? " on" : " off");
+                LOGI("cheats", "autotest: codes [%s], %s, rings %u", codes.c_str(),
+                     app.cheating ? "cheating" : "no cheat on", unsigned(app.m->wram[0xE009]));
+            }
             if (!app.autotest_shot.empty()) capture_output(app);
             if (app.menu.open()) {
                 // Where the menu's touch targets were, for tests of MENU SIZE

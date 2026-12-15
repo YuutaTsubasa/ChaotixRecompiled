@@ -63,7 +63,7 @@ bool Menu::is_list_page(Page p) {
            p == Page::Input || p == Page::Extras || p == Page::Lobby || p == Page::Mods || p == Page::ModInfo ||
            p == Page::Music || p == Page::Speedrun || p == Page::Netplay ||
            p == Page::Tether || p == Page::LevelSelect || p == Page::SaveData ||
-           p == Page::Tour || p == Page::TourSlot;
+           p == Page::Tour || p == Page::TourSlot || p == Page::Codes;
 }
 
 // Where BACK and Escape go from a page below another one.
@@ -71,6 +71,7 @@ Menu::Page Menu::parent_of(Page p) {
     switch (p) {
     case Page::Video: case Page::Sound: case Page::Input: case Page::Extras: return Page::Options;
     case Page::Cheats: case Page::Lobby: return Page::Extras;
+    case Page::Codes: return Page::Cheats;
     case Page::Tether: return Page::Options;
     case Page::SaveData: return Page::Options;
     case Page::TourSlot: case Page::TourRoute: return Page::Tour;
@@ -95,6 +96,11 @@ void Menu::set_page(Page p) {
     editing_ = nullptr;
     confirm_reset_ = false;
     confirm_slot_ = -1;
+    confirm_code_ = -1;
+    if (p != from) {
+        code_draft_.clear();
+        code_error_.clear();
+    }
     info_lines_.clear();
     if (p == Page::Front) build_front();
     else if (p == Page::Main) build_main();
@@ -110,6 +116,7 @@ void Menu::set_page(Page p) {
     else if (p == Page::TimeAttack) build_time_attack();
     else if (p == Page::LevelSelect) build_level_select();
     else if (p == Page::Cheats) build_cheats();
+    else if (p == Page::Codes) build_codes();
     else if (p == Page::Lobby) build_lobby();
     else if (p == Page::Tether) build_tether();
     else if (p == Page::SaveData) build_save_data();
@@ -169,6 +176,7 @@ bool Menu::show_page(const std::string& name) {
     else if (name == "tourslot") { tour_slot_ = 0; set_page(Page::TourSlot); }
     else if (name == "tourroute") show_tour_route(0, zone_tour::Event::None);
     else if (name == "cheats") set_page(Page::Cheats);
+    else if (name == "codes") set_page(Page::Codes);
     else if (name == "lobby") set_page(Page::Lobby);
     else if (name == "gameplay") set_page(Page::Tether);
     else if (name == "savedata") set_page(Page::SaveData);
@@ -213,6 +221,7 @@ std::string Menu::page_name() const {
     case Page::TourRoute: return "tourroute";
     case Page::Achievements: return "awards";
     case Page::Cheats: return "cheats";
+    case Page::Codes: return "codes";
     case Page::States: return "states";
     case Page::StateKeys: return "statekeys";
     case Page::Lobby: return "lobby";
@@ -1209,7 +1218,7 @@ void Menu::build_extras() {
     items_.clear();
     Config* c = cfg_;
     if (!c) return;
-    items_.push_back({"CHEATS", [c] { return c->cheats.empty() && c->cheat_codes.empty() ? std::string("OFF") : std::string("ON"); },
+    items_.push_back({"CHEATS", [c] { return on_off(c->any_cheat_on()); },
                       [this](int step) { if (step == 0) set_page(Page::Cheats); }});
     items_.back().pressed = true;
     // Issue #44: a page of its own, as CHEATS is, so this one stays short.
@@ -1292,8 +1301,8 @@ void Menu::build_extras() {
     items_.push_back({"BACK", {}, [this](int) { set_page(Page::Options); }});
 }
 
-// Issue #20: the built-in cheats, and whether the config adds codes of its
-// own. Any of them on stops awards and time attack records.
+// Issue #20: the built-in cheats, and the player's own codes (CODES). Any
+// of them on stops awards and time attack records.
 void Menu::build_cheats() {
     items_.clear();
     Config* c = cfg_;
@@ -1308,18 +1317,116 @@ void Menu::build_cheats() {
                           },
                           cheat.note});
     }
-    Item own{"CONFIG CODES", [c] {
+    // Issue #181: the player's own codes, typed in on a page of their own
+    // (before, only in the config file, which a phone keeps out of reach).
+    Item own{"CODES", [c] {
+                 if (c->cheat_codes.empty()) return std::string("NONE");
+                 int on = 0;
                  std::vector<cheats::Write> w;
-                 return c->cheat_codes.empty() ? std::string("NONE")
-                        : cheats::parse_codes(c->cheat_codes, w) ? std::string("ON") : std::string("INVALID");
+                 for (const auto& code : c->cheat_codes) on += code.on && cheats::parse_codes(code.code, w);
+                 return on ? std::to_string(on) + " ON" : std::string("OFF");
              },
-             {}, "Action Replay codes in Config/chaotix.ini, [Cheats] Codes"};
-    own.read_only = true;
+             [this](int step) { if (step == 0) set_page(Page::Codes); }, "Action Replay codes of your own"};
+    own.pressed = true;
     items_.push_back(std::move(own));
     Item note{"NO AWARDS OR RECORDS WHILE ON", {}, {}};
     note.read_only = true;
     items_.push_back(std::move(note));
     items_.push_back({"BACK", {}, [this](int) { set_page(Page::Extras); }});
+}
+
+// Issue #181: CHEATS > CODES. ADD A CODE is typed into (the system's text
+// input, the on-screen keyboard on a phone; a pad's d-pad picks one
+// character at a time, the hex digits first); a code that is not one stays
+// in the row, to be put right, with the reason beside it. Each code is
+// switched on and off as the built-in cheats are, and deleted from the
+// DELETE rows after them, confirmed in place as ZONE TOUR's slots are.
+void Menu::build_codes() {
+    items_.clear();
+    Config* c = cfg_;
+    if (!c) return;
+    Item add{"ADD A CODE",
+             [this] {
+                 if (editing_ == &code_draft_) return upper(code_draft_) + "_";
+                 return code_draft_.empty() ? std::string("TYPE ONE") : upper(code_draft_);
+             },
+             [this](int step) {
+                 if (step != 0) return;
+                 begin_edit(&code_draft_, "0123456789abcdef:+ghijklmnopqrstuvwxyz- ", 47, [this] { add_typed_code(); });
+             },
+             code_error_.empty() ? std::string("Action Replay, as FFE009:63") : "not added: " + code_error_};
+    add.pressed = true;
+    items_.push_back(std::move(add));
+    for (size_t i = 0; i < c->cheat_codes.size(); ++i) {
+        const std::string why = cheats::why_not_a_code(c->cheat_codes[i].code);
+        items_.push_back({c->cheat_codes[i].code,
+                          [c, i, why] {
+                              if (i >= c->cheat_codes.size()) return std::string();
+                              return why.empty() ? on_off(c->cheat_codes[i].on) : std::string("INVALID");
+                          },
+                          [this, c, i](int step) {
+                              if (step == 0 || i >= c->cheat_codes.size()) return;
+                              c->cheat_codes[i].on = !c->cheat_codes[i].on;
+                              confirm_code_ = -1;
+                          },
+                          why});
+    }
+    for (size_t i = 0; i < c->cheat_codes.size(); ++i) {
+        Item del{"DELETE " + c->cheat_codes[i].code,
+                 [this, i] { return std::string(confirm_code_ == int(i) ? "SURE? PRESS AGAIN" : "..."); },
+                 [this, i](int step) {
+                     if (step != 0) return;
+                     if (confirm_code_ != int(i)) { confirm_code_ = int(i); return; }
+                     delete_code(i);  // rebuilds the page, and this row with it
+                 }};
+        del.pressed = true;
+        items_.push_back(std::move(del));
+    }
+    Item note{"NO AWARDS OR RECORDS WHILE ON", {}, {}};
+    note.read_only = true;
+    items_.push_back(std::move(note));
+    items_.push_back({"BACK", {}, [this](int) { set_page(Page::Cheats); }});
+}
+
+void Menu::delete_code(size_t i) {
+    Config* c = cfg_;
+    confirm_code_ = -1;
+    if (!c || i >= c->cheat_codes.size()) return;
+    c->cheat_codes.erase(c->cheat_codes.begin() + std::ptrdiff_t(i));
+    // On the next code's DELETE row, which has moved up one with its code
+    // gone; after the last, the one before it, or ADD A CODE.
+    const int keep = selected_ - 1;
+    build_codes();
+    selected_ = std::clamp(keep, 0, int(items_.size()) - 1);
+    while (selected_ > 0 && items_[size_t(selected_)].read_only) --selected_;
+}
+
+void Menu::add_typed_code() {
+    Config* c = cfg_;
+    if (!c) return;
+    bool blank = true;
+    for (char ch : code_draft_) blank = blank && ch == ' ';
+    if (blank) {
+        code_draft_.clear();
+        code_error_.clear();
+    } else if (std::string why = cheats::why_not_a_code(code_draft_); !why.empty()) {
+        code_error_ = why;
+    } else {
+        const std::string code = cheats::normalize_code(code_draft_);
+        bool known = false;
+        for (const auto& k : c->cheat_codes) known = known || k.code == code;
+        if (known) {
+            code_error_ = "already in the list";
+        } else {
+            c->cheat_codes.push_back({code, true});
+            code_draft_.clear();
+            code_error_.clear();
+        }
+    }
+    confirm_code_ = -1;
+    if (page_ != Page::Codes) return;
+    build_codes();
+    selected_ = 0;  // on ADD A CODE again, for the next one
 }
 
 // Issue #44 (runtime/lobby.h): in story mode, the partner and the time of
@@ -2480,6 +2587,7 @@ void Menu::draw_options(ui::Ui& g) {
                         : page_ == Page::LevelSelect ? "LEVEL SELECT"
                         : page_ == Page::Tour ? "ZONE TOUR"
                         : page_ == Page::Cheats ? "CHEATS"
+                        : page_ == Page::Codes ? "CODES"
                         : page_ == Page::Video ? "VIDEO"
                         : page_ == Page::Sound ? "SOUND"
                         : page_ == Page::Input ? "INPUT"

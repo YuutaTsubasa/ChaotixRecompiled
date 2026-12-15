@@ -6,6 +6,7 @@
 #include "runtime/mod_packs.h"
 #include <map>
 #include <set>
+#include <vector>
 #include <string>
 
 namespace chaotix {
@@ -174,9 +175,18 @@ struct Config {
     // request names (the game needs one) and the one picked before NONE.
     bool ls_no_partner = false;
     // [Cheats] (game/cheats.h): the built-in ones switched on, by key, and
-    // Action Replay codes of the player's own ("FFE009:63 + FFADFC:01").
+    // Action Replay codes of the player's own, each switched on or off
+    // (issue #181, OPTIONS > EXTRAS > CHEATS > CODES). In the file, Codes
+    // holds the ones on, as before, so an older version still reads them;
+    // CodesOff the ones off.
+    struct CheatCode {
+        std::string code;  // cheats::normalize_code's ("FFE008:00+FFE009:63")
+        bool on = true;
+    };
     std::set<std::string> cheats;
-    std::string cheat_codes;
+    std::vector<CheatCode> cheat_codes;
+    // Whether any cheat is on: a built-in one, or a code on that is a code.
+    bool any_cheat_on() const;
     // [Extras] Rewind on or off, and the slot quick save and quick load use
     // (1..kStateSlots).
     bool rewind = rewind_default();

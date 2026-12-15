@@ -17,6 +17,7 @@
 #include "frontend/level_select.h"
 #include "frontend/portrait.h"
 #include "game/achievements.h"
+#include "game/cheats.h"
 #include "platform/backdrops.h"
 #include "renderer/game_font.h"
 #include "runtime/character_mods.h"
@@ -2993,4 +2994,194 @@ TEST(menu, a_game_button_can_be_bound_to_a_trigger) {
     // A closed menu leaves the triggers to the game.
     m.close();
     CHECK(!m.on_pad_trigger("righttrigger"));
+}
+
+namespace {
+
+// OPTIONS > EXTRAS > CHEATS > CODES (issue #181).
+void open_codes(Menu& m) {
+    open_category(m, "EXTRAS");
+    CHECK(select_row(m, "CHEATS"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_STR(m.page_name(), "cheats");
+    CHECK(select_row(m, "CODES"));
+    CHECK_STR(m.selected_value(), "NONE");
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_STR(m.page_name(), "codes");
+}
+
+} // namespace
+
+TEST(menu, cheat_codes_are_typed_switched_and_deleted) {
+    // Issue #181: Action Replay codes are added in the game, not only in
+    // chaotix.ini (which a phone keeps in the app's private storage).
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    open_codes(m);
+    CHECK_STR(m.selected_label(), "ADD A CODE");
+    CHECK_STR(m.selected_value(), "TYPE ONE");
+    CHECK(!cfg.any_cheat_on());
+
+    // Typed (the on-screen keyboard), shown as typed, kept with Enter.
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(m.editing_text());
+    CHECK(m.on_text("ffe009:63"));
+    CHECK_STR(m.selected_value(), "FFE009:63_");
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(!m.editing_text());
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(1));
+    CHECK_STR(cfg.cheat_codes[0].code, "FFE009:63");
+    CHECK(cfg.cheat_codes[0].on);
+    CHECK(cfg.any_cheat_on());
+    CHECK_STR(m.selected_label(), "ADD A CODE");  // ready for the next
+    CHECK_STR(m.selected_value(), "TYPE ONE");
+
+    // A pad alone: up steps the new character through the hex digits first.
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_SOUTH));
+    CHECK(m.editing_text());
+    for (char want : std::string("ffadfc:01")) {
+        m.on_pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);  // a new character, the last one again
+        // ... then stepped to the one wanted.
+        for (int i = 0; i < 64 && m.selected_value().size() >= 2 &&
+                        m.selected_value()[m.selected_value().size() - 2] != std::toupper(want); ++i)
+            m.on_pad(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    }
+    CHECK_STR(m.selected_value(), "FFADFC:01_");
+    CHECK(m.on_pad(SDL_GAMEPAD_BUTTON_SOUTH));
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(2));
+
+    // Not a code: not added, the text kept to be put right, and why.
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(m.on_text("A15120:01"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(2));
+    CHECK_STR(m.selected_value(), "A15120:01");
+    CHECK(m.selected_note().find("not added") != std::string::npos);
+    CHECK(m.selected_note().find("work RAM") != std::string::npos);
+    // A Game Genie code, with the reason they are not supported.
+    CHECK(m.on_key(SDLK_RETURN));
+    for (int i = 0; i < 9; ++i) m.on_key(SDLK_BACKSPACE);
+    CHECK(m.on_text("SAXT-DTWA"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(2));
+    CHECK(m.selected_note().find("Game Genie") != std::string::npos);
+    CHECK(m.selected_note().find("ROM") != std::string::npos);
+    // The same code twice is not added twice.
+    CHECK(m.on_key(SDLK_RETURN));
+    for (int i = 0; i < 9; ++i) m.on_key(SDLK_BACKSPACE);
+    CHECK(m.on_text("FFE009:63"));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(2));
+    CHECK(m.selected_note().find("already") != std::string::npos);
+    // Escape while typing puts the old text back and adds nothing.
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(m.on_text("123"));
+    CHECK(m.on_key(SDLK_ESCAPE));
+    CHECK(!m.editing_text());
+    CHECK_STR(m.page_name(), "codes");
+    CHECK_STR(m.selected_value(), "FFE009:63");
+
+    // On and off, as the built-in cheats are switched.
+    CHECK(select_row(m, "FFE009:63"));
+    CHECK_STR(m.selected_value(), "ON");
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(!cfg.cheat_codes[0].on);
+    CHECK_STR(m.selected_value(), "OFF");
+    CHECK(select_row(m, "FFADFC:01"));
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK(!cfg.cheat_codes[1].on);
+    CHECK(!cfg.any_cheat_on());  // both off: no cheat on, awards and records go on
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK(cfg.any_cheat_on());
+
+    // Deleted, asked a second time.
+    CHECK(select_row(m, "DELETE FFE009:63"));
+    CHECK_STR(m.selected_value(), "...");
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_STR(m.selected_value(), "SURE? PRESS AGAIN");
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(2));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK_EQ(cfg.cheat_codes.size(), size_t(1));
+    CHECK_STR(cfg.cheat_codes[0].code, "FFADFC:01");
+    CHECK_STR(m.selected_label(), "DELETE FFADFC:01");  // the next one
+    CHECK_STR(m.selected_value(), "...");
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(m.on_key(SDLK_RETURN));
+    CHECK(cfg.cheat_codes.empty());
+    CHECK_STR(m.selected_label(), "ADD A CODE");
+    CHECK(!cfg.any_cheat_on());
+
+    // BACK, and CHEATS says how many are on.
+    cfg.cheat_codes.push_back({"FFE009:63", true});
+    cfg.cheat_codes.push_back({"FFADFC:01", false});
+    CHECK(m.on_key(SDLK_ESCAPE));
+    CHECK_STR(m.page_name(), "cheats");
+    CHECK(select_row(m, "CODES"));
+    CHECK_STR(m.selected_value(), "1 ON");
+}
+
+TEST(menu, cheat_codes_are_kept_in_the_config_and_old_files_load) {
+    // Issue #181: Codes holds the codes on, as before, so an older version
+    // still reads them; CodesOff those off.
+    const std::string path = (std::filesystem::temp_directory_path() / "chaotix_cheat_codes.ini").string();
+    Config cfg;
+    cfg.set_defaults();
+    cfg.cheat_codes = {{"FFE009:63", true}, {"FFE008:00+FFE009:63", false}, {"FFADFC:01", true}};
+    CHECK(cfg.save(path));
+    std::string text;
+    if (FILE* f = std::fopen(path.c_str(), "rb")) {
+        char buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+        std::fclose(f);
+    }
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());  // Windows' text mode
+    CHECK(text.find("Codes = FFE009:63, FFADFC:01\n") != std::string::npos);
+    CHECK(text.find("CodesOff = FFE008:00+FFE009:63\n") != std::string::npos);
+    Config back;
+    CHECK(back.load(path));
+    CHECK_EQ(back.cheat_codes.size(), size_t(3));
+    if (back.cheat_codes.size() == 3) {
+        CHECK_STR(back.cheat_codes[0].code, "FFE009:63");
+        CHECK(back.cheat_codes[0].on);
+        CHECK_STR(back.cheat_codes[1].code, "FFADFC:01");
+        CHECK(back.cheat_codes[1].on);
+        CHECK_STR(back.cheat_codes[2].code, "FFE008:00+FFE009:63");
+        CHECK(!back.cheat_codes[2].on);
+    }
+    // What the parser of 0.16 and before makes of the new Codes line.
+    {
+        std::vector<cheats::Write> w;
+        CHECK(cheats::parse_codes("FFE009:63, FFADFC:01", w));
+    }
+
+    // A file from before: one Codes line, joined by '+', commas or spaces.
+    if (FILE* f = std::fopen(path.c_str(), "w")) {
+        std::fputs("[Cheats]\nEnabled = rings\nCodes = FFE01B:06 + FFADB8:01, ffe009:63, SAXT-DTWA\n", f);
+        std::fclose(f);
+    }
+    Config old;
+    CHECK(old.load(path));
+    CHECK(old.cheats.count("rings") == 1);
+    CHECK_EQ(old.cheat_codes.size(), size_t(3));
+    if (old.cheat_codes.size() == 3) {
+        CHECK_STR(old.cheat_codes[0].code, "FFE01B:06+FFADB8:01");
+        CHECK_STR(old.cheat_codes[1].code, "FFE009:63");
+        CHECK_STR(old.cheat_codes[2].code, "SAXT-DTWA");  // kept, shown INVALID, to be deleted
+        for (const auto& c : old.cheat_codes) CHECK(c.on);
+    }
+    // The CODES page shows it so.
+    Menu m;
+    m.bind(old);
+    m.show_page("codes");
+    CHECK(select_row(m, "SAXT-DTWA"));
+    CHECK_STR(m.selected_value(), "INVALID");
+    CHECK(m.selected_note().find("Game Genie") != std::string::npos);
+    // Only an invalid code on is not a cheat on.
+    old.cheats.clear();
+    old.cheat_codes = {{"SAXT-DTWA", true}};
+    CHECK(!old.any_cheat_on());
+    std::remove(path.c_str());
 }

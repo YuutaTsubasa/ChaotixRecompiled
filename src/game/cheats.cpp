@@ -59,6 +59,99 @@ bool parse_codes(const std::string& text, std::vector<Write>& out) {
     return true;
 }
 
+namespace {
+
+bool is_separator(char c) { return std::isspace(uint8_t(c)) || c == '+' || c == ','; }
+
+std::string upper_trimmed(const std::string& text) {
+    size_t a = 0, b = text.size();
+    while (a < b && std::isspace(uint8_t(text[a]))) ++a;
+    while (b > a && std::isspace(uint8_t(text[b - 1]))) --b;
+    std::string out = text.substr(a, b - a);
+    for (char& c : out) c = char(std::toupper(uint8_t(c)));
+    return out;
+}
+
+// The parts of an entry: what lies between the separators.
+std::vector<std::string> parts_of(const std::string& text) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : text) {
+        if (is_separator(c)) {
+            if (!cur.empty()) parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur += char(std::toupper(uint8_t(c)));
+        }
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    return parts;
+}
+
+size_t hex_digits(const std::string& s) {
+    size_t n = 0;
+    while (n < s.size() && std::isxdigit(uint8_t(s[n]))) ++n;
+    return n;
+}
+
+// "SAXT-DTWA", "SAXTDTWA": the Game Genie's own alphabet, eight letters,
+// as the Mega Drive's codes are written.
+bool looks_like_game_genie(const std::string& text) {
+    static const std::string kAlphabet = "ABCDEFGHJKLMNPRSTVWXYZ0123456789";
+    std::string letters;
+    for (char c : text) {
+        if (c == '-' || std::isspace(uint8_t(c))) continue;
+        letters += char(std::toupper(uint8_t(c)));
+    }
+    if (letters.size() != 8) return false;
+    for (char c : letters)
+        if (kAlphabet.find(c) == std::string::npos) return false;
+    return text.find(':') == std::string::npos;
+}
+
+} // namespace
+
+std::string why_not_a_code(const std::string& text) {
+    const std::vector<std::string> parts = parts_of(text);
+    if (parts.empty()) return "type a code, as FFE009:63";
+    if (looks_like_game_genie(text) || (text.find('-') != std::string::npos && text.find(':') == std::string::npos))
+        return "a Game Genie code: those patch the ROM's instructions, which the recompiled game does not read";
+    for (const std::string& p : parts) {
+        const size_t colon = p.find(':');
+        if (colon == std::string::npos) return "ADDRESS:VALUE, as FFE009:63";
+        const std::string addr = p.substr(0, colon), value = p.substr(colon + 1);
+        if (hex_digits(addr) != addr.size() || hex_digits(value) != value.size())
+            return "only 0-9 and A-F, as FFE009:63";
+        if (addr.size() != 6) return "the address is six hex digits, as FFE009";
+        if (addr.compare(0, 2, "FF") != 0) return "only work RAM: addresses FF0000-FFFFFF";
+        if (value.size() != 2 && value.size() != 4) return "the value is a byte or a word: 2 or 4 hex digits";
+    }
+    std::vector<Write> w;
+    if (!parse_codes(text, w)) return "not an Action Replay code, as FFE009:63";
+    return {};
+}
+
+std::string normalize_code(const std::string& text) {
+    if (!why_not_a_code(text).empty()) return upper_trimmed(text);
+    std::string out;
+    for (const std::string& p : parts_of(text)) out += (out.empty() ? "" : "+") + p;
+    return out;
+}
+
+std::vector<std::string> split_code_list(const std::string& line) {
+    std::vector<std::string> out;
+    size_t st = 0;
+    for (;;) {
+        const size_t comma = line.find(',', st);
+        const size_t len = comma == std::string::npos ? std::string::npos : comma - st;
+        const std::string one = normalize_code(line.substr(st, len));
+        if (!one.empty()) out.push_back(one);
+        if (comma == std::string::npos) break;
+        st = comma + 1;
+    }
+    return out;
+}
+
 void apply(Machine& m, const std::vector<Write>& writes) {
     for (const Write& w : writes) {
         if (w.at_least) m.wram[w.addr] = std::max(m.wram[w.addr], w.value);

@@ -253,7 +253,7 @@ private:
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
                       Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
-                      SaveData, Tour, TourSlot, TourRoute };
+                      SaveData, Tour, TourSlot, TourRoute, Codes };
 
     struct Item {
         std::string label;
@@ -288,6 +288,12 @@ private:
     void build_extras();
     static Page parent_of(Page p);
     void build_cheats();
+    // Issue #181: CHEATS > CODES, the player's Action Replay codes: add one
+    // (typed), switch each on or off, delete one.
+    void build_codes();
+    // What ADD A CODE does with the text typed: adds it, or says why not.
+    void add_typed_code();
+    void delete_code(size_t index);
     void build_lobby();
     void build_tether();
     void build_save_data();
@@ -477,6 +483,12 @@ private:
     size_t edit_max_ = 0;
     std::function<void()> edit_done_;
     std::string port_text_;  // the PORT row's text while it is typed
+    // CODES (issue #181): the code being typed (kept when it is not a code,
+    // to be put right), why it was not added (empty: nothing to say), and
+    // the code DELETE is asking a second time about.
+    std::string code_draft_;
+    std::string code_error_;
+    int confirm_code_ = -1;
 };
 
 } // namespace chaotix
