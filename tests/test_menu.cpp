@@ -3184,6 +3184,8 @@ TEST(menu, cheat_codes_are_kept_in_the_config_and_old_files_load) {
     old.cheat_codes = {{"SAXT-DTWA", true}};
     CHECK(!old.any_cheat_on());
     std::remove(path.c_str());
+}
+
 TEST(menu, retroachievements_is_off_until_asked_and_the_password_is_not_kept) {
     // Issue #167: OPTIONS > EXTRAS > RETROACHIEVEMENTS. Off by default, and
     // only offered where the build has it.
