@@ -4,6 +4,8 @@ Requested in issue #167. This page is in two parts: what RetroAchievements
 (RA) allows a recompilation to do, with the sources, and how this program
 does it.
 
+
+![OPTIONS > EXTRAS > RETROACHIEVEMENTS, logged in, paused while a cheat is on](images/issue-167-retroachievements.png)
 ## 1. The rules
 
 ### 1.1 The announcement (2026-12-06)
