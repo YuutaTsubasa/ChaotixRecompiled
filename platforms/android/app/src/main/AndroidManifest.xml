@@ -9,6 +9,9 @@
     <!-- Netplay (issue #46, docs/NETPLAY.md): UDP to the other player; and the
          new version notice (issue #90): one HTTPS request to GitHub at start. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- RUMBLE (issue #194, docs/RUMBLE.md): the phone vibrates when no
+         controller plays; granted at install, no prompt. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <application

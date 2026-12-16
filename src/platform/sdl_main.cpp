@@ -21,6 +21,7 @@
 #include "frontend/zone_tour.h"
 #include "frontend/input_display.h"
 #include "frontend/livesplit.h"
+#include "frontend/rumble.h"
 #include "frontend/speedrun.h"
 #include "frontend/debug_overlay.h"
 #include "frontend/fps_counter.h"
@@ -209,6 +210,15 @@ struct App {
     ui::Ui ui;
     bool achievements_on = false;
     bool achievements_paused = false;  // frames are going by that the tracker does not see
+    // Controller rumble (issue #194, frontend/rumble.h): what the game's RAM
+    // says happened, once a pass; whether the window has the focus (no
+    // rumble without it); whether a pulse may still be going, to be stopped;
+    // and, on Android, the phone's own vibrator for a player without a pad.
+    rumble::Detector rumble;
+    bool focused = true;
+    bool rumbling = false;
+    SDL_Haptic* phone_haptic = nullptr;
+    bool phone_haptic_tried = false;
     Menu menu;
     // Pictures of the game's zones behind the menu (issue #8), made on a
     // machine of their own and cached in the user data folder.
@@ -975,6 +985,7 @@ void after_time_jump(App& app) {
     app.m->audio_out.clear();
     if (app.audio) SDL_ClearAudioStream(app.audio);
     app.achievements.forget_previous();
+    app.rumble.reset();
     if (app.ra) app.ra->time_jump();
 }
 
@@ -1036,6 +1047,7 @@ void rewind_step(App& app) {
     auto it = app.rewind_music.find(app.m->frame_count);
     if (it != app.rewind_music.end()) app.music.load_position(it->second);
     app.achievements.forget_previous();
+    app.rumble.reset();
     if (app.ra) app.ra->time_jump();
     app.m->input.pad[0] = app.m->input.pad[1] = 0;
     app.m->run_frame();
@@ -1619,6 +1631,7 @@ void netplay_finish(App& app) {
     // Achievements did not follow the session: they start again from here
     // rather than count what happened in it as one frame's change.
     app.achievements.forget_previous();
+    app.rumble.reset();
     // An autotest with a session ends with it (and takes its picture then).
     if (app.autotest_frames && n.session.phase() == net::Session::Phase::Ended)
         app.autotest_frames = std::min(app.autotest_frames, app.m->frame_count + app.held_frames);
@@ -1722,6 +1735,95 @@ std::string ra_pause_reason(const App& app) {
     s.zone_tour = app.tour.running;
     s.netplay = app.net.on;
     return retro::pause_reason(s);
+}
+
+// The pads that drive a player, by device_buttons' rule: the one chosen, or
+// with "auto" every pad the other player has not claimed.
+std::vector<SDL_Gamepad*> player_pads(const App& app, int player) {
+    std::vector<SDL_Gamepad*> out;
+    const std::string& dev = app.cfg.device[player];
+    const std::string& other = app.cfg.device[1 - player];
+    if (dev.rfind("pad", 0) == 0) {
+        const size_t i = size_t(std::atoi(dev.c_str() + 3)) - 1;
+        if (i < app.pads.size()) out.push_back(app.pads[i]);
+    } else if (dev == "auto") {
+        for (size_t i = 0; i < app.pads.size(); ++i)
+            if (other != "pad" + std::to_string(i + 1)) out.push_back(app.pads[i]);
+    }
+    return out;
+}
+
+// The phone's own vibrator (Android: SDL lists it as a haptic device of its
+// own, "VIBRATOR_SERVICE"), opened the first time it is wanted. Nowhere else:
+// a computer's haptic devices are its pads, which SDL_RumbleGamepad drives.
+SDL_Haptic* phone_haptic(App& app) {
+#ifdef SDL_PLATFORM_ANDROID
+    if (app.phone_haptic_tried) return app.phone_haptic;
+    app.phone_haptic_tried = true;
+    if (!SDL_InitSubSystem(SDL_INIT_HAPTIC)) {
+        LOGW("rumble", "no haptics: %s", SDL_GetError());
+        return nullptr;
+    }
+    int count = 0;
+    SDL_HapticID* ids = SDL_GetHaptics(&count);
+    for (int i = 0; ids && i < count && !app.phone_haptic; ++i) {
+        const char* name = SDL_GetHapticNameForID(ids[i]);
+        if (!name || std::strcmp(name, "VIBRATOR_SERVICE") != 0) continue;
+        SDL_Haptic* h = SDL_OpenHaptic(ids[i]);
+        if (h && SDL_InitHapticRumble(h)) app.phone_haptic = h;
+        else if (h) SDL_CloseHaptic(h);
+    }
+    SDL_free(ids);
+    LOGI("rumble", "phone vibrator %s", app.phone_haptic ? "found" : "not found");
+    return app.phone_haptic;
+#else
+    (void)app;
+    return nullptr;
+#endif
+}
+
+void stop_rumble(App& app) {
+    if (!app.rumbling) return;
+    app.rumbling = false;
+    for (SDL_Gamepad* g : app.pads) SDL_RumbleGamepad(g, 0, 0, 0);
+    if (app.phone_haptic) SDL_StopHapticRumble(app.phone_haptic);
+}
+
+// Controller rumble (issue #194), once a pass after the frames: what the
+// game's RAM says happened, felt on the pads of the player it happened to.
+// Only reads the machine. Not with the menu open, the music player, rewind,
+// the window in the background, or RUMBLE OFF; the detector itself leaves out
+// the demo, the game's pause and everything but play. An autotest only logs
+// what it would do, so tests never shake a controller someone has plugged in.
+void follow_rumble(App& app, int frames_run) {
+    if (!frames_run) return;  // nothing new to see
+    const rumble::Level level = rumble::Level(std::clamp(app.cfg.rumble, 0, rumble::kLevelCount - 1));
+    if (level == rumble::Level::Off || !app.focused || app.menu.open() || app.jukebox_open || app.rewinding) {
+        app.rumble.reset();
+        stop_rumble(app);
+        return;
+    }
+    const std::vector<rumble::Hit> hits = app.rumble.update(*app.m);
+    if (hits.empty()) return;
+    const int local = app.net.on ? app.net.session.local_player() : -1;
+    const std::array<rumble::Pulse, 2> felt = rumble::route(hits, level, app.rumble.two_players(), local);
+    for (int player = 0; player < 2; ++player) {
+        const rumble::Pulse& p = felt[size_t(player)];
+        if (p.none()) continue;
+        if (app.autotest_frames) {
+            LOGI("rumble", "frame %llu: player %d low %04X high %04X %u ms (autotest: not sent)",
+                 (unsigned long long)app.m->frame_count, player + 1, unsigned(p.low), unsigned(p.high), unsigned(p.ms));
+            continue;
+        }
+        const std::vector<SDL_Gamepad*> pads = player_pads(app, player);
+        for (SDL_Gamepad* g : pads) SDL_RumbleGamepad(g, p.low, p.high, p.ms);
+        app.rumbling = true;
+        // Player 1 on a phone's touch screen: the phone itself, as hard as
+        // the stronger motor would have been.
+        if (pads.empty() && player == 0)
+            if (SDL_Haptic* h = phone_haptic(app))
+                SDL_PlayHapticRumble(h, float(std::max(p.low, p.high)) / 65535.0f, p.ms);
+    }
 }
 
 // Each pass round the main loop: the answers that came, the account to keep
@@ -3679,9 +3781,16 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WILL_ENTER_BACKGROUND:
             case SDL_EVENT_DID_ENTER_BACKGROUND: case SDL_EVENT_TERMINATING:
+                // No rumble for a game the player is not looking at (#194).
+                app.focused = false;
+                stop_rumble(app);
                 save_now(app);
                 break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                app.focused = true;
+                break;
             case SDL_EVENT_DID_ENTER_FOREGROUND:
+                app.focused = true;
                 // Back from the system's storage access page, perhaps.
                 if (!app.autotest_frames || !app.mods_dir.empty()) load_mods(app);
                 break;
@@ -3940,6 +4049,7 @@ int main(int argc, char** argv) {
             ++steps;
         }
         ra_update(app, steps);
+        follow_rumble(app, steps);
         if (!autotest) accumulator = plan.reset_accumulator ? 0 : accumulator - plan.ticks * frame_ticks;
         else if (app.fast_forward) accumulator = 0;
         if (app.m->vdp.tiles != app.tiles) app.m->vdp.tiles = app.tiles;
@@ -4204,6 +4314,8 @@ int main(int argc, char** argv) {
     }
     if (!app.record_path.empty()) write_recording(app, app.record_path);
     if (app.audio) SDL_DestroyAudioStream(app.audio);
+    stop_rumble(app);
+    if (app.phone_haptic) SDL_CloseHaptic(app.phone_haptic);
     for (SDL_Gamepad* g : app.pads) SDL_CloseGamepad(g);
     // The picture worker is stopped and its textures freed while the
     // renderer they belong to still exists.

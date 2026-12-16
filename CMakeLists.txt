@@ -100,6 +100,7 @@ add_library(chaotix_runtime STATIC
     src/frontend/portrait.cpp
     src/frontend/ghost.cpp
     src/frontend/save_transfer.cpp
+    src/frontend/rumble.cpp
     src/input/input.cpp
     src/input/menu_chord.cpp
     src/input/touch_controls.cpp

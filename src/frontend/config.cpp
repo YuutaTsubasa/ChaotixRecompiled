@@ -2,6 +2,7 @@
 #include "frontend/backdrop.h"
 #include "game/cheats.h"
 #include "frontend/ghost.h"
+#include "frontend/rumble.h"
 #include "frontend/speedrun.h"
 #include "runtime/lobby.h"
 #include "runtime/tether.h"
@@ -190,6 +191,7 @@ bool Config::load(const std::string& path) {
             if (k == "TouchControls") touch = v == "On" ? TouchMode::On : v == "Off" ? TouchMode::Off : TouchMode::Auto;
             else if (k == "SixButtonPad") six_button = parse_bool(v, six_button);
             else if (k == "TouchStick") touch_stick = parse_bool(v, touch_stick);
+            else if (k == "Rumble") rumble = int(rumble::parse_level(v.c_str()));
             else if (k == "TouchLayout") touch_sonic_cd = v == "SonicCD";
             else if (k == "TouchOpacity") touch_opacity = std::clamp(std::atoi(v.c_str()), 0, 100);
             else if (k == "TouchPressedOpacity") touch_pressed_opacity = std::clamp(std::atoi(v.c_str()), 0, 100);
@@ -366,6 +368,9 @@ bool Config::save(const std::string& path) const {
                  mod_packs::join_list(std::vector<std::string>(mod_order.builtin_on.begin(), mod_order.builtin_on.end())).c_str());
     std::fprintf(f, "[Input]\n# Auto | On | Off\nTouchControls = %s\n", touch == TouchMode::On ? "On" : touch == TouchMode::Off ? "Off" : "Auto");
     std::fprintf(f, "SixButtonPad = %s\n", six_button ? "true" : "false");
+    std::fprintf(f, "# Controller rumble when an enemy is defeated, you are hurt or lose rings, or the ring\n");
+    std::fprintf(f, "# tether is pulled hard (not in the original game): Off | Light | Strong\n");
+    std::fprintf(f, "Rumble = %s\n", rumble::level_name(rumble::Level(std::clamp(rumble, 0, rumble::kLevelCount - 1))));
     std::fprintf(f, "# The touch directions as a joystick instead of a d-pad\nTouchStick = %s\n", touch_stick ? "true" : "false");
     std::fprintf(f, "# Classic (every button) | SonicCD (one big jump button, as in Sonic CD's mobile version)\nTouchLayout = %s\n",
                  touch_sonic_cd ? "SonicCD" : "Classic");

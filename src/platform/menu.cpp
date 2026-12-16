@@ -18,6 +18,7 @@
 #include "input/menu_chord.h"
 #include "frontend/ghost.h"
 #include "frontend/level_select.h"
+#include "frontend/rumble.h"
 #include "frontend/speedrun.h"
 #include "game/achievements.h"
 #include "game/cheats.h"
@@ -1220,6 +1221,11 @@ void Menu::build_input() {
     items_.push_back({"6-BUTTON PAD",
                       [c] { return on_off(c->six_button); },
                       [c](int s) { if (s) c->six_button = !c->six_button; }});
+    // Issue #194: not in the original game, so OFF to begin with.
+    items_.push_back({"RUMBLE",
+                      [c] { return std::string(rumble::kLevelNames[std::clamp(c->rumble, 0, rumble::kLevelCount - 1)]); },
+                      [c](int s) { if (s) cycle(c->rumble, rumble::kLevelCount, s); },
+                      "hits, rings lost, enemies and the ring tether"});
     items_.push_back({"BACK", {}, [this](int) { set_page(Page::Options); }});
 }
 

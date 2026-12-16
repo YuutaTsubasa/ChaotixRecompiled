@@ -17,6 +17,7 @@ add_executable(chaotix_tests
     test_zone_tour.cpp
     test_lobby.cpp
     test_tether.cpp
+    test_rumble.cpp
     test_title_hold.cpp
     test_music_mods.cpp
     test_sample_mods.cpp
@@ -1749,6 +1750,74 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         set_tests_properties(tether_${_st}_${_pa}_plays_6000_frames PROPERTIES TIMEOUT 900
             PASS_REGULAR_EXPRESSION "peek 6000 DFDE 0018\npeek 6000 DFF2 00000001\n.*lockstep: 6000 frames bit-identical")
     endforeach()
+
+    # Controller rumble (issue #194, frontend/rumble.h, docs/RUMBLE.md).
+    # --rumble-log prints what the front end would rumble for. The recorded
+    # run defeats three enemies in BOTANIC BASE 1 (the score goes up by 100
+    # each time); then, standing still with 40 rings in the next level, the
+    # characters are hit by an enemy and lose all 40, and later 6 more: a hit
+    # and its rings on the same frame, each felt once. Lockstep holds.
+    add_test(NAME rumble_enemies_hits_and_rings_of_a_recorded_run
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 8600 --lockstep --rumble-log
+                --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
+    set_tests_properties(rumble_enemies_hits_and_rings_of_a_recorded_run PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION
+        "rumble 2257 enemy both 1 low 2400 high 6000 ms 90\nrumble 2656 enemy both 1 [^\n]*\nrumble 2773 enemy both 1 [^\n]*\n.*rumble 7780 hurt player 1 low 7000 high 5000 ms 220\nrumble 7780 rings player 40 [^\n]*\n.*rumble 8504 hurt player 1 [^\n]*\nrumble 8504 rings player 6 [^\n]*\n.*rumble: 7 pulse\\(s\\) at Light\n.*lockstep: 8600 frames bit-identical")
+    # STRONG asks for more of the same; OFF for nothing, though the events
+    # are still seen.
+    add_test(NAME rumble_strong_and_off
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2800 --rumble-log --rumble strong
+                --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
+    set_tests_properties(rumble_strong_and_off PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 2257 enemy both 1 low 3F00 high A800 ms 112\n.*rumble: 3 pulse\\(s\\) at Strong")
+    add_test(NAME rumble_off_asks_for_nothing
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2800 --rumble-log --rumble off
+                --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
+    set_tests_properties(rumble_off_asks_for_nothing PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 2257 enemy both 1 low 0000 high 0000 ms 0\n.*rumble: 0 pulse\\(s\\) at Off")
+    # Two players: the partner, player 2's, is hit (random play on pad 1).
+    add_test(NAME rumble_the_partners_hit_is_player_twos
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1700 --lockstep --rumble-log
+                --stage 300:0:1:0:2:7:1 --fuzz 2:700:6000)
+    set_tests_properties(rumble_the_partners_hit_is_player_twos PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1659 hurt partner 1 [^\n]*\n.*lockstep: 1700 frames bit-identical")
+    # The ring tether: random play in BOTANIC BASE 1 pulls it hard and then
+    # past its limit, three frames in a row (FFFCE2 0xD9, 0x100, -1): felt
+    # rising, band by band. A moment later it is pulled again, to band 2.
+    add_test(NAME rumble_the_tether_pulled_hard
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1900 --lockstep --rumble-log
+                --stage 300:0:1:0:2:7:0 --fuzz 7:700:6000)
+    set_tests_properties(rumble_the_tether_pulled_hard PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION
+        "rumble 1824 tether both 1 low 1600 high 0000 ms 50\nrumble 1825 tether both 2 low 2400 high 1000 ms 70\nrumble 1826 tether both 3 low 4000 high 2800 ms 110\nrumble 1853 tether both 1 [^\n]*\nrumble 1854 tether both 2 [^\n]*\n.*rumble: 5 pulse\\(s\\)")
+    # The attract demo pulls the tether hard too (FFFCE2 0x100 at frame
+    # 7782), and none of it is felt: the demo plays itself.
+    add_test(NAME rumble_nothing_in_the_attract_demo
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 11000 --rumble-log --peek-every 7782:FCE2:2)
+    set_tests_properties(rumble_nothing_in_the_attract_demo PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 7782 FCE2 0100\n.*rumble: 0 pulse\\(s\\)" FAIL_REGULAR_EXPRESSION "rumble [0-9]+ ")
+    # Paused (Start at frame 1000, again at 1100; the sound driver's pause
+    # flag is up in between), a score that goes up is not felt, during the
+    # pause or after it. The same score unpaused is felt as an enemy.
+    set(RUMBLE_PAUSE --frames 1200 --rumble-log --stage 300:0:1:0:2:7:0 --press 880:right:400 --poke 1050:E00D:64)
+    add_test(NAME rumble_a_score_unpaused_is_felt
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" ${RUMBLE_PAUSE})
+    set_tests_properties(rumble_a_score_unpaused_is_felt PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1051 enemy both 1 [^\n]*\n.*rumble: 1 pulse")
+    add_test(NAME rumble_nothing_while_paused
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" ${RUMBLE_PAUSE} --press 1000:start --press 1100:start
+                --peek-z80-every 1050:1C10:1)
+    set_tests_properties(rumble_nothing_while_paused PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek-z80 1050 1C10 02\n.*rumble: 0 pulse\\(s\\)" FAIL_REGULAR_EXPRESSION "rumble [0-9]+ ")
+    # Rumble only reads the machine: with it on (STRONG), random play gives
+    # exactly the frames it gave before rumble existed (the golden hashes of
+    # tether_off_leaves_botanic_base_as_it_was).
+    add_test(NAME rumble_on_leaves_the_game_as_it_was
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 6000 --stage 300:0:1:0:2:7:0 --fuzz 43:700:6000
+                --rumble-log --rumble strong
+                --expect-hashes ${CMAKE_CURRENT_SOURCE_DIR}/golden/tether_off_bb1_fuzz_every50.txt)
+    set_tests_properties(rumble_on_leaves_the_game_as_it_was PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1450 enemy both 1 .*matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
 
     # Speedrun tools (issue #47, frontend/speedrun.h, docs/SPEEDRUN.md).
     # The recorded run finishes BOTANIC BASE 1 at the goal: the goal flag

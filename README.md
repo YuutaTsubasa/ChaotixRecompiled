@@ -389,6 +389,30 @@ opens the menu -- RESUME, OPTIONS, BACK TO TITLE and the rest -- as Escape
 does (issue #72); a phone's back button or gesture does the same, and steps
 back out of it. The unlock counter in the other top corner opens AWARDS.
 
+### Rumble
+
+OPTIONS > INPUT > RUMBLE (OFF by default; `Rumble = Off | Light | Strong` in
+`[Input]`) makes the controller rumble, which the original game never does
+(issue #194):
+
+- a short knock when an enemy is defeated, a long heavy one for a boss;
+- a hard jolt when you are hit (enemies, spikes, anything that hurts), and a
+  longer rattle on top when it costs you rings -- the more rings, the longer;
+- a light tug when the ring tether is pulled hard, stronger the further it
+  stretches, and strongest when it gives way and yanks one of you back.
+  Walking with your partner a little behind is not felt, and a ring held taut
+  is felt once, not all the time.
+
+STRONG is the same, stronger and a little longer. With two players each
+controller feels its own character's hits, and both feel enemies and the
+tether; in netplay only your own controller, for your own character. Nothing
+rumbles in the attract demo, while the game is paused, in the menus, during
+rewind, or when the window is in the background. On Android with no
+controller the phone itself vibrates; on iPhone and iPad only controllers
+rumble. Rumble only reads the game's memory, so the game, its saves,
+recordings and netplay are exactly the same with it on or off. See
+[docs/RUMBLE.md](docs/RUMBLE.md) for how each event is found.
+
 ## Achievements
 
 A small local achievement system in the spirit of RetroAchievements: the
@@ -721,6 +745,9 @@ open your game is held, untouched, and it carries on when you leave. See
   (`sound FRAME ID`), `--sound FRAME:ID` asks for a sound effect before that
   frame, and `--peek-z80-every N:ADDR:BYTES` prints Z80 RAM as `--peek-every`
   prints 68K work RAM (docs/CHAOS_FORMS.md).
+- `chaotix_headless --rumble-log` prints what RUMBLE would be felt for
+  (`rumble FRAME EVENT WHO AMOUNT low .. high .. ms ..`), at `--rumble
+  off|light|strong` (LIGHT to begin with; docs/RUMBLE.md).
 - `chaotix_headless --save-state FRAME:FILE` writes a save state after that
   frame and `--load-state FILE` starts from one (the run then goes on to
   `--frames`); `--state-hash-every N` prints a fingerprint of the whole
@@ -879,9 +906,11 @@ people below. Thank you all: every report here led to a fix or a feature.
   one straight route ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
 - **[RGXsupersonic](https://github.com/RGXsupersonic)**: SELECT and SELECT + START as the
   menu button, for handhelds that keep Guide for themselves
-  ([#166](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/166)), and
+  ([#166](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/166)),
   RetroAchievements in casual mode
-  ([#167](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/167)).
+  ([#167](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/167)), and
+  controller rumble
+  ([#194](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/194)).
 - **[mechasalesman](https://github.com/mechasalesman)**: ZONE TOUR alone (the partner
   lent where the game needs two) and three levels per zone
   ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
