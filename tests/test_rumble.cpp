@@ -334,6 +334,34 @@ TEST(rumble, each_player_feels_their_own) {
     CHECK_EQ(r[0].ms, std::max(a.ms, b.ms));
 }
 
+TEST(rumble, the_device_vibrator_only_when_no_pad_of_player_1_took_it) {
+    // Issue #194: the AYN Thor's built-in controls are a pad with no motors of
+    // its own (SDL refuses to rumble it), so on Android player 1's pulse goes
+    // to the device's vibrator, as with a phone's touch screen and no pad.
+    CHECK(rumble::use_device_vibrator(0, 0, true));
+    // A pad with motors (the Thor with an Xbox pad as well): the pad's alone.
+    CHECK(!rumble::use_device_vibrator(0, 1, true));
+    CHECK(!rumble::use_device_vibrator(0, 2, true));
+    // Player 2's pads are theirs; the device is player 1's.
+    CHECK(!rumble::use_device_vibrator(1, 0, true));
+    // A computer: only pads, as before, motors or not.
+    CHECK(!rumble::use_device_vibrator(0, 0, false));
+    CHECK(!rumble::use_device_vibrator(0, 1, false));
+    CHECK(!rumble::use_device_vibrator(1, 0, false));
+}
+
+TEST(rumble, the_menu_sample_is_a_hit_and_nothing_when_off) {
+    CHECK(rumble::sample(rumble::Level::Off).none());
+    const rumble::Pulse light = rumble::sample(rumble::Level::Light), strong = rumble::sample(rumble::Level::Strong);
+    CHECK(!light.none());
+    CHECK(strong.low > light.low);
+    CHECK(strong.ms > light.ms);
+    const rumble::Pulse hurt = rumble::pulse({Event::Hurt, Who::Player, 1}, rumble::Level::Light);
+    CHECK_EQ(light.low, hurt.low);
+    CHECK_EQ(light.high, hurt.high);
+    CHECK_EQ(light.ms, hurt.ms);
+}
+
 TEST(rumble, setting_names) {
     CHECK(rumble::parse_level("Light") == rumble::Level::Light);
     CHECK(rumble::parse_level("STRONG") == rumble::Level::Strong);

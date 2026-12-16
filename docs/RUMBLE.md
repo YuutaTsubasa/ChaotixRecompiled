@@ -119,14 +119,36 @@ number, or with AUTO every pad the other player has not claimed).
   detector looks at the game after each pass of the session, which may still
   be a prediction; a wrong guess may at worst be felt.
 
-On Android, a player 1 with no pad gets the phone's own vibrator: SDL lists it
-as a haptic device of its own (`VIBRATOR_SERVICE`, in SDL's
-`SDLControllerManager.java`), opened the first time it is wanted and driven
-with `SDL_PlayHapticRumble` at the stronger motor's strength (a one-shot
-`VibrationEffect` of that amplitude); the app asks for the
-`VIBRATE` permission, which is granted at install. iOS has no such device in
-SDL (only controllers' own haptics), so on an iPhone or iPad only controllers
-rumble.
+On Android, player 1's pulses go to the device's own vibrator when none of
+their pads took them: a phone played on the touch screen (no pad at all), and
+a handheld whose built-in controls are a pad without motors of its own. The
+AYN Thor is one (issue #194, reported on 0.17.1, where nothing vibrated):
+Android lists its controls as an "Xbox Wireless Controller" (vendor 0x2020,
+product 0x0112) with no vibrator (`dumpsys input` gives it no `VIBRATOR`
+class, so SDL's `InputDevice.getVibratorManager()` has no ids), SDL reports no
+rumble for it (`SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` false; `SDL_RumbleGamepad`
+fails as unsupported), and the handheld's one motor is the device's vibrator
+(`dumpsys vibrator_manager`, vibrator 0 with amplitude control). 0.17.1 only
+used the vibrator with no pad at all, so the Thor felt nothing.
+
+A pad counts as taking a pulse when SDL says it has motors and
+`SDL_RumbleGamepad` accepts it. A pad with motors keeps its pulses to itself
+(a Thor with an Xbox pad plugged in rumbles the Xbox pad, not the handheld),
+and player 2 never gets the device's vibrator, which is player 1's
+(`rumble::use_device_vibrator`). The vibrator is SDL's haptic device of its
+own (`VIBRATOR_SERVICE`, in SDL's `SDLControllerManager.java`), opened the
+first time it is wanted and driven with `SDL_PlayHapticRumble` at the stronger
+motor's strength (a one-shot `VibrationEffect` of that amplitude); the app asks
+for the `VIBRATE` permission, which is granted at install. Where a player's
+pulses go is logged when it changes (`[rumble] player 1: pad "Xbox Wireless
+Controller" has no motors, device vibrator`; on Android in `adb logcat`). iOS has
+no such device in SDL (only controllers' own haptics), so on an iPhone or iPad
+only controllers rumble. A computer's pads are only ever rumbled through
+`SDL_RumbleGamepad`, as before.
+
+Picking LIGHT or STRONG in the menu sends one sample pulse (a hit's) the same
+way, so the strength can be felt and a controller that cannot rumble is found
+out there and then; OFF sends nothing.
 
 An autotest of the app (`--autotest`) never sends a pulse: it logs what it
 would send (`[rumble] frame N: player P low .. high .. N ms (autotest: not
@@ -144,9 +166,12 @@ setting.
   special stages, on a new scene, or after `reset`; the results tally is not
   an enemy, CALL's rings are not lost, a new partner is not hurt; the tether's
   bands and cooldown; OFF asks for nothing and STRONG for more; which
-  player's pads feel what, netplay included.
+  player's pads feel what, netplay included; the device's vibrator only for
+  player 1 on Android when none of their pads took the pulse; the menu's
+  sample.
 - `tests/test_menu.cpp`: the RUMBLE row cycles OFF, LIGHT, STRONG; the setting
-  is kept, and a file without it, or with a value it does not know, is OFF.
+  is kept, and a file without it, or with a value it does not know, is OFF;
+  LIGHT and STRONG picked send a sample, OFF none.
 - ROM tests (`rumble_*` in `tests/CMakeLists.txt`): the recorded run's three
   enemies, two hits and their 40 and 6 rings at the frames above, lockstep
   bit-identical; STRONG and OFF; the partner's hit felt by player 2 in a

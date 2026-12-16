@@ -3,8 +3,10 @@
 // the main loop (a frame at the normal speed) the front end shows the Detector
 // the game's work RAM, the Detector says what happened since it last looked,
 // and the front end turns that into
-// SDL_RumbleGamepad calls on the pads of the player it happened to (or, on an
-// Android phone with no pad, the phone's own vibrator). Nothing is written
+// SDL_RumbleGamepad calls on the pads of the player it happened to (or, on
+// Android, when none of player 1's pads has motors -- a phone with no pad, a
+// handheld such as the AYN Thor whose built-in controls are a pad without
+// any -- the device's own vibrator; use_device_vibrator). Nothing is written
 // anywhere: the game, its timing, saves, netplay and lockstep are the same
 // with rumble on or off. See docs/RUMBLE.md for how each event was found.
 //
@@ -92,6 +94,22 @@ Pulse combine(const Pulse& a, const Pulse& b);
 // that joined; -1 outside it) a machine only rumbles its own pads, which
 // drive its player 1: it feels its own character's hits and the shared ones.
 std::array<Pulse, 2> route(const std::vector<Hit>& hits, Level level, bool two_players, int netplay_local = -1);
+
+// What a setting feels like when it is picked in the menu: a hit's pulse,
+// so LIGHT and STRONG can be told apart; nothing when OFF.
+Pulse sample(Level level);
+
+// Which motors feel a player's pulse. `pads_rumbled` is how many of the
+// player's pads took it: pads SDL says have motors
+// (SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN) and SDL_RumbleGamepad accepted.
+// `device_vibrator` is whether the device has a vibrator of its own to fall
+// back on (Android). Player 1 gets the device's vibrator when none of their
+// pads took the pulse: a phone's touch screen (no pad at all), and a handheld
+// whose built-in controls are a pad without motors of its own, as the AYN
+// Thor's are (issue #194: Android lists them as a gamepad with no vibrator,
+// while the handheld's one motor is the device's). A pad with motors keeps
+// the pulse to itself. Player 2 never gets the device: it is player 1's.
+bool use_device_vibrator(int player, int pads_rumbled, bool device_vibrator);
 
 // Work RAM (offsets in FF0000-FFFFFF) and the rest the detector reads.
 inline constexpr uint32_t kMode = 0xDFDE, kZone = 0xDFF2, kLevel = 0xDFF4;
