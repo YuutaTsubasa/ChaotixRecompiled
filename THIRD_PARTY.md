@@ -48,6 +48,24 @@ The OFL permits redistribution, bundled or embedded, as long as the licence
 travels with it and the font is not sold on its own. All three files are the
 unmodified released ones.
 
+### rcheevos (RetroAchievements' client library)
+
+- Files: `third_party/rcheevos/` (`include/`, `src/`, `README.md`,
+  `CHANGELOG.md`), release
+  [v12.5.0](https://github.com/RetroAchievements/rcheevos/releases/tag/v12.5.0)
+  (commit `1433173220a7eaede6a9ed7a18e94117be1821e0`), unmodified
+- Copyright (c) 2018 RetroAchievements.org
+- Licence: MIT — the full text is in
+  [`third_party/rcheevos/LICENSE`](third_party/rcheevos/LICENSE)
+
+rcheevos runs RetroAchievements' achievement sets against the game's memory
+and speaks to RA's server for the program (issue #167,
+[docs/RETROACHIEVEMENTS.md](docs/RETROACHIEVEMENTS.md)). It is compiled into
+the program (`cmake/ChaotixRcheevos.cmake`); `-DCHAOTIX_RETROACHIEVEMENTS=OFF`
+builds without it. The MIT licence asks that the copyright notice and the
+licence go with copies, which `third_party/rcheevos/LICENSE` does in the
+source; release packages should carry that file as well.
+
 ## Required, not included
 
 Fetched or installed separately; nothing from them is committed here.

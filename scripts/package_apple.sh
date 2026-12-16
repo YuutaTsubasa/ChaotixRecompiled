@@ -85,6 +85,7 @@ copy_licences() {
     cp "$SDL3_TTF_SOURCE_DIR/external/harfbuzz/COPYING" "$dir/HarfBuzz-COPYING.txt"
     cp "$SDL3_TTF_SOURCE_DIR/external/plutosvg/LICENSE" "$dir/plutosvg-LICENSE.txt"
     cp "$SDL3_TTF_SOURCE_DIR/external/plutovg/LICENSE" "$dir/plutovg-LICENSE.txt"
+    cp "$ROOT/third_party/rcheevos/LICENSE" "$dir/rcheevos-LICENSE.txt"
 }
 
 copy_documents() {
