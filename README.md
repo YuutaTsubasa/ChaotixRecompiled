@@ -879,7 +879,9 @@ people below. Thank you all: every report here led to a fix or a feature.
   one straight route ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
 - **[RGXsupersonic](https://github.com/RGXsupersonic)**: SELECT and SELECT + START as the
   menu button, for handhelds that keep Guide for themselves
-  ([#166](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/166)).
+  ([#166](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/166)), and
+  RetroAchievements in casual mode
+  ([#167](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/167)).
 - **[mechasalesman](https://github.com/mechasalesman)**: ZONE TOUR alone (the partner
   lent where the game needs two) and three levels per zone
   ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
