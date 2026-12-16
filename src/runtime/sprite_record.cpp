@@ -15,6 +15,11 @@ constexpr uint32_t kBankTable = 0x3614;   // SDRAM: 128 frame table pointers
 constexpr uint32_t kClipRect = 0x3834;    // SDRAM: int16 left, right; int32 top, bottom
 constexpr uint32_t kScaleLimits = 0x3840; // SDRAM: int16 min, max
 constexpr uint32_t kWarpSine = 0x3C48;    // SDRAM: 256 int16, the warped blitter's sine table
+// 68K work RAM: the player's and the partner's objects ($FFE034, $FFE036),
+// which the game keeps in its object slots (the player at $FFAD48 in a
+// level); anything else there is no object (start_glide.h).
+constexpr uint32_t kGlideObjects = 0xE034;
+constexpr uint32_t kGlideObjectsLo = 0x8000, kGlideObjectsHi = 0xE000;
 
 inline uint16_t be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
 inline uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
@@ -212,7 +217,18 @@ void SpriteRecorder::flipped(const Machine& m) {
     moves_on_ = false;
     if (glide_on_) {
         const SpriteList& shown = lists_[back ^ 1];
-        moves_on_ = glide_.picture(shown, moves_);
+        // The characters' objects (start_glide.h): their screen positions
+        // are still the ones the 68K put in this picture's commands, as the
+        // buffer goes on display before it builds the next list.
+        GlideAnchor anchors[2];
+        for (int who = 0; who < 2; ++who) {
+            const uint32_t obj = uint32_t(m.wram[kGlideObjects + 2 * who]) << 8 | m.wram[kGlideObjects + 2 * who + 1];
+            if (obj < kGlideObjectsLo || obj >= kGlideObjectsHi) continue;
+            anchors[who].seen = true;
+            anchors[who].x = int16_t(m.wram[obj + 0x14] << 8 | m.wram[obj + 0x15]);
+            anchors[who].y = int16_t(m.wram[obj + 0x16] << 8 | m.wram[obj + 0x17]);
+        }
+        moves_on_ = glide_.picture(shown, moves_, anchors);
         moves_key_ = shown.serial << 1 | uint64_t(back ^ 1);
     }
     update_layer();

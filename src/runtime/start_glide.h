@@ -29,6 +29,25 @@
 // WORLD ENTRANCE) starts at the size it was drawn and goes on falling to
 // its place: dropped to its own size at once, the ball Knuckles falls into
 // the island in at 0xB0 lost a third of its width in one picture.
+//
+// Other things wear a character's colours too (issue #5, 0.17.1): ISOLATED
+// ISLAND's projectors ($F4 the player's, $FC the partner's) each show a
+// hologram (object $F8, $89A756), the character's own graphic in its own
+// colour offset, unscaled and flickering, 28 px above the projector. With a
+// GROW monitor on, the player is drawn scaled (0x80) for 20 seconds; a
+// hologram coming into a picture became the player's "first draw", unscaled
+// and elsewhere -- a jump -- and the glide drew the giant player and the
+// hologram moving between the two, at 4:3 and widened alike (the original
+// game, and SMOOTH START off, show neither). So a jump also needs:
+//  - none of the character's draws near the screen still drawn scaled (the
+//    character itself is put down, not something else of its colour drawn
+//    beside it), and
+//  - where the game's object (GlideAnchor) was at the character's place in
+//    the picture before (within kAnchorSlack), that it moved with the place,
+//    within kAnchorSlack: a hologram is somewhere the object is not. Where
+//    the object was elsewhere it says nothing: the RAM can be a picture
+//    ahead of the one shown, and a lone character falling into WORLD
+//    ENTRANCE is drawn away from its object.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -43,16 +62,27 @@ struct SpriteMove {
     int32_t x = 0, y = 0, sx = 0x100, sy = 0x100;
 };
 
+// Where the game has a character as a picture goes on display: its object's
+// screen position (+$14, +$16 of the objects at $FFE034, the player's, and
+// $FFE036, the partner's), which the 68K put in that picture's draw commands.
+// Not seen: no object, and the jump is told from the draws alone.
+struct GlideAnchor {
+    bool seen = false;
+    int32_t x = 0, y = 0;
+};
+
 class StartGlide {
 public:
     static constexpr int kPictures = 16;  // about a quarter of a second
     static constexpr int kMinJump = 6;         // pixels
     static constexpr int kMinScaleJump = 0x10;  // 8.8
     static constexpr int kMinFall = 4;          // pictures
+    static constexpr int kAnchorSlack = 32;     // pixels
 
     // A picture went on display, with its draw list complete. `moves` gets
-    // one entry per draw; true if any draw moves.
-    bool picture(const SpriteList& list, std::vector<SpriteMove>& moves);
+    // one entry per draw; true if any draw moves. `anchors`, if given, are
+    // the player's and the partner's (see GlideAnchor).
+    bool picture(const SpriteList& list, std::vector<SpriteMove>& moves, const GlideAnchor* anchors = nullptr);
     // Whether the next pictures may glide: a character is drawn scaled, or
     // a glide is under way. The recorder follows the frame buffer writes
     // (which composing needs) only then.
@@ -65,6 +95,7 @@ private:
     struct Place {
         bool seen = false;
         int32_t x = 0, y = 0, s = 0x100;
+        bool scaled = false;  // any of the character's draws near the screen is scaled
     };
     struct Glide {
         int step = 0;  // 0 none, else the picture of the glide (1..kPictures)
@@ -72,6 +103,7 @@ private:
     };
     static Place place_of(const SpriteList& list, int who);
     Place last_[2];
+    GlideAnchor last_anchor_[2];
     Glide glide_[2];
     int fall_[2] = {0, 0};  // pictures falling (see above) up to the last
 };

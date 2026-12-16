@@ -176,6 +176,66 @@ TEST(start_glide, a_falling_character_keeps_its_size_and_goes_on_falling) {
     CHECK_EQ(moves[0].sx, 0x100);
 }
 
+TEST(start_glide, a_hologram_beside_a_grown_player_is_no_jump) {
+    // Issue #5 on 0.17.1, ISOLATED ISLAND: with a GROW monitor on, Knuckles
+    // is drawn scaled 0x80 (two graphics); the orange projector's hologram
+    // is his own graphic in his colour, unscaled, 28 px above it, flickering,
+    // and drawn before him. It is not where he went.
+    StartGlide g;
+    std::vector<SpriteMove> moves;
+    for (int i = 0; i < 8; ++i) {
+        CHECK(!g.picture(picture({character(2, 0x12, 160, 98, 0x80), character(10, 0x12, 150, 110, 0x80)}), moves));
+        CHECK(!g.picture(picture({character(2, 0x12, -36, 108, 0x100), character(2, 0x12, 160, 98, 0x80),
+                                  character(10, 0x12, 150, 110, 0x80)}),
+                         moves));
+    }
+    CHECK_EQ(g.glides, 0u);
+    // The partner coming back from the background beside its (blue
+    // projector's) hologram, flickering.
+    StartGlide p;
+    for (int s : {0x140, 0x13C, 0x138, 0x134}) {
+        CHECK(!p.picture(picture({character(4, 0x24, 180, 112, s)}), moves));
+        CHECK(!p.picture(picture({character(4, 0x24, 266, 108, 0x100), character(4, 0x24, 180, 112, s - 2)}), moves));
+    }
+    CHECK_EQ(p.glides, 0u);
+}
+
+TEST(start_glide, a_hologram_alone_where_the_object_is_not_is_no_jump) {
+    // The same, in a picture without the player (one not drawn, as a
+    // flicker can leave it): only the hologram. The player's object is
+    // still where he was drawn, so the hologram is not him.
+    StartGlide g;
+    std::vector<SpriteMove> moves;
+    GlideAnchor at[2];
+    at[0] = {true, 160, 98};
+    CHECK(!g.picture(picture({character(2, 0x12, 160, 98, 0x80)}), moves, at));
+    CHECK(!g.picture(picture({character(2, 0x12, -36, 108, 0x100)}), moves, at));
+    CHECK(!g.picture(picture({character(2, 0x12, 160, 98, 0x80)}), moves, at));
+    at[0] = {true, 163, 98};  // walking on
+    CHECK(!g.picture(picture({character(2, 0x12, -36, 108, 0x100)}), moves, at));
+    CHECK_EQ(g.glides, 0u);
+    // At a level's start the object is put down with the character: a
+    // glide, as before.
+    StartGlide k;
+    at[0] = {true, 200, 70};
+    CHECK(!k.picture(picture({character(2, 0x12, 200, 70, 0x176)}), moves, at));
+    at[0] = {true, 184, 112};
+    CHECK(k.picture(picture({character(2, 0x12, 184, 112, 0x100)}), moves, at));
+    CHECK_EQ(k.glides, 1u);
+    // An object somewhere else says nothing about the draws: the RAM a
+    // picture ahead (ISOLATED ISLAND's fall), or a lone character drawn away
+    // from its object (WORLD ENTRANCE).
+    StartGlide f;
+    at[0] = {true, 168, 112};
+    CHECK(!f.picture(picture({character(2, 0x12, 160, 55, 0xB0)}), moves, at));
+    CHECK(f.picture(picture({character(2, 0x12, 168, 112, 0x100)}), moves, at));
+    StartGlide w;
+    at[1] = {true, 168, 512};
+    CHECK(!w.picture(picture({character(5, 0x24, 160, 82, 0xE6)}), moves, at));
+    CHECK(w.picture(picture({character(5, 0x24, 168, 112, 0x100)}), moves, at));
+    CHECK_EQ(f.glides + w.glides, 2u);
+}
+
 TEST(start_glide, a_character_gone_from_the_picture_ends_its_glide) {
     StartGlide g;
     std::vector<SpriteMove> moves;
