@@ -56,6 +56,7 @@
 #include "frontend/livesplit.h"
 #include "frontend/netplay_headless.h"
 #include "frontend/speedrun.h"
+#include "frontend/rumble.h"
 #include "renderer/game_font.h"
 #include "runtime/system.h"
 #include <cctype>
@@ -463,6 +464,12 @@ int main(int argc, char** argv) {
     // margins inside the level near its edges).
     bool compare_native = false;
     std::string achievements_file;  // --achievements FILE: report unlocks
+    // Controller rumble (issue #194, frontend/rumble.h): --rumble-log prints
+    // each event the front end would rumble for, with what it would ask the
+    // pad for; --rumble LEVEL (off | light | strong, light by default) is
+    // the setting. Nothing reaches the machine either way.
+    bool rumble_log = false;
+    rumble::Level rumble_level = rumble::Level::Light;
     uint64_t min_centre_frames = 0;  // fail if fewer frames could be compared
     // With --compare-native: the 68K work RAM of both machines must also be
     // the same after every frame, i.e. widescreen changed only the picture.
@@ -750,6 +757,8 @@ int main(int argc, char** argv) {
         else if (a == "--compare-native") compare_native = true;
         else if (a == "--compare-ram") compare_ram = compare_native = true;
         else if (a == "--achievements" && i + 1 < argc) achievements_file = next();
+        else if (a == "--rumble-log") rumble_log = true;
+        else if (a == "--rumble") rumble_level = rumble::parse_level(next().c_str());
         else if (a == "--min-centre-frames") min_centre_frames = std::strtoull(next().c_str(), nullptr, 10);
         else if (a == "--wav") wav_path = next();
         // The 32X's PWM samples as the driver has them at the end of the run:
@@ -1398,6 +1407,8 @@ int main(int argc, char** argv) {
         m->exec.sh2_block = trace_sh2_block;
     }
     achievements::Tracker tracker;
+    rumble::Detector rumble_detector;
+    uint64_t rumble_pulses = 0;
     if (!achievements_file.empty()) {
         std::string aerr;
         if (!tracker.load_definitions(achievements_file, &aerr)) {
@@ -1899,6 +1910,15 @@ int main(int argc, char** argv) {
                 ++centre_ok_frames;
             }
         }
+        if (rumble_log)
+            for (const rumble::Hit& h : rumble_detector.update(*m)) {
+                static const char* const who[] = {"player", "partner", "both"};
+                const rumble::Pulse p = rumble::pulse(h, rumble_level);
+                std::printf("rumble %llu %s %s %d low %04X high %04X ms %u\n", (unsigned long long)m->frame_count,
+                            rumble::event_name(h.event), who[int(h.who)], h.amount, unsigned(p.low), unsigned(p.high),
+                            unsigned(p.ms));
+                if (!p.none()) ++rumble_pulses;
+            }
         if (!achievements_file.empty())
             tracker.update(*m, [&](const achievements::Achievement& a) {
                 std::printf("frame %llu: unlocked %s (%d points) - %s\n", (unsigned long long)m->frame_count,
@@ -2063,6 +2083,8 @@ int main(int argc, char** argv) {
                     (unsigned long long)input_display_outside);
     if (!title_hold_events.empty())
         std::printf("title hold: the idle counter held on %llu frames\n", (unsigned long long)title_held_frames);
+    if (rumble_log)
+        std::printf("rumble: %llu pulse(s) at %s\n",(unsigned long long)rumble_pulses, rumble::level_name(rumble_level));
     if (ref) std::printf("lockstep: %llu frames bit-identical between interpreter and recompiled execution\n", (unsigned long long)lockstep_ok_frames);
     if (character_palettes)
         std::printf("characters: displayed palette worked out %llu times (%llu blocks left as they were), %d colour block(s) replaced at the end\n",

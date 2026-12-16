@@ -112,6 +112,11 @@ struct Config {
     bool touch_sonic_cd = false;  // Sonic CD (2013) touch layout (issue #34)
     int touch_opacity = 65;           // touch controls at rest, percent (issue #33)
     int touch_pressed_opacity = 100;  // and held
+    // RUMBLE (issue #194, frontend/rumble.h): the controller rumbles when an
+    // enemy is defeated, a character is hurt or loses rings, or the ring
+    // tether is pulled hard. rumble::Level as a number: 0 OFF (the default;
+    // the original game has none), 1 LIGHT, 2 STRONG.
+    int rumble = 0;
     // What drives each player: "auto" (the keyboard and every gamepad the
     // other player has not claimed), "keyboard", "pad1".."padN", or "none".
     std::string device[2] = {"auto", "none"};

@@ -1311,6 +1311,53 @@ TEST(menu, fast_forward_settings_are_set_and_kept) {
     std::remove(path.c_str());
 }
 
+TEST(menu, rumble_is_an_input_setting_off_by_default_and_kept) {
+    // Issue #194: OPTIONS > INPUT > RUMBLE, OFF / LIGHT / STRONG.
+    Config cfg;
+    cfg.set_defaults();
+    CHECK_EQ(cfg.rumble, 0);
+    Menu m;
+    m.bind(cfg);
+    open_category(m, "INPUT");
+    CHECK(select_row(m, "RUMBLE"));
+    CHECK_STR(m.selected_value(), "OFF");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK_EQ(cfg.rumble, 1);
+    CHECK_STR(m.selected_value(), "LIGHT");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK_STR(m.selected_value(), "STRONG");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK_STR(m.selected_value(), "OFF");  // round again
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK_STR(m.selected_value(), "STRONG");
+
+    const std::string path = "rumble_test.ini";
+    CHECK(cfg.save(path));
+    Config back;
+    CHECK(back.load(path));
+    CHECK_EQ(back.rumble, 2);
+    cfg.rumble = 1;
+    CHECK(cfg.save(path));
+    CHECK(back.load(path));
+    CHECK_EQ(back.rumble, 1);
+    // A settings file from before RUMBLE: off.
+    if (FILE* f = std::fopen(path.c_str(), "w")) {
+        std::fputs("[Input]\nSixButtonPad = true\nMenuButton = leftstick\n", f);
+        std::fclose(f);
+    }
+    CHECK(back.load(path));
+    CHECK_EQ(back.rumble, 0);
+    CHECK(back.six_button);
+    // And a value it does not know: off too.
+    if (FILE* f = std::fopen(path.c_str(), "w")) {
+        std::fputs("[Input]\nRumble = Earthquake\n", f);
+        std::fclose(f);
+    }
+    CHECK(back.load(path));
+    CHECK_EQ(back.rumble, 0);
+    std::remove(path.c_str());
+}
+
 TEST(menu, the_menus_look_is_an_extras_setting_and_is_kept) {
     // Issue #8: the game's font and the zones behind the menu, on by
     // default; PIXEL and PLAIN give the earlier look back.
