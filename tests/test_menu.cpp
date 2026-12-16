@@ -1311,6 +1311,31 @@ TEST(menu, fast_forward_settings_are_set_and_kept) {
     std::remove(path.c_str());
 }
 
+TEST(menu, picking_a_rumble_strength_lets_it_be_felt) {
+    // Issue #194: LIGHT or STRONG picked sends a sample pulse of it (so a
+    // controller that cannot rumble is found out in the menu); OFF none.
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    std::vector<int> felt;
+    Menu::Hooks hooks;
+    hooks.rumble_preview = [&felt](int level) { felt.push_back(level); };
+    m.set_hooks(hooks);
+    open_category(m, "INPUT");
+    CHECK(select_row(m, "RUMBLE"));
+    CHECK(m.on_key(SDLK_RIGHT));  // LIGHT
+    CHECK(m.on_key(SDLK_RIGHT));  // STRONG
+    CHECK(m.on_key(SDLK_RIGHT));  // OFF: nothing
+    CHECK(m.on_key(SDLK_LEFT));   // STRONG
+    CHECK_EQ(felt.size(), size_t(3));
+    if (felt.size() == 3) {
+        CHECK_EQ(felt[0], 1);
+        CHECK_EQ(felt[1], 2);
+        CHECK_EQ(felt[2], 2);
+    }
+}
+
 TEST(menu, rumble_is_an_input_setting_off_by_default_and_kept) {
     // Issue #194: OPTIONS > INPUT > RUMBLE, OFF / LIGHT / STRONG.
     Config cfg;

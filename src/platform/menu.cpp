@@ -1224,7 +1224,11 @@ void Menu::build_input() {
     // Issue #194: not in the original game, so OFF to begin with.
     items_.push_back({"RUMBLE",
                       [c] { return std::string(rumble::kLevelNames[std::clamp(c->rumble, 0, rumble::kLevelCount - 1)]); },
-                      [c](int s) { if (s) cycle(c->rumble, rumble::kLevelCount, s); },
+                      [this, c](int s) {
+                          if (!s) return;
+                          cycle(c->rumble, rumble::kLevelCount, s);
+                          if (c->rumble != 0 && hooks_.rumble_preview) hooks_.rumble_preview(c->rumble);
+                      },
                       "hits, rings lost, enemies and the ring tether"});
     items_.push_back({"BACK", {}, [this](int) { set_page(Page::Options); }});
 }

@@ -111,6 +111,12 @@ std::array<Pulse, 2> route(const std::vector<Hit>& hits, Level level, bool two_p
     return out;
 }
 
+Pulse sample(Level level) { return pulse({Event::Hurt, Who::Player, 1}, level); }
+
+bool use_device_vibrator(int player, int pads_rumbled, bool device_vibrator) {
+    return device_vibrator && player == 0 && pads_rumbled == 0;
+}
+
 void Detector::reset() {
     have_ = false;
     tether_felt_ = tether_fired_ = tether_cooldown_ = 0;

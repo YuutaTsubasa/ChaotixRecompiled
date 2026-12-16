@@ -45,6 +45,11 @@ public:
         std::function<void()> share_mods_folder;
         // The controller's own name, so the page can say which one it means.
         std::function<std::string(int index)> pad_name;
+        // RUMBLE was set to LIGHT or STRONG (rumble::Level as a number): a
+        // pulse of that strength on player 1's pads (or the device's own
+        // vibrator), so the setting can be felt and a pad without motors
+        // found out (issue #194).
+        std::function<void(int level)> rumble_preview;
         // The new version notice (issue #90): the newer release's version
         // ("0.15.19"), empty while there is none (or it is not known yet), and
         // opening its page.

@@ -213,12 +213,15 @@ struct App {
     // Controller rumble (issue #194, frontend/rumble.h): what the game's RAM
     // says happened, once a pass; whether the window has the focus (no
     // rumble without it); whether a pulse may still be going, to be stopped;
-    // and, on Android, the phone's own vibrator for a player without a pad.
+    // and, on Android, the device's own vibrator for a player 1 whose pads
+    // have no motors (or who has none); where each player's pulses last went,
+    // logged when it changes.
     rumble::Detector rumble;
     bool focused = true;
     bool rumbling = false;
     SDL_Haptic* phone_haptic = nullptr;
     bool phone_haptic_tried = false;
+    std::string rumble_route[2];
     Menu menu;
     // Pictures of the game's zones behind the menu (issue #8), made on a
     // machine of their own and cached in the user data folder.
@@ -1753,7 +1756,7 @@ std::vector<SDL_Gamepad*> player_pads(const App& app, int player) {
     return out;
 }
 
-// The phone's own vibrator (Android: SDL lists it as a haptic device of its
+// The device's own vibrator (Android: SDL lists it as a haptic device of its
 // own, "VIBRATOR_SERVICE"), opened the first time it is wanted. Nowhere else:
 // a computer's haptic devices are its pads, which SDL_RumbleGamepad drives.
 SDL_Haptic* phone_haptic(App& app) {
@@ -1774,7 +1777,7 @@ SDL_Haptic* phone_haptic(App& app) {
         else if (h) SDL_CloseHaptic(h);
     }
     SDL_free(ids);
-    LOGI("rumble", "phone vibrator %s", app.phone_haptic ? "found" : "not found");
+    LOGI("rumble", "device vibrator %s", app.phone_haptic ? "found" : "not found");
     return app.phone_haptic;
 #else
     (void)app;
@@ -1789,6 +1792,48 @@ void stop_rumble(App& app) {
     if (app.phone_haptic) SDL_StopHapticRumble(app.phone_haptic);
 }
 
+// One pulse for a player: on their pads that have motors, and for player 1,
+// when none of theirs took it, on the device's own vibrator (Android: a
+// phone's touch screen, or a handheld such as the AYN Thor whose built-in
+// controls are a pad without motors; rumble::use_device_vibrator, issue #194).
+void send_pulse(App& app, int player, const rumble::Pulse& p) {
+    if (p.none()) return;
+    int rumbled = 0;
+    std::string how;
+    for (SDL_Gamepad* g : player_pads(app, player)) {
+        const bool motors = SDL_GetBooleanProperty(SDL_GetGamepadProperties(g), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+        // Every pad is asked, as before (SDL ignores one it cannot rumble);
+        // only one with motors that accepted counts as having felt it.
+        const bool took = SDL_RumbleGamepad(g, p.low, p.high, p.ms) && motors;
+        if (took) ++rumbled;
+        const char* name = SDL_GetGamepadName(g);
+        how += std::string(how.empty() ? "" : ", ") + "pad \"" + (name ? name : "?") + "\" " +
+               (took ? "rumbled" : motors ? "refused" : "has no motors");
+    }
+    app.rumbling = true;
+#ifdef SDL_PLATFORM_ANDROID
+    const bool device = true;
+#else
+    const bool device = false;
+#endif
+    bool vibrated = false;
+    if (rumble::use_device_vibrator(player, rumbled, device))
+        if (SDL_Haptic* h = phone_haptic(app))
+            vibrated = SDL_PlayHapticRumble(h, float(std::max(p.low, p.high)) / 65535.0f, p.ms);
+    if (vibrated) how += std::string(how.empty() ? "" : ", ") + "device vibrator";
+    // Said once, and again when it changes: where the player's pulses go.
+    if (how != app.rumble_route[player]) {
+        app.rumble_route[player] = how;
+        const char* where = how.empty() ? "nothing to rumble" : how.c_str();
+#ifdef SDL_PLATFORM_ANDROID
+        // The log goes to stderr, which Android drops; SDL_Log reaches logcat.
+        SDL_Log("[rumble] player %d: %s", player + 1, where);
+#else
+        LOGI("rumble", "player %d: %s", player + 1, where);
+#endif
+    }
+}
+
 // Controller rumble (issue #194), once a pass after the frames: what the
 // game's RAM says happened, felt on the pads of the player it happened to.
 // Only reads the machine. Not with the menu open, the music player, rewind,
@@ -1800,7 +1845,9 @@ void follow_rumble(App& app, int frames_run) {
     const rumble::Level level = rumble::Level(std::clamp(app.cfg.rumble, 0, rumble::kLevelCount - 1));
     if (level == rumble::Level::Off || !app.focused || app.menu.open() || app.jukebox_open || app.rewinding) {
         app.rumble.reset();
-        stop_rumble(app);
+        // With the menu open a pulse may be the RUMBLE row's sample: let it
+        // run its length (a game's pulse is as short).
+        if (!(app.menu.open() && app.focused && level != rumble::Level::Off)) stop_rumble(app);
         return;
     }
     const std::vector<rumble::Hit> hits = app.rumble.update(*app.m);
@@ -1815,14 +1862,7 @@ void follow_rumble(App& app, int frames_run) {
                  (unsigned long long)app.m->frame_count, player + 1, unsigned(p.low), unsigned(p.high), unsigned(p.ms));
             continue;
         }
-        const std::vector<SDL_Gamepad*> pads = player_pads(app, player);
-        for (SDL_Gamepad* g : pads) SDL_RumbleGamepad(g, p.low, p.high, p.ms);
-        app.rumbling = true;
-        // Player 1 on a phone's touch screen: the phone itself, as hard as
-        // the stronger motor would have been.
-        if (pads.empty() && player == 0)
-            if (SDL_Haptic* h = phone_haptic(app))
-                SDL_PlayHapticRumble(h, float(std::max(p.low, p.high)) / 65535.0f, p.ms);
+        send_pulse(app, player, p);
     }
 }
 
@@ -3268,6 +3308,15 @@ int main(int argc, char** argv) {
             apply_window_mode(app);
         };
         hooks.quit = [&app] { app.running = false; };
+        hooks.rumble_preview = [&app](int level) {
+            const rumble::Pulse p = rumble::sample(rumble::Level(std::clamp(level, 0, rumble::kLevelCount - 1)));
+            if (app.autotest_frames) {
+                LOGI("rumble", "preview: player 1 low %04X high %04X %u ms (autotest: not sent)", unsigned(p.low),
+                     unsigned(p.high), unsigned(p.ms));
+                return;
+            }
+            send_pulse(app, 0, p);
+        };
         hooks.start_game = [&app] {
             // Keep the title screen so BACK TO TITLE can return to it, then
             // give the game the Start it is waiting for: it proceeds into its
