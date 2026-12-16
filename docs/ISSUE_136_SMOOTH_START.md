@@ -216,3 +216,16 @@ Tests: `start_glide.a_falling_character_keeps_its_size_and_goes_on_falling`,
 `smooth_start_off_isolated_island_unchanged`,
 `lockstep_smooth_start_isolated_island`; the WORLD ENTRANCE tests' hashes
 for the lone character are the new ones.
+
+## Holograms and GROW (issue #5)
+
+Reported on 0.17.1: in ISOLATED ISLAND, with GROW on, the projectors'
+holograms (object $F8, the character's own graphic in its colour, unscaled)
+grew and moved about, at 4:3 and widened. A grown player is drawn scaled
+0x80; the hologram, drawn before him and coming back every second picture,
+was taken for the player put down, and the giant player and the hologram
+were glided between the two. A jump now also needs no draw of that colour
+near the screen still scaled, and, where the game's object was at the
+character's place the picture before, that the object went with it. See
+[ISSUE_5_WIDESCREEN_FIXES.md](ISSUE_5_WIDESCREEN_FIXES.md), item 12.
+

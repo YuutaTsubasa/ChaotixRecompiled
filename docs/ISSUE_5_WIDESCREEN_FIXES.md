@@ -1,4 +1,4 @@
-# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction, capsule flash)
+# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction, capsule flash, GROW holograms)
 
 A list of widescreen problems was reported on issue #5 (2026-11-24). All of
 them were reproduced on 0.15.24 with `chaotix_headless --wide 53` (16:9).
@@ -11,14 +11,16 @@ Combi Catcher's sky (3) and the launcher (7). Asked for afterwards: the
 INTRODUCTION Eggman scene in 4:3 (10), done. Reported on 0.16.1: the
 flash as Espio breaks out of his capsule there was 4:3 (11), fixed. Reported
 on 0.16.4: a thin pole in the lobby entrance's left margin while walking (2,
-issue #179), fixed.
+issue #179), fixed. Reported on 0.17.1 (Android, 1920x1080): with GROW on,
+ISOLATED ISLAND's holograms grew and moved about (12): not a widescreen
+problem but SMOOTH START's, at 4:3 too; fixed.
 
 In every case the game runs exactly as before: the 4:3 picture, the 68K work
 RAM and the timing are unchanged, and the interpreter and the recompiled code
 agree frame for frame. Only what the margins show changes.
 
 Screenshots: left or top before (0.15.24 for 1, 5, 6, 8; 0.15.25 for 2,
-4 and 9; 0.16.0 for 10; 0.16.1 for 11), right or bottom after.
+4 and 9; 0.16.0 for 10; 0.16.1 for 11; 0.17.1 for 12), right or bottom after.
 
 ## 1. Special stage: rings, spheres and stars stop at the 4:3 picture
 
@@ -589,6 +591,71 @@ is not a level.
 (two triangles, say, or a box a little short of the screen) is not
 recognised; none was seen.
 
+## 12. GROW near ISOLATED ISLAND's holograms (SMOOTH START)
+
+![grow hologram](images/issue-5-grow-hologram.png)
+
+(TRAINING 4, Knuckles and Vector, `--fuzz 4:700:6000`, GROW put on at frame
+1500, SMOOTH START on. Top: frame 2068 at 4:3; bottom: frame 2962 at
+`--wide 53`. Left 0.17.1, right after, which is also the picture with
+SMOOTH START off.)
+
+Reported on 0.17.1 (Android, 1920x1080): with GROW on, near the tether
+holograms, "they also grow and move around on screen".
+
+**What the game does there.** The holograms are ISOLATED ISLAND's
+projectors: object $F4 (orange, the player's; $89A5DC) and $FC (blue, the
+partner's; $89A812). Each puts a hologram, object $F8 ($89A756), 28 px above
+it, drawn from the character's own graphics bank ($FFE038/$FFE03A), frame 0,
+in the character's colour (palette offset 0x12 player, 0x24 partner),
+always unscaled, every second picture while nobody stands on it. GROW
+(monitor effect 6, $890324) sets the player's size timer (+$38 of his data,
+$FFAE00 for the player) and the player is drawn scaled 0x80, twice his
+size. Nothing of this is widened differently: the 68K and SH-2 run the same.
+
+**Cause.** OPTIONS > VIDEO > SMOOTH START (issue #136, on by default) takes
+the first draw in a character's colour as where the character is, and
+glides it when it jumps from a scaled draw to an unscaled one somewhere
+else (a level's start). A grown player is always scaled; the hologram is an
+unscaled draw of his colour that comes and goes, drawn before him. So every
+time it came back the glide saw a jump and drew the giant player and the
+hologram half a second on the way between the two: dozens to hundreds of
+glides a run instead of the level's one or two. It is the same at 4:3;
+with SMOOTH START off the picture is the game's own, so it is not the
+original game's behaviour.
+
+**Fix** (`runtime/start_glide.*`, `runtime/sprite_record.cpp`). A jump now
+also needs:
+- none of that colour's draws near the screen still scaled (the character
+  is put down, not something else of its colour drawn beside it), and
+- where the game's object ($FFE034/$FFE036, its screen place at +$14/+$16)
+  was at the character's place the picture before, that it went where the
+  place went. A hologram alone, in a picture the player is not drawn, is
+  not where the object is.
+
+The 68K and SH-2 state, timing, saves, netplay and lockstep are untouched;
+only the host's drawing of the glide changes. The level-start glides are
+the same as 0.17.1's.
+
+**Checked** with the same reproduction (a save state beside the projectors,
+GROW poked in, `--start-glide`): 0.17.1 50 glides; now 0, and every frame
+equals SMOOTH START off, at 4:3 and at 53 px. From a stage start with
+random play (`--fuzz 4:700:6000`, GROW at 1500, to frame 5500), SMOOTH START
+on now differs from off on frames 813 to 827 only, the level's start glide,
+at 4:3 and at 53 px; 0.17.1 differed on 2224 (4:3) and 1312 (53 px) frames.
+Every other level, every place and both widths with `--fuzz 3:700:4000`: the
+same glide count as 0.17.1.
+
+Tests: `start_glide.a_hologram_beside_a_grown_player_is_no_jump`,
+`start_glide.a_hologram_alone_where_the_object_is_not_is_no_jump`,
+`smooth_start_grow_hologram` (and `_widescreen`, which fail on 0.17.1),
+`smooth_start_off_grow_hologram` (and `_widescreen`).
+
+**Not perfect.** A picture with only the hologram and no draw of the
+character, while the game's object is not at the character's drawn place
+(the RAM can be a picture ahead), could still start one glide; none was
+seen.
+
 ## Also
 
 - `chaotix_headless --compare-ram` (with `--compare-native`): the 68K work
@@ -610,3 +677,5 @@ Item 10: 186/186 and 33/33 bit-identical, 0 warnings.
 Item 11: 190/190 and 33/33 bit-identical, 0 warnings.
 
 Issue #179 (item 2): 204/204 and 33/33 bit-identical, 0 warnings.
+
+Item 12 (GROW holograms): 227/227 and 33/33 bit-identical, 0 warnings.

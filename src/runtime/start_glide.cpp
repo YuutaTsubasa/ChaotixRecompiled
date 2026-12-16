@@ -39,22 +39,35 @@ StartGlide::Place StartGlide::place_of(const SpriteList& list, int who) {
     Place p;
     for (const SpriteDraw& d : list.draws) {
         if (!is_character(d, who)) continue;
+        if (d.kind == SpriteKind::Scaled) p.scaled = true;
+        if (p.seen) continue;
         p.seen = true;
         p.x = d.x;
         p.y = d.y;
         p.s = d.kind == SpriteKind::Scaled ? d.sx : 0x100;
-        break;
     }
     return p;
 }
 
-bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves) {
+bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves, const GlideAnchor* anchors) {
     moves.assign(list.draws.size(), SpriteMove{});
     bool any = false;
     for (int who = 0; who < 2; ++who) {
         const Place now = place_of(list, who);
         const Place before = last_[who];
         last_[who] = now;
+        const GlideAnchor anchor = anchors ? anchors[who] : GlideAnchor{};
+        const GlideAnchor anchor_before = last_anchor_[who];
+        last_anchor_[who] = anchor;
+        // Where the object was at the character's place before, it must have
+        // gone where the place went; elsewhere it says nothing (start_glide.h).
+        bool object_stayed = false;
+        if (anchor.seen && anchor_before.seen && before.seen && std::abs(anchor_before.x - before.x) <= kAnchorSlack &&
+            std::abs(anchor_before.y - before.y) <= kAnchorSlack) {
+            const int32_t ax = anchor.x - anchor_before.x, ay = anchor.y - anchor_before.y;
+            const int32_t px = now.x - before.x, py = now.y - before.y;
+            object_stayed = std::abs(px - ax) > kAnchorSlack || std::abs(py - ay) > kAnchorSlack;
+        }
         Glide& g = glide_[who];
         const int fell = fall_[who];
         const bool falls = before.seen && now.seen && before.s != 0x100 && now.s != 0x100 && now.x == before.x &&
@@ -64,8 +77,8 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves)
             g.step = 0;
             continue;
         }
-        if (before.seen && std::abs(before.s - 0x100) >= kMinScaleJump && now.s == 0x100 &&
-            (std::abs(now.x - before.x) >= kMinJump || std::abs(now.y - before.y) >= kMinJump)) {
+        if (before.seen && std::abs(before.s - 0x100) >= kMinScaleJump && now.s == 0x100 && !now.scaled &&
+            !object_stayed && (std::abs(now.x - before.x) >= kMinJump || std::abs(now.y - before.y) >= kMinJump)) {
             g.step = 1;
             g.from = before;
             // Drawn larger than life (S below 0x100) at a circle's end, a
@@ -114,6 +127,7 @@ bool StartGlide::watching() const {
 void StartGlide::reset() {
     for (int who = 0; who < 2; ++who) {
         last_[who] = Place{};
+        last_anchor_[who] = GlideAnchor{};
         glide_[who] = Glide{};
         fall_[who] = 0;
     }

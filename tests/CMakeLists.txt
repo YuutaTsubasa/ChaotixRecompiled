@@ -955,6 +955,35 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(lockstep_smooth_start_isolated_island PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lockstep: 600 frames bit-identical.*start glide: 1 glide\\(s\\), 15 pictures composed")
 
+    # Issue #5 on 0.17.1: GROW near ISOLATED ISLAND's holograms. TRAINING 4
+    # (Knuckles and Vector), random play, GROW put on at frame 1500: the
+    # player's size timer ($FFAE00, +$38 of his data at $FFADC8, which the
+    # monitor at $890324 raises by 1200 frames) set to 4096, and he is drawn
+    # scaled 0x80. The projectors' holograms are the
+    # characters' own graphics in their colours: SMOOTH START took one for
+    # the player put down, and drew the giant player and the hologram away
+    # from where the game has them (0.17.1: 2068 c597086e07005e3b, 4:3;
+    # 2962 7b945b21a89a1e39, 53 px; 103 and 67 glides by then). Now
+    # only the level's start glides, and the frames are the game's own:
+    # the same hashes with SMOOTH START off.
+    set(_grow_hologram --stage 300:5:4:0:2:4:0 --fuzz 4:700:6000 --poke 1500:AE00:10 --poke 1500:AE01:00)
+    add_test(NAME smooth_start_grow_hologram
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2069 --start-glide ${_grow_hologram}
+                --expect-hash 2068:fe8916811588b28a)
+    add_test(NAME smooth_start_grow_hologram_widescreen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2963 --start-glide --wide 53 ${_grow_hologram}
+                --expect-hash 2962:6180397646aa4715)
+    set_tests_properties(smooth_start_grow_hologram smooth_start_grow_hologram_widescreen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden.*start glide: 2 glide\\(s\\)"
+        FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME smooth_start_off_grow_hologram
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2069 ${_grow_hologram} --expect-hash 2068:fe8916811588b28a)
+    add_test(NAME smooth_start_off_grow_hologram_widescreen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2963 --wide 53 ${_grow_hologram}
+                --expect-hash 2962:6180397646aa4715)
+    set_tests_properties(smooth_start_off_grow_hologram smooth_start_off_grow_hologram_widescreen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH|start glide")
+
     # Knuckles glides right in BOTANIC BASE 1, then turns round by pressing
     # left with right still held, as a keyboard lets anyone do. The game sees
     # both and ends the glide, dropping him (issue #93). With the frontend's
