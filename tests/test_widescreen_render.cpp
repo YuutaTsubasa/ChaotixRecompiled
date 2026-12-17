@@ -321,9 +321,9 @@ TEST(widescreen_render, the_title_shows_its_margins_without_patching_the_game) {
 }
 
 TEST(widescreen_render, the_opening_draws_its_margins_host_side) {
-    // Issue #180: in the title's mode $08 the blitters' calls are drawn again
-    // by the host with the clip widened, and what lies outside the native
-    // columns goes to the margin shadow. The machine is not touched: the
+    // Issue #180: in the title's mode $08 (and the SEGA logo's $00) the
+    // blitters' calls are drawn again by the host with the clip widened, and
+    // what lies outside the native columns goes to the margin shadow. The machine is not touched: the
     // clip, the frame buffer and the SH-2's view stay the game's.
     auto m = level_machine();
     m->wide_enabled = true;
@@ -332,7 +332,8 @@ TEST(widescreen_render, the_opening_draws_its_margins_host_side) {
     for (uint16_t v : {0x00, 0x14, 0x08, 0x18, 0x38, 0x60}) {
         mode(v);
         patches::begin_frame(*m);
-        CHECK_EQ(m->attract_wide, v == 0x08);
+        CHECK_EQ(m->attract_wide, v == 0x08 || v == 0x00);  // the opening, the SEGA logo
+        CHECK_EQ(patches::sega_logo_margins(*m), v == 0x00);
     }
     mode(0x08);
     m->wide_extra = 0;
