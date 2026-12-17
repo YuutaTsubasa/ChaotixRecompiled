@@ -8,7 +8,9 @@ two games of BOTANIC BASE 1, player 1 and player 2 each with their own team
 and pad (--press, --vs-press). The window is split between them: one over the
 other in a 16:9 window (widescreen's wide pictures are larger that way), side
 by side in a 32:9 one. Each half holds a game's picture; the gap between them
-is black.
+is black. A bonus ring put on player 1 (as bonus_stage_from_a_level does)
+takes it into the bonus stage and back without ending the race (issue #203:
+it was a loss).
 
 usage: test_vs_race_app.py <ChaotixRecompiled> <rom>
 """
@@ -119,6 +121,23 @@ def main():
                 gap = lit(rows, bpp, w // 2 - 1, 0, w // 2 + 1, h, 1)
                 check(left > 0.9 and right > 0.9 and gap == 0,
                       "%s: the pictures side by side (lit %.2f / %.2f, gap %.2f)" % (window, left, right, gap))
+        # A bonus ring on player 1, standing at the start of BOTANIC BASE 1 at
+        # SUNSET (object 0x30 at its feet, 50 rings): into the bonus stage and,
+        # with nothing pressed, back to the level some 2800 frames later. The
+        # race goes on: nothing is decided.
+        args = [str(EXE), "--user-dir", str(store), "--windowed", "--window-size", "1280x720",
+                "--autotest", "4500", "--vs-race", "300:0:1:4:2:7:2:7"]
+        for kv in ("8046:00", "8047:30", "8068:00", "8048:01", "8049:08", "804C:06", "804D:6C", "E008:00",
+                   "E009:32"):
+            args += ["--poke", "1100:" + kv]
+        p = subprocess.run(args + [str(ROM)], cwd=tmp, env=env, capture_output=True, text=True, errors="replace",
+                           timeout=300)
+        out = p.stdout + p.stderr
+        check(p.returncode == 0 and re.search(r"\[vs\] player 1: into the bonus stage at race frame \d+", out) is not None
+              and re.search(r"\[vs\] player 1: back in the level from the bonus stage at race frame \d+", out)
+              is not None, "a bonus ring takes player 1 into the bonus stage and back", out)
+        check(re.search(r"\[vs\] decided", out) is None and re.search(r"\[vs\] race over: RACING", out) is not None,
+              "the race goes on through the bonus stage (nobody lost)", out)
     if failed:
         print("%d check(s) failed" % len(failed))
         return 1

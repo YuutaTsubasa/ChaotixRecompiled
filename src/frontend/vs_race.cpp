@@ -41,7 +41,9 @@ void Follower::begin(const stage_select::Request& r) {
     active_ = true;
     started_ = goal_ = timed_ = out_ = false;
     frames_ = goal_frame_ = 0;
-    run_.begin(r);
+    // A bonus ring is part of the race: the run goes on through the bonus
+    // stage and back (time_attack::Run::through_bonus).
+    run_.begin(r, true);
 }
 
 void Follower::after_frame(const Machine& m) {
@@ -153,11 +155,12 @@ void Race::decide() {
     }
 }
 
-bool Race::over() const {
-    for (const Player& p : p_)
-        if (!((p.goal && p.timed) || p.out || p.left)) return false;
-    return true;
+bool Race::done(int p) const {
+    const Player& pl = p_[p & 1];
+    return (pl.goal && pl.timed) || pl.out || pl.left;
 }
+
+bool Race::over() const { return done(0) && done(1); }
 
 std::string Race::headline(const char* names[2]) const {
     const char* deflt[2] = {"PLAYER 1", "PLAYER 2"};

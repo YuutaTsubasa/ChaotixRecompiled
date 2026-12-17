@@ -175,6 +175,107 @@ TEST(vs_race, both_gone_is_no_winner) {
     CHECK_EQ(t.winner(), 1);  // the first out lost
 }
 
+TEST(vs_race, a_winner_still_on_the_way_is_waited_for_so_their_time_shows) {
+    // Issue #203: the other left (or ran out of level, as a bonus ring once
+    // made them), so the race was decided with the winner still on the way;
+    // it was put away ten seconds later, the winner's time blank.
+    Race r;
+    r.begin();
+    r.ran(0, 900);
+    r.left(1);
+    CHECK(r.decided());
+    CHECK_EQ(r.winner(), 0);
+    CHECK(!r.done(0));
+    CHECK(r.done(1));
+    CHECK(!r.winner_done());   // not yet: on to the goal
+    CHECK_STR(r.time_text(0), std::string("--'--\"--"));
+    r.goal(0, 2522);
+    CHECK(!r.winner_done());   // at the goal, its time settling
+    CHECK_STR(r.time_text(0), std::string("GOAL"));
+    r.time(0, 2086);
+    CHECK(r.winner_done());
+    CHECK(r.over());
+    CHECK_STR(r.time_text(0), std::string("0'34\"66"));
+
+    // Won at the goal: the winner is done once timed, the loser's game is
+    // not waited for (it has ten seconds to show its time).
+    Race g;
+    g.begin();
+    g.goal(1, 2000);
+    g.ran(0, 2000);
+    CHECK(g.decided());
+    CHECK(!g.winner_done());
+    g.time(1, 1900);
+    CHECK(g.winner_done());
+    CHECK(!g.over());
+    // No winner: nothing to wait for.
+    Race n;
+    n.begin();
+    n.left(0);
+    n.left(1);
+    if (n.winner() < 0) CHECK(n.winner_done());
+}
+
+namespace {
+void wr16(Machine& m, uint32_t off, unsigned v) {
+    m.wram[off] = uint8_t(v >> 8);
+    m.wram[off + 1] = uint8_t(v);
+}
+void wr32(Machine& m, uint32_t off, uint32_t v) {
+    wr16(m, off, v >> 16);
+    wr16(m, off + 2, v & 0xFFFF);
+}
+} // namespace
+
+TEST(vs_race, a_bonus_ring_is_part_of_the_race) {
+    // Issue #203: a bonus ring took the player out of the race, a loss. The
+    // bonus stage keeps the level's game mode and zone (but for a moment of
+    // WORLD ENTRANCE 3 as it loads); the level engine's routine says where
+    // the player is (time_attack::kSceneRoutine).
+    auto mp = std::make_unique<Machine>();
+    Machine& m = *mp;
+    stage_select::Request st;
+    st.place = 0;
+    st.level = 1;
+    vs_race::Follower f;
+    f.begin(st);
+    m.stage_pending = false;
+    wr16(m, 0xDFF2, 0);
+    wr16(m, 0xDFF4, 1);
+    wr32(m, time_attack::kSceneRoutine, 0x884D58);
+    uint32_t counter = 500;
+    auto frame = [&](unsigned since) {
+        ++counter;
+        wr32(m, stage_select::kFrameCounter, counter);
+        wr16(m, stage_select::kSinceStart, since);
+        f.after_frame(m);
+    };
+    f.after_frame(m);   // the frame the stage was taken on
+    CHECK(f.started());
+    for (unsigned i = 1; i <= 10; ++i) frame(i);
+    CHECK(f.in_play());
+    CHECK_EQ(f.frames(), 10u);
+    // Into the bonus stage.
+    wr32(m, time_attack::kSceneRoutine, time_attack::kBonusRoutine);
+    for (unsigned i = 1; i <= 600; ++i) {
+        const bool loading = i >= 30 && i < 60;
+        wr16(m, 0xDFF2, loading ? stage_select::kLobbyPlace : 0);
+        wr16(m, 0xDFF4, loading ? 3 : 1);
+        frame(i % 7);
+        CHECK(f.away());
+        CHECK(!f.in_play());   // not drawn for the other: not the level's picture
+        CHECK(!f.out());
+    }
+    CHECK_EQ(f.frames(), 610u);   // the race went on, frame by frame
+    // Back in the level: drawn again, still racing.
+    wr32(m, time_attack::kSceneRoutine, 0x884D58);
+    frame(1);
+    CHECK(!f.away());
+    CHECK(f.in_play());
+    CHECK(!f.out());
+    CHECK_EQ(f.frames(), 611u);
+}
+
 TEST(vs_race, begin_starts_again) {
     Race r;
     r.begin();

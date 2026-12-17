@@ -46,7 +46,22 @@ struct Run {
     int climbing = 0;
     unsigned last_since = 0;
 
-    void begin(const stage_select::Request& r);
+    // Through the bonus stage (VS RACE, issue #203). A level's bonus ring
+    // takes the player into the bonus stage and back to the level, without
+    // leaving the level's game mode: the zone and level read the level's all
+    // along but for a moment of WORLD ENTRANCE 3 as it loads (zone_tour.cpp).
+    // TIME ATTACK ends a run there, as it always has; a race goes on through
+    // it. The level's clock goes on through the bonus stage too, as the game
+    // counts it (at the stage's half rate) and stands still on the way in and
+    // out; the frame counter the time is otherwise taken from does neither.
+    // So once the player has been away, the time is the clock the HUD draws,
+    // FFE010 (kHudClock), with the HUD's lag added as format_time expects.
+    bool through_bonus = false;
+    bool away = false;        // in the bonus stage now (kSceneRoutine)
+    bool been_away = false;   // has been: the time is FFE010's from then on
+
+    // through_bonus: see above (false is TIME ATTACK's run, unchanged).
+    void begin(const stage_select::Request& r, bool through_bonus = false);
     void cancel() { running = false; }
     // Call once per emulated frame. Returns true on the frame the run ends,
     // with time holding the result; running is false afterwards.
@@ -59,6 +74,23 @@ struct Run {
     // rather than a time of zero.
     bool timed() const { return have_start; }
 };
+
+// The routine the level engine runs each frame (a long at FFC032): $884D58
+// while a level is played, $8B1Cxx on its title card, $885C58 in a special
+// stage entered from the goal's giant ring, and $8BE27A from the moment a
+// bonus ring is touched until the player is back in the level (measured on
+// BOTANIC BASE 1 and SPEED SLIDER 1, the bonus ring put on the player as
+// tests/CMakeLists.txt's bonus_stage_from_a_level does).
+inline constexpr uint32_t kSceneRoutine = 0xC032;
+inline constexpr uint32_t kBonusRoutine = 0x8BE27A;
+// The level clock as the HUD draws it (a word): minutes in the top four
+// bits, then seconds (six bits, 0-59) and frames (six bits, 0-59). 0 until
+// the player has control, stopped at the goal (FFFDC5): 0'34"66 is $08A8, 34
+// seconds and 40 frames. It runs kHudLag frames behind the counter's time
+// once that has settled, so the two give the same time.
+inline constexpr uint32_t kHudClock = 0xE010;
+// FFE010 in frames at 60 Hz.
+int hud_frames(unsigned hud);
 
 } // namespace time_attack
 } // namespace chaotix
