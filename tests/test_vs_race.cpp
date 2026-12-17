@@ -451,6 +451,18 @@ TEST(vs_link, a_race_carries_the_start_and_every_pad_in_order) {
     CHECK(p.host.ping_ms() >= 100 && p.host.ping_ms() < 250);
 }
 
+TEST(vs_link, a_start_larger_than_any_save_state_is_not_taken) {
+    // A peer cannot make this side set aside more than kVsMaxStateSize.
+    net::LoopbackNetwork::Conditions c;
+    Pair p(c, 3);
+    for (int i = 0; i < 200 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
+    CHECK(p.guest.phase() == net::VsLink::Phase::Racing);
+    p.host.set_start(fake_state(net::kVsMaxStateSize + 1, 1));
+    for (int i = 0; i < 200; ++i) p.step();
+    CHECK(!p.guest.their_start_ready());
+    CHECK(p.guest.their_start().empty() || p.guest.their_start().size() <= net::kVsMaxStateSize);
+}
+
 TEST(vs_link, a_player_who_leaves_is_heard_at_once) {
     net::LoopbackNetwork::Conditions c;
     c.latency_ms = 20;

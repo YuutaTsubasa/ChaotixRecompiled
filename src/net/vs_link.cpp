@@ -445,7 +445,7 @@ void VsLink::handle(const Endpoint& from, const VsMessage& m, uint32_t now) {
     switch (m.type) {
     case VsMsg::Run: {
         theirs_ = m.progress;
-        if (m.state_size && !their_size_) {
+        if (m.state_size && m.state_size <= kVsMaxStateSize && !their_size_) {
             their_size_ = m.state_size;
             their_crc_ = m.state_crc;
             got_.assign(chunks_of(their_size_), 0);

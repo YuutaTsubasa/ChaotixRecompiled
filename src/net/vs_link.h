@@ -42,6 +42,9 @@ constexpr uint16_t kVsProtocolVersion = 1;
 constexpr size_t kVsMaxPads = 240;
 constexpr size_t kVsMaxChanges = 8;
 constexpr size_t kVsChunkSize = 1024;
+// The largest starting state taken from the other side (a save state is about
+// 118 KB): a peer cannot make this side allocate more than this.
+constexpr uint32_t kVsMaxStateSize = 4u << 20;
 constexpr size_t kVsMaxWanted = 64;
 
 struct VsTeam {
