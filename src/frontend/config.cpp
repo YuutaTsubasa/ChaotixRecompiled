@@ -4,6 +4,7 @@
 #include "frontend/ghost.h"
 #include "frontend/rumble.h"
 #include "frontend/speedrun.h"
+#include "frontend/vs_race.h"
 #include "runtime/lobby.h"
 #include "runtime/tether.h"
 #include <algorithm>
@@ -261,6 +262,16 @@ bool Config::load(const std::string& path) {
             if (k == "Port") netplay_port = std::clamp(std::atoi(v.c_str()), 1, 65535);
             else if (k == "Address") netplay_address = v;
             else if (k == "InputDelay") netplay_delay = std::clamp(std::atoi(v.c_str()), 0, 4);
+        } else if (section == "VsRace") {
+            if (k == "Online") vs_online = parse_bool(v, vs_online);
+            else if (k == "Place") vs_place = std::atoi(v.c_str());
+            else if (k == "Level") vs_level = std::atoi(v.c_str());
+            else if (k == "Time") vs_time = std::atoi(v.c_str());
+            else if (k == "Player1") vs_player[0] = std::atoi(v.c_str());
+            else if (k == "Partner1") vs_combi[0] = std::atoi(v.c_str());
+            else if (k == "Player2") vs_player[1] = std::atoi(v.c_str());
+            else if (k == "Partner2") vs_combi[1] = std::atoi(v.c_str());
+            else if (k == "Layout") vs_layout = int(vs_race::parse_layout(v, vs_race::Layout(vs_layout)));
         } else if (section == "TimeAttack") {
             if (k == "Place") ta_place = std::atoi(v.c_str());
             else if (k == "Level") ta_level = std::atoi(v.c_str());
@@ -432,6 +443,12 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "\n[Netplay]\n# Online two-player (docs/NETPLAY.md): the UDP port to host on, the address last joined\n");
     std::fprintf(f, "# (host:port), and frames of input delay, 0-4 (more: fewer rollbacks, slower controls).\n");
     std::fprintf(f, "Port = %d\nAddress = %s\nInputDelay = %d\n", netplay_port, netplay_address.c_str(), netplay_delay);
+    std::fprintf(f, "\n[VsRace]\n# The last VS RACE set up (docs/VS_RACE.md): LOCAL (split screen) or online, the stage and\n");
+    std::fprintf(f, "# each player's team (the game's own values), the split screen: Auto, Stacked or SideBySide.\n");
+    std::fprintf(f, "Online = %s\nPlace = %d\nLevel = %d\nTime = %d\nPlayer1 = %d\nPartner1 = %d\nPlayer2 = %d\nPartner2 = %d\n",
+                 vs_online ? "true" : "false", vs_place, vs_level, vs_time, vs_player[0], vs_combi[0], vs_player[1],
+                 vs_combi[1]);
+    std::fprintf(f, "Layout = %s\n", vs_race::layout_key(vs_race::Layout(vs_layout)));
     std::fprintf(f, "\n[TimeAttack]\n# The last run set up in the front end. Values are the game's own.\n");
     std::fprintf(f, "Place = %d\nLevel = %d\nTime = %d\nPlayer = %d\nCombi = %d\nTwoPlayers = %s\n",
                  ta_place, ta_level, ta_time, ta_player, ta_combi, ta_two_players ? "true" : "false");

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""VS RACE on one screen in the real program (issue #203); supply a locally
+owned ROM.
+
+The program is run headless (SDL's dummy video driver, the software
+renderer) with --vs-race, as START RACE on the VS RACE page would start it:
+two games of BOTANIC BASE 1, player 1 and player 2 each with their own team
+and pad (--press, --vs-press). The window is split between them: one over the
+other in a 16:9 window (widescreen's wide pictures are larger that way), side
+by side in a 32:9 one. Each half holds a game's picture; the gap between them
+is black.
+
+usage: test_vs_race_app.py <ChaotixRecompiled> <rom>
+"""
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+EXE, ROM = (Path(p).resolve() for p in sys.argv[1:3])
+
+
+def read_png(path):
+    """The pixels of a PNG as the program writes it (8-bit RGB or RGBA, any filter)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pos, idat, w, h, bpp = 8, b"", 0, 0, 3
+    while pos < len(data):
+        n, = struct.unpack(">I", data[pos:pos + 4])
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
+            assert depth == 8 and ctype in (2, 6), (depth, ctype)
+            bpp = 3 if ctype == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    rows, prev = [], bytearray(stride)
+    for y in range(h):
+        ft = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if ft == 1: line[i] = (line[i] + a) & 255
+            elif ft == 2: line[i] = (line[i] + b) & 255
+            elif ft == 3: line[i] = (line[i] + (a + b) // 2) & 255
+            elif ft == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        rows.append(line)
+    return w, h, bpp, rows
+
+
+def lit(rows, bpp, x0, y0, x1, y1, step=7):
+    """The share of sampled pixels in the box that are not black."""
+    n = on = 0
+    for y in range(y0, y1, step):
+        row = rows[y]
+        for x in range(x0, x1, step):
+            n += 1
+            if row[x * bpp] + row[x * bpp + 1] + row[x * bpp + 2] > 30:
+                on += 1
+    return on / max(n, 1)
+
+
+def main():
+    failed = []
+
+    def check(cond, what, out=""):
+        print(("ok: " if cond else "FAIL: ") + what)
+        if not cond:
+            failed.append(what)
+            if out:
+                print(out[-2500:])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Path(tmp) / "store"
+        (store / "Config").mkdir(parents=True)
+        (store / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n", encoding="utf-8")
+        env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_AUDIODRIVER="dummy",
+                   SDL_RENDER_DRIVER="software")
+        for window, layout in (("1280x720", "stacked"), ("1440x405", "side")):
+            shot = Path(tmp) / ("%s.png" % layout)
+            args = [str(EXE), "--user-dir", str(store), "--windowed", "--window-size", window,
+                    "--autotest", "1100", "--autotest-shot", str(shot),
+                    # KNUCKLES & ESPIO against MIGHTY & CHARMY BEE.
+                    "--vs-race", "100:0:1:0:2:7:0:3", "--press", "500:right:400", "--vs-press", "520:right:400",
+                    str(ROM)]
+            p = subprocess.run(args, cwd=tmp, env=env, capture_output=True, text=True, errors="replace",
+                               timeout=300)
+            out = p.stdout + p.stderr
+            check(p.returncode == 0 and shot.exists(), "%s: the program runs the race and captures it" % window, out)
+            check(re.search(r"\[vs\] local race: place 0 level 1 time 0, player 1 KNUCKLES & ESPIO, "
+                            r"player 2 MIGHTY & CHARMY BEE", out) is not None,
+                  "%s: the race starts with each player's team" % window, out)
+            if not shot.exists():
+                continue
+            w, h, bpp, rows = read_png(shot)
+            if layout == "stacked":
+                # Two pictures, one over the other, a black gap between.
+                top = lit(rows, bpp, w // 4, 10, 3 * w // 4, h // 2 - 10)
+                bottom = lit(rows, bpp, w // 4, h // 2 + 10, 3 * w // 4, h - 10)
+                gap = lit(rows, bpp, 0, h // 2 - 1, w, h // 2 + 1, 1)
+                check(top > 0.9 and bottom > 0.9 and gap == 0,
+                      "%s: one picture over the other (lit %.2f / %.2f, gap %.2f)" % (window, top, bottom, gap))
+            else:
+                left = lit(rows, bpp, 10, h // 4, w // 2 - 10, 3 * h // 4)
+                right = lit(rows, bpp, w // 2 + 10, h // 4, w - 10, 3 * h // 4)
+                gap = lit(rows, bpp, w // 2 - 1, 0, w // 2 + 1, h, 1)
+                check(left > 0.9 and right > 0.9 and gap == 0,
+                      "%s: the pictures side by side (lit %.2f / %.2f, gap %.2f)" % (window, left, right, gap))
+    if failed:
+        print("%d check(s) failed" % len(failed))
+        return 1
+    print("VS RACE in the program: all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

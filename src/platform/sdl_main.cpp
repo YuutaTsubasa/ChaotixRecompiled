@@ -17,6 +17,7 @@
 #include "frontend/ghost.h"
 #include "frontend/jukebox.h"
 #include "frontend/time_attack.h"
+#include "frontend/vs_race.h"
 #include "frontend/level_select.h"
 #include "frontend/zone_tour.h"
 #include "frontend/input_display.h"
@@ -55,6 +56,7 @@
 #include "net/machine_game.h"
 #include "net/netplay.h"
 #include "net/udp_socket.h"
+#include "net/vs_link.h"
 #include "renderer/game_font.h"
 #include "renderer/sprite_pack.h"
 #include "renderer/sprite_sheet.h"
@@ -184,6 +186,9 @@ struct App {
     std::vector<CharacterMod> portrait_mods;
     struct Press { uint64_t frame, duration; uint16_t buttons; };
     std::vector<Press> script;
+    // --vs-press: player 2's scripted pad in a VS RACE on one screen (issue
+    // #203), counted in player 1's frames like --press.
+    std::vector<Press> script2;
     // --hold: the same thing but fed into the host's own input path, so it
     // passes through the menu and the Start interception the way a real
     // button does. --press goes straight to the emulated pad instead.
@@ -241,6 +246,7 @@ struct App {
     // --stage FRAME:PLACE:LEVEL:TIME:PLAYER:PARTNER:2P, for testing: any
     // place, the special stage included, started as TIME ATTACK starts one.
     uint64_t cli_stage_frame = 0;
+    uint64_t cli_vs_frame = 0;   // --vs-race: a VS RACE on one screen started at this frame
     stage_select::Request cli_stage{};
     std::function<void(const stage_select::Request&)> start_stage;
     // --log-timing: a line a second with the frame rate and the slowest pass.
@@ -406,6 +412,44 @@ struct App {
         std::unique_ptr<Machine> own_title;
         bool own_handed_over = false;
     } net;
+    // VS RACE (issue #203, frontend/vs_race.h, docs/VS_RACE.md): two players
+    // race through a level, each in a game of their own, the other drawn as a
+    // ghost. LOCAL: player 2's game is a second machine, run after player 1's
+    // every frame (the recompiled code bound to each in turn), the window
+    // split between them. ONLINE: only this side's game runs; the link
+    // carries its start and its pads to the other side, and the other's back
+    // to be played as a ghost on a machine of its own (ghost::Player, live).
+    struct Vs {
+        bool on = false;              // from START / HOST / JOIN until the race is left or over
+        bool online = false;
+        bool handing = false;         // putting the title back for the race (it goes on)
+        stage_select::Request stage;  // place, level, time of day
+        vs_race::Team team[2];        // online: [0] this side's, [1] the other's
+        vs_race::Layout layout = vs_race::Layout::Auto;
+        vs_race::Follower follow[2];  // online: [1] is not used (the link says)
+        vs_race::Characters chars[2];
+        vs_race::Race race;
+        // Local: player 2's game, Start tapped for it until it takes its
+        // stage, its rumble, its sound waiting to be mixed in, its picture.
+        std::unique_ptr<Machine> m2;
+        std::shared_ptr<SpriteRecorder> sprites2;
+        int kick2 = -1;
+        rumble::Detector rumble2;
+        std::vector<int16_t> audio2;
+        SDL_Texture* texture2 = nullptr;
+        std::vector<uint32_t> pic[2];
+        // Online.
+        net::VsLink link;
+        net::VsLink::Phase seen = net::VsLink::Phase::Idle;
+        std::string notice_seen;
+        std::vector<uint8_t> start;   // this side's start state, sent once
+        ghost::Player other;
+        bool other_started = false;
+        // The end: when it was decided, and when the result was shown.
+        uint64_t decided_ms = 0;
+        bool told = false;
+        vs_race::Race::End told_end = vs_race::Race::End::Racing;
+    } vs;
     bool text_input_on = false;   // the system's text input, for a text row of the menu
     // RetroAchievements (issue #167, frontend/retro_achievements.h): the
     // client while it is switched on, the box its requests' threads hand
@@ -423,6 +467,10 @@ struct App {
     // as the game is up, as HOST / JOIN on the NETPLAY page would.
     int cli_net_host = -1;
     std::string cli_net_join;
+    // --vs-host PORT / --vs-join ADDRESS: a VS RACE online (issue #203), the
+    // stage and team from --vs-race (whose frame is then not used).
+    int cli_vs_host = -1;
+    std::string cli_vs_join;
 };
 
 // Rewind: a snapshot every other frame, so holding rewind goes back at twice
@@ -542,7 +590,8 @@ bool option_takes_value(const std::string& a) {
     static const char* with_value[] = {"--aspect", "--autotest", "--autotest-shot", "--window-size",
                                        "--press", "--user-dir", "--install", "--menu", "--keys", "--type", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
                                        "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
-                                       "--save-transfer", "--tour-file", "--poke"};
+                                       "--save-transfer", "--tour-file", "--poke", "--vs-race", "--vs-press", "--vs-layout",
+                                       "--vs-host", "--vs-join"};
     for (const char* o : with_value)
         if (a == o) return true;
     return false;
@@ -759,7 +808,11 @@ std::string ghost_dir(const App& app) { return ghost::folder(app.store.root(), *
 // Back to the title screen. The game has no way there itself, so the copy
 // taken when we handed over is put back. That copy carries pointers into the
 // machine it came from, so the buses are re-pointed afterwards.
+void vs_drop(App& app);
+
 bool return_to_title(App& app) {
+    // A race on is over (issue #203): its games go with the title's return.
+    vs_drop(app);
     if (!app.title_snapshot) return false;
     // The save survives the trip back, as the cartridge's battery-backed SRAM
     // survives turning the console off: the snapshot holds the save as it was
@@ -872,6 +925,7 @@ std::string state_path(const App& app, int slot) {
 std::string states_locked(const App& app) {
     if (app.net.on) return "NOT IN NETPLAY";
     if (app.ta.running) return "NOT IN TIME ATTACK";
+    if (app.vs.on) return "NOT IN VS RACE";
     if (!app.handed_over) return "START THE GAME FIRST";
     if (app.stage_kick >= 0) return "THE STAGE IS STARTING";
     return "";
@@ -1148,6 +1202,11 @@ void apply_title_hold(App& app) {
 // Issue #20: the cheats switched on, set before each frame.
 void apply_cheats(App& app) {
     std::vector<cheats::Write> writes;
+    // None in a VS RACE (issue #203): a race is the same game for both.
+    if (app.vs.on) {
+        app.cheating = false;
+        return;
+    }
     for (const auto& c : cheats::builtin())
         if (app.cfg.cheats.count(c.key)) writes.insert(writes.end(), c.writes.begin(), c.writes.end());
     // The player's codes (issue #181): each on its own, so one that is not a
@@ -1164,7 +1223,7 @@ void apply_cheats(App& app) {
 // as they are for LEVEL SELECT (issue #51) and ZONE TOUR (issue #160), which
 // do too.
 void apply_lobby_shortcuts(App& app) {
-    const bool on = app.cfg.lobby_shortcuts && !app.ta.running && !app.ls.running && !app.tour.running;
+    const bool on = app.cfg.lobby_shortcuts && !app.ta.running && !app.ls.running && !app.tour.running && !app.vs.on;
     const int partner = on ? app.cfg.lobby_partner : -1;
     const int time = on ? app.cfg.lobby_time : -1;
     if (partner == app.m->lobby_partner && time == app.m->lobby_time) return;
@@ -1182,7 +1241,9 @@ void apply_lobby_shortcuts(App& app) {
 // over, or the shortcut off, GAMEPLAY's own setting is back, since this is
 // worked out afresh every frame and the setting itself is never changed.
 void apply_tether(App& app) {
-    const bool on = !app.ta.running;
+    // Nor in a VS RACE (issue #203): the online ghost plays the other game
+    // without the other side's options, so neither side has any.
+    const bool on = !app.ta.running && !app.vs.on;
     const bool picked_none = app.ls.solo_now() || app.m->lobby_partner == lobby::kPartnerNone;
     const int strength = on ? std::clamp(app.cfg.tether_strength, 0, tether::kStrengthCount - 1) : 0;
     // ZONE TOUR's NONE is SOLO that lends the partner back where the game
@@ -1198,7 +1259,8 @@ void apply_tether(App& app) {
 // setting, given before each frame. Off for TIME ATTACK runs, whose times and
 // ghosts compare like with like.
 void apply_chaos_forms(App& app) {
-    app.m->chaos_forms = mod_packs::builtin_enabled(app.cfg.mod_order, mod_packs::kChaosForms) && !app.ta.running;
+    app.m->chaos_forms =
+        mod_packs::builtin_enabled(app.cfg.mod_order, mod_packs::kChaosForms) && !app.ta.running && !app.vs.on;
 }
 
 // Settings and the cartridge save, written now. Android ends an app without
@@ -1527,6 +1589,7 @@ std::string upper_text(std::string s) {
 void netplay_begin(App& app, bool host) {
     App::Net& n = app.net;
     if (n.on) { notice(app, "NETPLAY", "ALREADY IN A SESSION", "DISCONNECT FIRST."); return; }
+    if (app.vs.on) { notice(app, "NETPLAY", "NOT DURING VS RACE", "LEAVE THE RACE FIRST."); return; }
     if (app.ta.running) { notice(app, "NETPLAY", "NOT IN TIME ATTACK"); return; }
     if (app.tour.running) { notice(app, "NETPLAY", "NOT IN ZONE TOUR"); return; }
     auto socket = std::make_unique<net::UdpSocket>();
@@ -1739,6 +1802,7 @@ std::string ra_pause_reason(const App& app) {
     s.time_attack = app.ta.running;
     s.zone_tour = app.tour.running;
     s.netplay = app.net.on;
+    s.vs_race = app.vs.on;
     return retro::pause_reason(s);
 }
 
@@ -1842,6 +1906,8 @@ void send_pulse(App& app, int player, const rumble::Pulse& p) {
 // the window in the background, or RUMBLE OFF; the detector itself leaves out
 // the demo, the game's pause and everything but play. An autotest only logs
 // what it would do, so tests never shake a controller someone has plugged in.
+void vs_rumble(App& app, rumble::Level level, bool on);
+
 void follow_rumble(App& app, int frames_run) {
     if (!frames_run) return;  // nothing new to see
     const rumble::Level level = rumble::Level(std::clamp(app.cfg.rumble, 0, rumble::kLevelCount - 1));
@@ -1853,7 +1919,10 @@ void follow_rumble(App& app, int frames_run) {
         Machine& m;
         ~Drain() { m.sound_calls.clear(); }
     } drain{*app.m};
-    if (level == rumble::Level::Off || !app.focused || app.menu.open() || app.jukebox_open || app.rewinding) {
+    const bool feel = !(level == rumble::Level::Off || !app.focused || app.menu.open() || app.jukebox_open ||
+                        app.rewinding);
+    vs_rumble(app, level, feel);  // player 2's own game in a VS RACE on one screen
+    if (!feel) {
         app.rumble.reset();
         // With the menu open a pulse may be the RUMBLE row's sample: let it
         // run its length (a game's pulse is as short).
@@ -1938,6 +2007,526 @@ int netplay_pass(App& app, uint16_t local, int frames) {
 double host_seconds();
 void speedrun_reset(App& app);
 
+// ---------------------------------------------------------------------------
+// VS RACE (issue #203, frontend/vs_race.h, docs/VS_RACE.md). Two players race
+// through a level, each in a game of their own with the team they picked, the
+// other drawn into it as a ghost; the first to the goal wins. Nothing of the
+// game is changed: a race is two ordinary games and a referee watching them.
+// ---------------------------------------------------------------------------
+constexpr float kVsSplitGap = 4.0f;            // window pixels between the halves
+constexpr uint64_t kVsAfterDecidedMs = 10000;  // the race goes on this long after it is decided
+constexpr size_t kVsAudioSlack = 4096;         // player 2's sound waiting to be mixed in, at most
+
+// The players as the result names them: on one screen by number; online
+// this side is YOU.
+std::string vs_headline(const App& app) {
+    const vs_race::Race& r = app.vs.race;
+    if (!app.vs.online) return r.headline();
+    switch (r.end()) {
+    case vs_race::Race::End::Goal: return r.winner() == 0 ? "YOU WIN" : "YOUR RIVAL WINS";
+    case vs_race::Race::End::OtherLeft: return r.winner() == 0 ? "YOU WIN - YOUR RIVAL LEFT" : "YOUR RIVAL WINS";
+    case vs_race::Race::End::OtherOut:
+        return r.winner() == 0 ? "YOU WIN - YOUR RIVAL DID NOT FINISH" : "YOUR RIVAL WINS";
+    default: return r.headline();
+    }
+}
+
+std::string vs_times(const App& app) {
+    const vs_race::Race& r = app.vs.race;
+    if (app.vs.online) return "YOU " + r.time_text(0) + "   RIVAL " + r.time_text(1);
+    return "1P " + r.time_text(0) + "   2P " + r.time_text(1);
+}
+
+// Back to how things were before the race (the caller puts the title back).
+void vs_drop(App& app) {
+    App::Vs& v = app.vs;
+    if (!v.on || v.handing) return;
+    v.on = false;
+    if (v.online) {
+        const net::VsLink::Phase p = v.link.phase();
+        if (p == net::VsLink::Phase::Racing || p == net::VsLink::Phase::Connecting || p == net::VsLink::Phase::Waiting)
+            v.link.leave(uint32_t(SDL_GetTicks()));
+        LOGI("vs", "race over: %s (link: %s)", v.race.headline().c_str(), v.link.end_reason().c_str());
+    } else {
+        LOGI("vs", "race over: %s", v.race.headline().c_str());
+    }
+    v.link = net::VsLink{};
+    v.seen = net::VsLink::Phase::Idle;
+    v.notice_seen.clear();
+    v.other.stop();
+    v.other_started = false;
+    v.start.clear();
+    v.m2.reset();
+    v.sprites2.reset();
+    v.kick2 = -1;
+    v.audio2.clear();
+    v.rumble2.reset();
+    for (int p = 0; p < 2; ++p) {
+        v.follow[p].cancel();
+        v.chars[p].reset();
+    }
+    v.decided_ms = 0;
+    v.told = false;
+    if (app.recompiled) bind_recompiled_code(*app.m);
+    // The awards start again from here rather than count the race's frames.
+    app.achievements.forget_previous();
+    app.rumble.reset();
+}
+
+// Player 1's game to the stage, as LEVEL SELECT hands over (from the title
+// screen; NO SAVE): Start tapped until the request is taken.
+void vs_hand_over(App& app, const stage_select::Request& r) {
+    app.vs.handing = true;  // the title put back is part of the race
+    if (app.handed_over) return_to_title(app);
+    app.vs.handing = false;
+    if (!app.title_snapshot) app.title_snapshot = std::make_unique<Machine>();
+    *app.title_snapshot = *app.m;
+    app.m->stage_request = r;
+    app.m->stage_pending = true;
+    app.handed_over = true;
+    app.rewind.clear();
+    app.rewind_music.clear();
+    app.inject_start = 0;
+    app.stage_kick = 0;
+    app.fast_forward = false;
+    app.ta.cancel();
+    app.ls.cancel();
+    app.tour.cancel();
+    stop_ghost(app);
+    speedrun_reset(app);
+    app.recorded_stages.push_back({app.m->frame_count, r, app.m->wide_extra, app.m->wide_extra_bottom,
+                                   app.cfg.six_button});
+    app.vs.follow[0].begin(r);
+    app.vs.chars[0].reset();
+}
+
+stage_select::Request vs_stage_from_config(const Config& c) {
+    stage_select::Request st;
+    st.place = uint16_t(c.vs_place);
+    st.level = uint16_t(c.vs_level);
+    st.attime = uint16_t(c.vs_time);
+    return st;
+}
+
+bool vs_can_start(App& app) {
+    if (app.net.on) { notice(app, "VS RACE", "NOT DURING NETPLAY", "DISCONNECT FIRST."); return false; }
+    if (app.vs.on) { notice(app, "VS RACE", "A RACE IS ON", "LEAVE IT FIRST."); return false; }
+    if (!vs_race::raceable(vs_stage_from_config(app.cfg))) {
+        notice(app, "VS RACE", "NOT A STAGE TO RACE", "PICK ANOTHER ZONE OR ACT.");
+        return false;
+    }
+    return true;
+}
+
+SDL_Texture* vs_texture(App& app) {
+    if (!app.vs.texture2) {
+        app.vs.texture2 = SDL_CreateTexture(app.renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                            kScreenWidth, kScreenHeight);
+    }
+    if (app.vs.texture2)
+        SDL_SetTextureScaleMode(app.vs.texture2, app.cfg.linear_filter ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    return app.vs.texture2;
+}
+
+// LOCAL: player 2's game is a second machine, the same game as player 1's at
+// this moment (the title screen, the same save), asked for the same stage
+// with player 2's team.
+void vs_start_local(App& app) {
+    if (!vs_can_start(app)) return;
+    App::Vs& v = app.vs;
+    const stage_select::Request st = vs_stage_from_config(app.cfg);
+    for (int p = 0; p < 2; ++p) v.team[p] = {app.cfg.vs_player[p], app.cfg.vs_combi[p]};
+    v.layout = vs_race::Layout(std::clamp(app.cfg.vs_layout, 0, 2));
+    vs_hand_over(app, vs_race::request(st, v.team[0]));
+    // The title the hand-over kept is the moment both games start from.
+    const Machine& from = *app.title_snapshot;
+    auto m2 = std::make_unique<Machine>();
+    m2->load_rom(Rom(app.m->rom));
+    m2->reset();
+    if (app.recompiled) {
+        bind_recompiled_code(*m2);
+        install_recompiled_code(*m2, true);
+        bind_recompiled_code(*app.m);
+    }
+    std::string why;
+    if (!savestate::load(*m2, savestate::save(from), &why)) {
+        LOGW("vs", "player 2's game: %s", why.c_str());
+        notice(app, "VS RACE", "CANNOT START", upper_text(why));
+        return_to_title(app);
+        return;
+    }
+    std::memcpy(m2->sram, from.sram, sizeof m2->sram);
+    m2->audio_enabled = app.m->audio_enabled;
+    v.sprites2 = std::make_shared<SpriteRecorder>();
+    m2->sprites = v.sprites2;
+    const stage_select::Request r2 = vs_race::request(st, v.team[1]);
+    m2->stage_request = r2;
+    m2->stage_pending = true;
+    v.kick2 = 0;
+    v.m2 = std::move(m2);
+    v.follow[1].begin(r2);
+    v.chars[1].reset();
+    v.rumble2.reset();
+    v.audio2.clear();
+    v.race.begin();
+    v.online = false;
+    v.on = true;
+    v.decided_ms = 0;
+    v.told = false;
+    vs_texture(app);
+    app.menu.close();
+    LOGI("vs", "local race: place %u level %u time %u, player 1 %s, player 2 %s", unsigned(st.place),
+         unsigned(st.level), unsigned(st.attime), vs_race::team_name(v.team[0]).c_str(),
+         vs_race::team_name(v.team[1]).c_str());
+    notice(app, "VS RACE", "PLAYER 1 VS PLAYER 2",
+           upper_text(vs_race::team_name(v.team[0]) + " VS " + vs_race::team_name(v.team[1])));
+}
+
+// ONLINE: netplay's port and address, the VS RACE link (net/vs_link.h). The
+// host's stage is raced; each side picks its own team.
+void vs_start_online(App& app, bool host) {
+    if (!vs_can_start(app)) return;
+    App::Vs& v = app.vs;
+    auto socket = std::make_unique<net::UdpSocket>();
+    std::string why;
+    net::Endpoint at;
+    if (!host && !net::UdpSocket::resolve(app.cfg.netplay_address, net::kDefaultPort, at, &why)) {
+        notice(app, "VS RACE", "CANNOT JOIN", upper_text(why));
+        return;
+    }
+    if (!socket->open(host ? uint16_t(app.cfg.netplay_port) : 0, &why, host ? nullptr : &at)) {
+        notice(app, "VS RACE", host ? "CANNOT HOST" : "CANNOT JOIN", upper_text(why));
+        return;
+    }
+    const uint16_t port = socket->local_port();
+    // The race starts from the title screen, whatever the game is doing now.
+    if (app.handed_over) return_to_title(app);
+    v.team[0] = {app.cfg.vs_player[0], app.cfg.vs_combi[0]};
+    const net::VsTeam team{uint16_t(v.team[0].player), uint16_t(v.team[0].combi)};
+    const net::Identity id = net::MachineGame(*app.m).identity();
+    v.link = net::VsLink{};
+    if (host) {
+        v.link.host(std::move(socket), id, vs_stage_from_config(app.cfg), team, net::VsLink::Options{}, net_now());
+        LOGI("vs", "hosting a race on UDP port %u", unsigned(port));
+        notice(app, "VS RACE", "WAITING FOR YOUR RIVAL", "ON UDP PORT " + std::to_string(port));
+    } else {
+        v.link.join(std::move(socket), at, id, team, net::VsLink::Options{}, net_now());
+        LOGI("vs", "joining a race at %s", net::UdpSocket().describe(at).c_str());
+        notice(app, "VS RACE", "CONNECTING", upper_text(net::UdpSocket().describe(at)));
+    }
+    v.seen = v.link.phase();
+    v.notice_seen.clear();
+    v.online = true;
+    v.on = true;
+    v.race.begin();
+    v.decided_ms = 0;
+    v.told = false;
+    v.other_started = false;
+    v.start.clear();
+    stop_ghost(app);
+    app.fast_forward = false;
+}
+
+std::string vs_status(const App& app) {
+    const App::Vs& v = app.vs;
+    if (!v.on) return "NO RACE";
+    if (v.race.decided()) return vs_headline(app);
+    if (!v.online) return v.follow[0].started() && v.follow[1].started() ? "RACING" : "STARTING";
+    switch (v.link.phase()) {
+    case net::VsLink::Phase::Waiting: return "WAITING FOR YOUR RIVAL";
+    case net::VsLink::Phase::Connecting: return "CONNECTING";
+    case net::VsLink::Phase::Racing: {
+        std::string t = "RACING - PING " + std::to_string(v.link.ping_ms()) + " MS";
+        if (!v.other_started) {
+            const int pct = int(v.link.their_start_progress() * 100.0f + 0.5f);
+            t += " - RIVAL " + std::to_string(pct) + "%";
+        }
+        return t;
+    }
+    default: return "OVER";
+    }
+}
+
+// Before player 1's frame: online, what this side sends.
+void vs_before_frame(App& app) {
+    App::Vs& v = app.vs;
+    if (!v.on) return;
+    // The other player is drawn from the sprites the 32X drew: recorded.
+    if (!app.sprites) app.sprites = std::make_shared<SpriteRecorder>();
+    if (app.m->sprites != app.sprites) app.m->sprites = app.sprites;
+    // Player 2 plays a game of their own (online: the other side's), and the
+    // ghost carries pad 1 only.
+    app.m->input.pad[1] = 0;
+    if (!v.online) return;
+    if (v.follow[0].started()) {
+        v.link.push(app.m->input.pad[0], ghost::Settings::of(*app.m));
+        if (v.other_started) v.other.advance();
+    }
+}
+
+// After player 1's frame: the race watches it; LOCAL runs player 2's frame,
+// with player 2's pad, and mixes its sound effects in (its music is not
+// heard: two tunes at once are noise, and both play the same stage's).
+void vs_after_frame(App& app, uint16_t pad2, size_t first_sample) {
+    App::Vs& v = app.vs;
+    if (!v.on) return;
+    if (v.follow[0].active()) {
+        const bool before = v.follow[0].started();
+        v.follow[0].after_frame(*app.m);
+        v.chars[0].after_frame(*app.m, v.follow[0].in_play());
+        if (v.online && v.follow[0].started() && !before) {
+            v.start = savestate::save(*app.m, {}, 0, 0);
+            v.link.set_start(v.start);
+        }
+    }
+    if (v.online || !v.m2) return;
+    Machine& m2 = *v.m2;
+    // The same settings as player 1's game (the margins, the tether, ...);
+    // its pad is player 2's, with player 2's six-button choice.
+    net::NetSettings ns = net::NetSettings::of(*app.m);
+    ns.six_button[0] = app.m->input.six_button[1];
+    ns.six_button[1] = false;
+    ns.apply(m2);
+    uint16_t b = pad2;
+    if (v.kick2 >= 0) {
+        if ((!m2.stage_pending && m2.mode_request < 0) || v.kick2 > 900) {
+            v.kick2 = -1;
+        } else {
+            if (v.kick2 % 24 < 6) b |= PAD_START;
+            ++v.kick2;
+        }
+    }
+    m2.input.pad[0] = b;
+    m2.input.pad[1] = 0;
+    if (m2.vdp.tiles != app.tiles) m2.vdp.tiles = app.tiles;
+    if (m2.characters != app.character_palettes) m2.characters = app.character_palettes;
+    if (v.sprites2) {
+        v.sprites2->set_pack(app.sprite_pack);
+        v.sprites2->set_start_glide(app.cfg.smooth_start);
+    }
+    if (m2.sprites != v.sprites2) m2.sprites = v.sprites2;
+    m2.audio_enabled = app.m->audio_enabled;
+    audio::set_music_and_effect_levels(m2, 0.0f, float(app.cfg.effects_volume) / 100.0f);
+    if (app.recompiled) bind_recompiled_code(m2);
+    m2.run_frame();
+    if (app.recompiled) bind_recompiled_code(*app.m);
+    v.audio2.insert(v.audio2.end(), m2.audio_out.begin(), m2.audio_out.end());
+    m2.audio_out.clear();
+    m2.music_events.clear();
+    m2.pwm_events.clear();
+    const size_t room = app.m->audio_out.size() > first_sample ? app.m->audio_out.size() - first_sample : 0;
+    const size_t n = std::min(room, v.audio2.size());
+    for (size_t i = 0; i < n; ++i) {
+        const int s = int(app.m->audio_out[first_sample + i]) + int(v.audio2[i]);
+        app.m->audio_out[first_sample + i] = int16_t(std::clamp(s, -32768, 32767));
+    }
+    v.audio2.erase(v.audio2.begin(), v.audio2.begin() + ptrdiff_t(n));
+    if (v.audio2.size() > kVsAudioSlack) v.audio2.clear();  // the two drifted apart (player 1's sound off, say)
+    v.follow[1].after_frame(m2);
+    v.chars[1].after_frame(m2, v.follow[1].in_play());
+}
+
+// Online, after a pass: the link, the other player's ghost, what they said.
+void vs_follow_link(App& app) {
+    App::Vs& v = app.vs;
+    const uint32_t now = net_now();
+    v.link.update(now);
+    const net::VsLink::Phase p = v.link.phase();
+    if (p != v.seen) {
+        LOGI("vs", "%s -> %s (%s)", net::vs_phase_name(v.seen), net::vs_phase_name(p), v.link.peer().c_str());
+        v.seen = p;
+        if (p == net::VsLink::Phase::Racing && !v.follow[0].active()) {
+            v.team[1] = {int(v.link.their_team().player), int(v.link.their_team().combi)};
+            const stage_select::Request r = vs_race::request(v.link.stage(), v.team[0]);
+            vs_hand_over(app, r);
+            app.menu.close();
+            notice(app, "VS RACE", "THE RACE IS ON",
+                   upper_text(vs_race::team_name(v.team[0]) + " VS " + vs_race::team_name(v.team[1])) + " - PING " +
+                       std::to_string(v.link.ping_ms()) + " MS");
+        }
+    }
+    if (v.link.notice() != v.notice_seen) {
+        v.notice_seen = v.link.notice();
+        if (!v.notice_seen.empty()) notice(app, "VS RACE", upper_text(v.notice_seen));
+    }
+    if (p != net::VsLink::Phase::Racing && p != net::VsLink::Phase::Ended) return;
+    net::VsProgress mine;
+    const vs_race::Follower& f = v.follow[0];
+    mine.started = f.started();
+    mine.frames = f.frames();
+    mine.goal = f.goal();
+    mine.goal_frame = f.goal_frame();
+    mine.timed = f.timed();
+    mine.time = f.time();
+    mine.out = f.out();
+    v.link.set_progress(mine);
+    if (!v.other_started && v.link.their_start_ready()) {
+        ghost::Settings first;
+        if (v.link.their_first_settings(first)) {
+            ghost::Ghost g;
+            g.start = v.link.their_start();
+            g.request = vs_race::request(v.link.stage(), v.team[1]);
+            g.settings.push_back({0, first});
+            std::string why;
+            if (v.other.start_live(app.m->rom, std::move(g), true, &why)) {
+                v.other_started = true;
+                // In step with this side: as many frames asked as it has run.
+                for (uint32_t i = 0; i < f.frames(); ++i) v.other.advance();
+                LOGI("vs", "the other player's start arrived (%zu bytes) at frame %u", v.link.their_start().size(),
+                     f.frames());
+            } else {
+                LOGW("vs", "the other player's start does not load: %s", why.c_str());
+            }
+        }
+    }
+    if (v.other_started) {
+        std::vector<uint32_t> pads;
+        std::vector<ghost::SettingsChange> changes;
+        v.link.take(pads, changes);
+        if (!pads.empty() || !changes.empty()) v.other.feed(pads, changes);
+    }
+    const net::VsProgress& theirs = v.link.their_progress();
+    if (theirs.started) {
+        if (theirs.goal) v.race.goal(1, theirs.goal_frame);
+        if (theirs.timed) v.race.time(1, theirs.time);
+        if (theirs.out) v.race.out(1);
+        v.race.ran(1, theirs.frames);
+    }
+    if (p == net::VsLink::Phase::Ended) {
+        if (v.link.end() == net::VsLink::End::Left) v.race.left(0);
+        else if (v.link.end() != net::VsLink::End::None) v.race.left(1);
+    }
+}
+
+void vs_tell(vs_race::Race& race, int p, const vs_race::Follower& f) {
+    if (!f.started()) return;
+    if (f.goal()) race.goal(p, f.goal_frame());
+    if (f.timed()) race.time(p, f.time());
+    if (f.out()) race.out(p);
+    race.ran(p, f.frames());
+}
+
+void vs_finish(App& app) {
+    const std::string headline = vs_headline(app), times = vs_times(app);
+    const bool before_start = app.vs.online && !app.vs.follow[0].started();
+    const std::string link_end = app.vs.online ? app.vs.link.end_reason() : std::string();
+    vs_drop(app);
+    if (app.handed_over) return_to_title(app);
+    app.toasts.erase(std::remove_if(app.toasts.begin(), app.toasts.end(),
+                                    [](const App::Toast& t) { return t.caption == "VS RACE"; }),
+                     app.toasts.end());
+    if (before_start)
+        app.toasts.push_back({"NO RACE", upper_text(link_end), SDL_GetTicks() + 8000u, "VS RACE"});
+    else
+        app.toasts.push_back({headline, times, SDL_GetTicks() + 10000u, "VS RACE"});
+    app.menu.open_front();
+    app.menu.show_page("vsrace");
+}
+
+void vs_leave(App& app) {
+    if (!app.vs.on) return;
+    if (app.vs.online && app.vs.follow[0].started() && !app.vs.race.decided()) {
+        // Leaving is losing: the other side is told, and so is this one.
+        app.vs.link.leave(net_now());
+        app.vs.race.left(0);
+    }
+    vs_finish(app);
+}
+
+// Once a pass round the main loop, after the frames: the referee.
+void vs_pass(App& app) {
+    App::Vs& v = app.vs;
+    if (!v.on) return;
+    if (v.online) {
+        vs_follow_link(app);
+        if (!v.on) return;
+        vs_tell(v.race, 0, v.follow[0]);
+        if (v.link.phase() == net::VsLink::Phase::Ended && !v.follow[0].started()) {
+            vs_finish(app);  // gone before the race began
+            return;
+        }
+    } else {
+        vs_tell(v.race, 0, v.follow[0]);
+        vs_tell(v.race, 1, v.follow[1]);
+    }
+    const uint64_t now = SDL_GetTicks();
+    if (v.race.decided() && !v.decided_ms) {
+        v.decided_ms = now;
+        LOGI("vs", "decided: %s (%s)", vs_headline(app).c_str(), vs_times(app).c_str());
+        app.toasts.push_back({vs_headline(app), vs_times(app), now + 6000u, "VS RACE"});
+    }
+    // Once both are done (or a while after it was decided, for the one still
+    // on the way), back to VS RACE with the result.
+    if (v.decided_ms && (v.race.over() || now - v.decided_ms > kVsAfterDecidedMs ||
+                         (app.autotest_frames && now - v.decided_ms > 1000)))
+        vs_finish(app);
+}
+
+// The two pictures with the other player drawn into each (online: this
+// side's only, as the ghost has it now).
+const uint32_t* vs_picture(App& app, int p) {
+    App::Vs& v = app.vs;
+    const Machine& m = p == 0 ? *app.m : *v.m2;
+    if (app.menu.open() && !app.menu.on_title()) return m.framebuffer;
+    if (v.online) {
+        if (!v.other_started || !v.follow[0].in_play()) return m.framebuffer;
+        ghost::Frame f;
+        if (!v.other.latest(f, app.autotest_frames ? 1000.0 : 4.0) || !f.visible) return m.framebuffer;
+        vs_race::compose(m, v.chars[0], f, v.pic[0]);
+        return v.pic[0].data();
+    }
+    if (!v.follow[p].in_play()) return m.framebuffer;
+    vs_race::compose(m, v.chars[p], v.chars[1 - p].shown(), v.pic[p]);
+    return v.pic[p].data();
+}
+
+// The window's halves, for the layout chosen; the pictures' shape is the
+// game's (4:3, wider with widescreen's margins).
+vs_race::Layout vs_halves(const App& app, int ow, int oh, vs_race::Rect out[2]) {
+    const float aspect = app.cfg.widescreen ? 480.0f / 240.0f : 4.0f / 3.0f;
+    return vs_race::split(app.vs.layout, float(ow), float(oh), aspect, kVsSplitGap, out);
+}
+
+// Widescreen's margins in a race on one screen follow each half's shape,
+// the same for both games.
+void vs_margins(App& app) {
+    if (!app.vs.on || app.vs.online || !app.cfg.widescreen) return;
+    int ow = 0, oh = 0;
+    SDL_GetRenderOutputSize(app.renderer, &ow, &oh);
+    vs_race::Rect r[2];
+    vs_halves(app, ow, oh, r);
+    const double fa = r[0].h > 0 ? double(r[0].w) / double(r[0].h) : 4.0 / 3.0;
+    app.m->wide_extra = widescreen_extra(fa, patches::kMaxWideExtra);
+    app.m->wide_extra_bottom = widescreen_rows(fa, patches::kMaxWideExtraBottom);
+}
+
+// Player 2's rumble (LOCAL): its own game's hits, on player 2's pads.
+void vs_rumble(App& app, rumble::Level level, bool on) {
+    App::Vs& v = app.vs;
+    if (!v.on || v.online || !v.m2) return;
+    Machine& m2 = *v.m2;
+    m2.log_sound_calls = level != rumble::Level::Off;
+    struct Drain {
+        Machine& m;
+        ~Drain() { m.sound_calls.clear(); }
+    } drain{m2};
+    if (!on) {
+        v.rumble2.reset();
+        return;
+    }
+    const std::vector<rumble::Hit> hits = v.rumble2.update(m2);
+    if (hits.empty()) return;
+    const rumble::Pulse p = rumble::route(hits, level, false, -1)[0];
+    if (p.none()) return;
+    if (app.autotest_frames) {
+        LOGI("rumble", "frame %llu: player 2 (VS RACE) low %04X high %04X %u ms (autotest: not sent)",
+             (unsigned long long)m2.frame_count, unsigned(p.low), unsigned(p.high), unsigned(p.ms));
+        return;
+    }
+    send_pulse(app, 1, p);
+}
+
+
 void follow_time_attack(App& app) {
     if (!app.ta.update(*app.m)) return;
     app.run.stop(host_seconds());
@@ -1999,6 +2588,7 @@ void follow_level_select(App& app) {
 // hand-over, with the slot's Chaos Rings and score in the request.
 void start_tour(App& app, int slot) {
     if (slot < 0 || slot >= zone_tour::kSlotCount) return;
+    if (app.vs.on) { notice(app, "VS RACE", "A RACE IS ON", "LEAVE IT FIRST."); return; }
     // Starting a stage on one side only would split the two games.
     if (app.net.on) { notice(app, "NETPLAY", "NOT DURING NETPLAY", "DISCONNECT FIRST."); return; }
     const zone_tour::Slot& s = app.tour_slots.slots[slot];
@@ -2580,7 +3170,7 @@ std::vector<std::string> mod_folders(const App& app, const char* kind) {
 // costs a little every frame. Called every frame, as a copy of the machine
 // put back (the title snapshot) may carry another one.
 void update_sprite_recorder(App& app) {
-    const bool want = app.sprite_pack || app.cfg.dump_graphics || app.cfg.smooth_start;
+    const bool want = app.sprite_pack || app.cfg.dump_graphics || app.cfg.smooth_start || app.vs.on;
     if (!want) app.sprites.reset();
     else if (!app.sprites) app.sprites = std::make_shared<SpriteRecorder>();
     if (app.sprites) {
@@ -3248,6 +3838,8 @@ int main(int argc, char** argv) {
         }
         else if (a == "--netplay-host" && i + 1 < argc) app.cli_net_host = std::atoi(argv[++i]);
         else if (a == "--netplay-join" && i + 1 < argc) app.cli_net_join = argv[++i];
+        else if (a == "--vs-host" && i + 1 < argc) app.cli_vs_host = std::atoi(argv[++i]);
+        else if (a == "--vs-join" && i + 1 < argc) app.cli_vs_join = argv[++i];
         else if (a == "--show-achievements") menu_page = "awards";
         else if (a == "--window-size" && i + 1 < argc) {
             int w = 0, h = 0;
@@ -3263,6 +3855,38 @@ int main(int argc, char** argv) {
                 app.cli_stage.combi = uint16_t(cc);
                 app.cli_stage.two_players = two != 0;
             }
+        } else if (a == "--vs-race" && i + 1 < argc) {
+            // FRAME:PLACE:LEVEL:TIME:P1:P1COMBI:P2:P2COMBI (issue #203): a
+            // VS RACE on one screen, as START RACE on its page would.
+            unsigned f = 0, pl = 0, lv = 0, tm = 0, a1 = 0, c1 = 0, a2 = 0, c2 = 0;
+            if (std::sscanf(argv[++i], "%u:%u:%u:%u:%u:%u:%u:%u", &f, &pl, &lv, &tm, &a1, &c1, &a2, &c2) == 8) {
+                app.cli_vs_frame = std::max(1u, f);
+                app.cfg.vs_online = false;
+                app.cfg.vs_place = int(pl);
+                app.cfg.vs_level = int(lv);
+                app.cfg.vs_time = int(tm);
+                app.cfg.vs_player[0] = int(a1);
+                app.cfg.vs_combi[0] = int(c1);
+                app.cfg.vs_player[1] = int(a2);
+                app.cfg.vs_combi[1] = int(c2);
+            }
+        } else if (a == "--vs-layout" && i + 1 < argc) {
+            app.cfg.vs_layout = int(vs_race::parse_layout(argv[++i], vs_race::Layout::Auto));
+        } else if (a == "--vs-press" && i + 1 < argc) {
+            // FRAME:BUTTON[+BUTTON]:DURATION, player 2's (as --press).
+            const std::string spec = argv[++i];
+            App::Press p{0, 4, 0};
+            const size_t c1 = spec.find(':'), c2 = spec.find(':', c1 + 1);
+            p.frame = std::strtoull(spec.substr(0, c1).c_str(), nullptr, 10);
+            const std::string names = spec.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1);
+            if (c2 != std::string::npos) p.duration = std::strtoull(spec.substr(c2 + 1).c_str(), nullptr, 10);
+            for (size_t st = 0;;) {
+                const size_t plus = names.find('+', st);
+                p.buttons |= pad_button_from_name(names.substr(st, plus == std::string::npos ? std::string::npos : plus - st).c_str());
+                if (plus == std::string::npos) break;
+                st = plus + 1;
+            }
+            app.script2.push_back(p);
         } else if (a == "--rewind-hold" && i + 1 < argc) {
             unsigned long long f = 0;
             int passes = 0;
@@ -3355,6 +3979,7 @@ int main(int argc, char** argv) {
         };
         hooks.start_stage = [&app](const stage_select::Request& r) {
             if (app.net.on) { notice(app, "NETPLAY", "NOT DURING NETPLAY", "DISCONNECT FIRST."); return; }
+            if (app.vs.on) { notice(app, "VS RACE", "A RACE IS ON", "LEAVE IT FIRST."); return; }
             // Same hand-over as START GAME, but from the title screen rather
             // than wherever the game happens to be: the request is applied at
             // the game's mode dispatcher, which a running level never reaches.
@@ -3401,6 +4026,7 @@ int main(int argc, char** argv) {
         hooks.start_level = [&app](const stage_select::Request& r, bool solo) {
             // Starting a stage on one side only would split the two games.
             if (app.net.on) { notice(app, "NETPLAY", "NOT DURING NETPLAY", "DISCONNECT FIRST."); return; }
+            if (app.vs.on) { notice(app, "VS RACE", "A RACE IS ON", "LEAVE IT FIRST."); return; }
             // LEVEL SELECT (issue #51): TIME ATTACK's hand-over, without its
             // clock, records, ghost or speedrun timer. The request is the
             // game's own stage select's, so it is NO SAVE (FFE01C = 0xFFFF):
@@ -3518,6 +4144,12 @@ int main(int argc, char** argv) {
         hooks.netplay_leave = [&app] { if (app.m) netplay_leave(app); };
         hooks.netplay_status = [&app] { return netplay_status(app); };
         hooks.netplay_active = [&app] { return app.net.on; };
+        hooks.vs_start_local = [&app] { if (app.m) vs_start_local(app); };
+        hooks.vs_host = [&app] { if (app.m) vs_start_online(app, true); };
+        hooks.vs_join = [&app] { if (app.m) vs_start_online(app, false); };
+        hooks.vs_leave = [&app] { if (app.m) vs_leave(app); };
+        hooks.vs_status = [&app] { return vs_status(app); };
+        hooks.vs_active = [&app] { return app.vs.on; };
         hooks.music_status = [&app] { return app.jukebox.status(); };
         hooks.music_keys = [&app]() -> const jukebox::Keys* {
             return app.jukebox_open && app.jukebox.status().ready ? &app.jukebox.keys() : nullptr;
@@ -3734,6 +4366,12 @@ int main(int argc, char** argv) {
     } else if (!app.cli_net_join.empty()) {
         app.cfg.netplay_address = app.cli_net_join;
         netplay_begin(app, false);
+    } else if (app.cli_vs_host > 0 || !app.cli_vs_join.empty()) {
+        app.cli_vs_frame = 0;
+        app.cfg.vs_online = true;
+        if (app.cli_vs_host > 0) app.cfg.netplay_port = app.cli_vs_host;
+        else app.cfg.netplay_address = app.cli_vs_join;
+        vs_start_online(app, app.cli_vs_host > 0);
     }
     bool menu_was_open = app.menu.open();
     while (app.running) {
@@ -3876,7 +4514,7 @@ int main(int argc, char** argv) {
         // Fast-forward (issue #45) is never on during a time attack run, so a
         // record is set at the game's own speed, nor under the menu.
         app.fast_forward = app.ff_state.update(fast_forward_held(app, touch_held), app.cfg.ff_mode,
-                                               app.ta.running || app.menu.open() || app.net.on);
+                                               app.ta.running || app.menu.open() || app.net.on || app.vs.on);
         // Rewind (issue #40): never in a time attack run, nor under the menu.
         // Turned off, its memory goes back.
         if (!app.cfg.rewind && app.rewind.snapshots()) {
@@ -3944,6 +4582,13 @@ int main(int argc, char** argv) {
             app.m->wide_extra = app.cfg.widescreen ? widescreen_extra(fa, patches::kMaxWideExtra) : 0;
             // A frame taller than 4:3 gets extra rows below instead.
             app.m->wide_extra_bottom = app.cfg.widescreen ? widescreen_rows(fa, patches::kMaxWideExtraBottom) : 0;
+            // VS RACE on one screen: each game's half instead (issue #203).
+            vs_margins(app);
+        }
+        if (app.cli_vs_frame && app.m->frame_count >= app.cli_vs_frame) {
+            app.cli_vs_frame = 0;
+            app.menu.close();
+            vs_start_local(app);
         }
         if (app.cli_stage_frame && app.m->frame_count >= app.cli_stage_frame && app.start_stage) {
             app.cli_stage_frame = 0;
@@ -4028,8 +4673,12 @@ int main(int argc, char** argv) {
             scripted |= stage_kick_button(app);
             scripted |= intro_kick_button(app);
             app.m->input.pad[0] = uint16_t(buttons | scripted);
-            app.recorded.push_back(uint32_t(uint16_t(buttons | scripted)) | uint32_t(raw2) << 16);
-            app.m->input.pad[1] = raw2;
+            uint16_t scripted2 = 0;
+            for (const auto& p : app.script2)
+                if (app.m->frame_count >= p.frame && app.m->frame_count < p.frame + p.duration) scripted2 |= p.buttons;
+            const uint16_t pad2 = uint16_t(raw2 | scripted2);
+            app.recorded.push_back(uint32_t(uint16_t(buttons | scripted)) | uint32_t(pad2) << 16);
+            app.m->input.pad[1] = pad2;
             for (App::Poke& p : app.pokes) {
                 if (!autotest || p.done || app.m->frame_count < p.frame) continue;
                 p.done = true;
@@ -4046,6 +4695,7 @@ int main(int argc, char** argv) {
             app.ghost_rec.before_frame(*app.m);
             // The ghost's frame runs on its own thread while this one runs.
             if (app.ghost.active()) app.ghost.advance();
+            vs_before_frame(app);
             app.m->run_frame();
             app.ghost_rec.after_frame(*app.m);
             app.ghost_live_camera.push(patches::camera_x(*app.m), patches::camera_y(*app.m));
@@ -4068,6 +4718,8 @@ int main(int argc, char** argv) {
             app.music.set_volume(audio::mixed_percent(app.cfg.mod_music_volume, app.cfg.music_volume));
             app.music.after_frame(*app.m, first_sample);
             app.samples.after_frame(*app.m, first_sample);
+            // VS RACE (issue #203): player 2's game on one screen, the race.
+            vs_after_frame(app, pad2, first_sample);
             follow_time_attack(app);
             follow_level_select(app);
             // While its frame is the tour's, for the tour's awards; the ending
@@ -4078,7 +4730,8 @@ int main(int argc, char** argv) {
                 rewind_push(app);
             // Not with the ring tether changed either (issue #43): the game
             // plays differently.
-            if (app.achievements_on && !app.cheating && !tether::any(*app.m) && !app.m->chaos_forms && !app.ls.running) {
+            if (app.achievements_on && !app.cheating && !tether::any(*app.m) && !app.m->chaos_forms && !app.ls.running &&
+                !app.vs.on) {
                 app.achievements_paused = false;
                 app.achievements.update(*app.m, [&](const achievements::Achievement& a) {
                     App::Toast t{a.title, a.description, SDL_GetTicks() + 5000, "AWARD GET!"};
@@ -4109,6 +4762,7 @@ int main(int argc, char** argv) {
         }
         ra_update(app, steps);
         follow_rumble(app, steps);
+        vs_pass(app);
         if (!autotest) accumulator = plan.reset_accumulator ? 0 : accumulator - plan.ticks * frame_ticks;
         else if (app.fast_forward) accumulator = 0;
         if (app.m->vdp.tiles != app.tiles) app.m->vdp.tiles = app.tiles;
@@ -4179,12 +4833,19 @@ int main(int argc, char** argv) {
         SDL_GetRenderOutputSize(app.renderer, &ow, &oh);
         SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
         SDL_RenderClear(app.renderer);
-        SDL_UpdateTexture(app.texture, nullptr, ghost_picture(app), kScreenWidth * 4);
+        // VS RACE (issue #203): the pictures with the other player drawn in;
+        // on one screen the window split between the two games.
+        const bool vs_split = app.vs.on && !app.vs.online && app.vs.m2;
+        SDL_UpdateTexture(app.texture, nullptr, app.vs.on ? vs_picture(app, 0) : ghost_picture(app), kScreenWidth * 4);
         app.cfg.viewport.image_aspect = image_aspect_for_size(app.m->fb_width, app.m->fb_width - 2 * app.m->fb_extra,
                                                               app.m->fb_height, app.m->fb_height - app.m->fb_extra_bottom);
-        ViewportResult vp = compute_viewport(app.cfg.viewport, ow, oh, app.m->fb_width, app.m->fb_height);
+        vs_race::Rect halves[2] = {{0, 0, float(ow), float(oh)}, {}};
+        if (vs_split) vs_halves(app, ow, oh, halves);
+        ViewportResult vp = compute_viewport(app.cfg.viewport, int(halves[0].w), int(halves[0].h), app.m->fb_width,
+                                             app.m->fb_height);
         SDL_FRect src{0, 0, float(app.m->fb_width), float(app.m->fb_height)};
-        SDL_FRect dst{float(vp.image.x), float(vp.image.y), float(vp.image.w), float(vp.image.h)};
+        SDL_FRect dst{halves[0].x + float(vp.image.x), halves[0].y + float(vp.image.y), float(vp.image.w),
+                      float(vp.image.h)};
         // Over the title screen on a portrait window the picture goes to the
         // top, leaving the room under it to the front end's list (issue #3).
         if (app.menu.on_title()) dst.y = Menu::title_picture_y(dst.y, float(ow), float(oh));
@@ -4215,6 +4876,22 @@ int main(int argc, char** argv) {
             }
         }
         SDL_RenderTexture(app.renderer, app.texture, &src, &dst);
+        if (vs_split) {
+            // Player 2's half, fitted the same way.
+            const Machine& m2 = *app.vs.m2;
+            if (SDL_Texture* t2 = vs_texture(app)) {
+                SDL_UpdateTexture(t2, nullptr, vs_picture(app, 1), kScreenWidth * 4);
+                ViewportConfig v2 = app.cfg.viewport;
+                v2.image_aspect = image_aspect_for_size(m2.fb_width, m2.fb_width - 2 * m2.fb_extra, m2.fb_height,
+                                                        m2.fb_height - m2.fb_extra_bottom);
+                const ViewportResult vp2 = compute_viewport(v2, int(halves[1].w), int(halves[1].h), m2.fb_width,
+                                                            m2.fb_height);
+                const SDL_FRect src2{0, 0, float(m2.fb_width), float(m2.fb_height)};
+                const SDL_FRect dst2{halves[1].x + float(vp2.image.x), halves[1].y + float(vp2.image.y),
+                                     float(vp2.image.w), float(vp2.image.h)};
+                SDL_RenderTexture(app.renderer, t2, &src2, &dst2);
+            }
+        }
         if (app.touch_enabled) {
             // The fast-forward button is not there during a time attack run,
             // and is lit while fast-forward is on (TOGGLE leaves it on).
@@ -4366,6 +5043,7 @@ int main(int argc, char** argv) {
     // The other player hears that this one left, rather than waiting for the
     // link to time out; a client gets its own game and save back first.
     netplay_leave(app);
+    vs_drop(app);  // a race on: the other side told, the second game gone
     ra_stop(app);
     if (!app.autotest_frames) {
         if (app.m->sram_dirty) app.store.store_sram(*app.m);
@@ -4380,6 +5058,7 @@ int main(int argc, char** argv) {
     // renderer they belong to still exists.
     app.backdrops.shutdown();
     SDL_DestroyTexture(app.texture);
+    if (app.vs.texture2) SDL_DestroyTexture(app.vs.texture2);
     SDL_DestroyRenderer(app.renderer);
     SDL_DestroyWindow(app.window);
     SDL_Quit();

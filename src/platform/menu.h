@@ -134,6 +134,16 @@ public:
         std::function<void()> netplay_leave;
         std::function<std::string()> netplay_status;
         std::function<bool()> netplay_active;
+        // VS RACE (issue #203, frontend/vs_race.h): the race the page sets up
+        // (in the settings: Config::vs_*), started on one screen, hosted or
+        // joined online (on netplay's port and address); left; how it is
+        // going, in a few words; and whether one is on.
+        std::function<void()> vs_start_local;
+        std::function<void()> vs_host;
+        std::function<void()> vs_join;
+        std::function<void()> vs_leave;
+        std::function<std::string()> vs_status;
+        std::function<bool()> vs_active;
         // TIME ATTACK and LEVEL SELECT's zone showcase (issue #53): a picture
         // of the stage asked for at its time of day (only the place, level
         // and AT-TIME count; platform/backdrops.h makes it on demand), with
@@ -269,7 +279,7 @@ private:
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
                       Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
-                      SaveData, Tour, TourSlot, TourRoute, Codes, RetroAchievements };
+                      SaveData, Tour, TourSlot, TourRoute, Codes, RetroAchievements, VsRace };
 
     struct Item {
         std::string label;
@@ -375,6 +385,9 @@ private:
     void build_mod_info();
     void build_music();
     void build_netplay();
+    // VS RACE (issue #203): LOCAL or ONLINE, the stage, the teams, and
+    // START (local) or HOST / JOIN (online).
+    void build_vs_race();
     void build_retro();
     // Text rows: start typing into `target` (only `allowed` characters, at
     // most `max_len`); `done` runs when the text is kept. Letters are made

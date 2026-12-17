@@ -239,6 +239,18 @@ struct Config {
     int netplay_port = 7845;
     std::string netplay_address;
     int netplay_delay = 2;
+    // [VsRace] Issue #203 (frontend/vs_race.h, docs/VS_RACE.md): the race set
+    // up last: LOCAL (split screen) or ONLINE (over netplay's link, the port
+    // and address above), the stage (the game's own values), each player's
+    // team (online, player 1's is this side's), and the split screen's
+    // layout (vs_race::Layout: 0 AUTO, 1 TOP / BOTTOM, 2 SIDE BY SIDE).
+    bool vs_online = false;
+    int vs_place = 0;
+    int vs_level = 1;
+    int vs_time = 0;
+    int vs_player[2] = {2, 0};   // KNUCKLES, MIGHTY
+    int vs_combi[2] = {7, 3};    // ESPIO, CHARMY BEE
+    int vs_layout = 0;
     // [Debug]
     bool debug_overlay = false;
     bool use_recompiled = true;

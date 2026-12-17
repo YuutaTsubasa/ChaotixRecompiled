@@ -564,6 +564,23 @@ forwards UDP port 7845, or both use a VPN such as Tailscale or ZeroTier.
 Save states, rewind, fast-forward, TIME ATTACK and cheats are off during a
 session. See [docs/NETPLAY.md](docs/NETPLAY.md).
 
+## VS RACE
+
+VS RACE on the front menu races two players through a level, each with the
+team they pick; the first to the goal wins, and the result shows the winner
+and both times. **LOCAL** splits the window between two games (one over the
+other, or side by side; AUTO picks the larger), player 1 and player 2 on
+their own controls, each with their own rumble; you hear player 1's music and
+both players' sound effects. **ONLINE** uses NETPLAY's port and address: one
+player hosts (and picks the stage), the other joins, and each sees the other
+as a ghost in their own game, as in TIME ATTACK. A slow link never holds your
+game up; a player who leaves or drops out loses. Achievements,
+RetroAchievements, cheats, save states, rewind and fast-forward are off during
+a race. Items and other modifiers are not part of it yet. See
+[docs/VS_RACE.md](docs/VS_RACE.md).
+
+![VS RACE on one screen](docs/images/issue-203-vs-race.png)
+
 ## Volume and touch controls
 
 OPTIONS > SOUND has VOLUME (everything), MUSIC and EFFECTS. The sound driver's sound

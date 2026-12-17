@@ -140,6 +140,10 @@ TEST(retro, what_pauses_it) {
     s = {};
     s.netplay = true;
     CHECK(!retro::pause_reason(s).empty());
+    // VS RACE (issue #203): two games racing, neither the player's own play.
+    s = {};
+    s.vs_race = true;
+    CHECK_STR(retro::pause_reason(s), std::string("VS RACE"));
 }
 
 #if CHAOTIX_HAVE_RCHEEVOS

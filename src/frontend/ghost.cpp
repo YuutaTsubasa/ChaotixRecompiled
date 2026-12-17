@@ -522,8 +522,53 @@ void CameraTrail::get(int& x, int& y) const {
 
 Player::~Player() { stop(); }
 
+bool Player::start_live(const Rom& rom, Ghost g, bool threaded, std::string* why) {
+    g.inputs.clear();
+    if (!start(rom, std::move(g), threaded, why)) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    live_ = true;
+    return true;
+}
+
+void Player::feed(const std::vector<uint32_t>& pads, const std::vector<SettingsChange>& changes) {
+    if (!started_ || !live_) return;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const SettingsChange& c : changes)
+            if (ghost_.settings.empty() || c.frame > ghost_.settings.back().frame) ghost_.settings.push_back(c);
+        ghost_.inputs.insert(ghost_.inputs.end(), pads.begin(), pads.end());
+    }
+    if (threaded_) cv_.notify_one();
+    else pump();
+}
+
+uint64_t Player::fed() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return ghost_.inputs.size();
+}
+
+uint64_t Player::asked() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return target_;
+}
+
+bool Player::runnable() const {
+    return status_.frames < target_ && (!live_ || status_.ended || status_.frames < ghost_.inputs.size());
+}
+
+void Player::pump() {
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!runnable()) return;
+        }
+        run_one();
+    }
+}
+
 bool Player::start(const Rom& rom, Ghost g, bool threaded, std::string* why) {
     stop();
+    live_ = false;
     auto m = std::make_unique<Machine>();
     m->load_rom(Rom(rom));
     m->reset();
@@ -567,6 +612,14 @@ void Player::stop() {
 
 void Player::advance() {
     if (!started_) return;
+    if (!threaded_ && live_) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            ++target_;
+        }
+        pump();
+        return;
+    }
     if (!threaded_) {
         run_one();
         return;
@@ -581,7 +634,7 @@ void Player::advance() {
 void Player::worker() {
     std::unique_lock<std::mutex> lock(mu_);
     for (;;) {
-        cv_.wait(lock, [this] { return quit_ || status_.frames < target_; });
+        cv_.wait(lock, [this] { return quit_ || runnable(); });
         if (quit_) return;
         lock.unlock();
         run_one();
@@ -605,6 +658,10 @@ void Player::run_one() {
     const auto t0 = std::chrono::steady_clock::now();
     const uint64_t i = st.frames;
     Frame f;
+    // Live, the pads and settings grow as they come (feed): read under the
+    // lock. A recorded ghost's never change.
+    std::unique_lock<std::mutex> fed_lock(mu_, std::defer_lock);
+    if (live_) fed_lock.lock();
     if (i >= ghost_.inputs.size()) {
         // The recorded run ended on its last input. Still going: it is not
         // the run that was recorded.
@@ -614,6 +671,7 @@ void Player::run_one() {
         while (next_setting_ < ghost_.settings.size() && ghost_.settings[next_setting_].frame <= i)
             ghost_.settings[next_setting_++].settings.apply(*m_);
         const uint32_t pads = ghost_.inputs[size_t(i)];
+        if (fed_lock.owns_lock()) fed_lock.unlock();
         m_->input.pad[0] = uint16_t(pads);
         m_->input.pad[1] = uint16_t(pads >> 16);
         m_->run_frame();
@@ -628,7 +686,7 @@ void Player::run_one() {
             st.ended = true;
             // A faithful replay ends where the run did, on its last frame,
             // with its time.
-            st.desynced = run_.time != ghost_.time || i + 1 != ghost_.inputs.size();
+            st.desynced = !live_ && (run_.time != ghost_.time || i + 1 != ghost_.inputs.size());
             if (!st.goal) st.time = run_.time;
         }
         // What the machine shows in a frame is the 32X picture listed at the
@@ -646,6 +704,7 @@ void Player::run_one() {
             held_.cam_y = patches::camera_y(*m_);
         }
     }
+    if (fed_lock.owns_lock()) fed_lock.unlock();
     f.index = i + 1;
     ++st.frames;
     last_ms_.store(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -662,8 +721,11 @@ bool Player::latest(Frame& out, double wait_ms) {
     if (!started_) return false;
     std::unique_lock<std::mutex> lock(mu_);
     if (threaded_ && wait_ms > 0)
-        done_cv_.wait_for(lock, std::chrono::duration<double, std::milli>(wait_ms),
-                          [this] { return status_.frames >= target_; });
+        done_cv_.wait_for(lock, std::chrono::duration<double, std::milli>(wait_ms), [this] {
+            // Live, only for frames whose pads are here.
+            return status_.frames >= (live_ && !status_.ended ? std::min<uint64_t>(target_, ghost_.inputs.size())
+                                                              : target_);
+        });
     out = frame_;
     return true;
 }
