@@ -20,6 +20,8 @@ constexpr uint32_t kWarpSine = 0x3C48;    // SDRAM: 256 int16, the warped blitte
 // level); anything else there is no object (start_glide.h).
 constexpr uint32_t kGlideObjects = 0xE034;
 constexpr uint32_t kGlideObjectsLo = 0x8000, kGlideObjectsHi = 0xE000;
+// The level camera's X ($FFDFE8, patches.h: the camera clamp's).
+constexpr uint32_t kCameraX = 0xDFE8;
 
 inline uint16_t be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
 inline uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
@@ -215,8 +217,12 @@ void SpriteRecorder::flipped(const Machine& m) {
     // The glide looks at each picture as it goes on display, and before the
     // next one is drawn: the layer must follow that one from its start.
     moves_on_ = false;
-    if (glide_on_) {
+    if (glide_on_ || follow_on_) {
         const SpriteList& shown = lists_[back ^ 1];
+        glide_.glides_on = glide_on_;
+        // The camera clamp moves the camera only in a widened picture.
+        glide_.follow_on = follow_on_ && m.wide_extra > 0;
+        const int32_t camera = int16_t(m.wram[kCameraX] << 8 | m.wram[kCameraX + 1]);
         // The characters' objects (start_glide.h): their screen positions
         // are still the ones the 68K put in this picture's commands, as the
         // buffer goes on display before it builds the next list.
@@ -227,6 +233,8 @@ void SpriteRecorder::flipped(const Machine& m) {
             anchors[who].seen = true;
             anchors[who].x = int16_t(m.wram[obj + 0x14] << 8 | m.wram[obj + 0x15]);
             anchors[who].y = int16_t(m.wram[obj + 0x16] << 8 | m.wram[obj + 0x17]);
+            anchors[who].world_x = int16_t(m.wram[obj + 8] << 8 | m.wram[obj + 9]);
+            anchors[who].camera_x = camera;
         }
         moves_on_ = glide_.picture(shown, moves_, anchors);
         moves_key_ = shown.serial << 1 | uint64_t(back ^ 1);
@@ -239,7 +247,7 @@ void SpriteRecorder::flipped(const Machine& m) {
 }
 
 void SpriteRecorder::update_layer() {
-    const bool want = pack_ || (glide_on_ && glide_.watching());
+    const bool want = pack_ || ((glide_on_ || follow_on_) && glide_.watching());
     if (!want) layer_.reset();
     else if (!layer_) layer_ = std::make_unique<SpriteLayer>();
 }
@@ -248,6 +256,15 @@ void SpriteRecorder::set_start_glide(bool on) {
     if (on == glide_on_) return;
     glide_on_ = on;
     glide_.reset();
+    moves_on_ = false;
+    shown_key_ = ~0ull;
+    update_layer();
+}
+
+void SpriteRecorder::set_camera_follow(bool on) {
+    if (on == follow_on_) return;
+    follow_on_ = on;
+    if (!glide_on_) glide_.reset();
     moves_on_ = false;
     shown_key_ = ~0ull;
     update_layer();

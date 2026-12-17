@@ -137,6 +137,12 @@ public:
     void set_start_glide(bool on);
     bool start_glide() const { return glide_on_; }
     const StartGlide& glide() const { return glide_; }
+    // A character drawn a camera's jump away from its object as a widened
+    // level starts (issue #136, start_glide.h), drawn where its object is.
+    // Picture only, in widened pictures only; the frontends put it on with
+    // widescreen.
+    void set_camera_follow(bool on);
+    bool camera_follow() const { return follow_on_; }
 
     // Dumping: each graphic drawn, once (by its name), into `pending` for
     // the frontend to write.
@@ -184,6 +190,7 @@ private:
 
     std::unique_ptr<SpriteLayer> layer_;
     bool glide_on_ = false;
+    bool follow_on_ = false;
     StartGlide glide_;
     std::vector<SpriteMove> moves_;  // for the displayed list, one per draw
     uint64_t moves_key_ = ~0ull;

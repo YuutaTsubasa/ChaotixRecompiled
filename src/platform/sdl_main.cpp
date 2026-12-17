@@ -2303,6 +2303,7 @@ void vs_after_frame(App& app, uint16_t pad2, size_t first_sample) {
     if (v.sprites2) {
         v.sprites2->set_pack(app.sprite_pack);
         v.sprites2->set_start_glide(app.cfg.smooth_start);
+        v.sprites2->set_camera_follow(app.cfg.widescreen);
     }
     if (m2.sprites != v.sprites2) m2.sprites = v.sprites2;
     m2.audio_enabled = app.m->audio_enabled;
@@ -3166,16 +3167,20 @@ std::vector<std::string> mod_folders(const App& app, const char* kind) {
 }
 
 // Puts the 32X sprite recorder on the machine when it is needed (a sprite
-// pack, the dump, or SMOOTH START on) and takes it off when not: recording
-// costs a little every frame. Called every frame, as a copy of the machine
-// put back (the title snapshot) may carry another one.
+// pack, the dump, SMOOTH START or widescreen on) and takes it off when not:
+// recording costs a little every frame. Called every frame, as a copy of the
+// machine put back (the title snapshot) may carry another one. With
+// widescreen it draws a character a camera's jump away as a widened level
+// starts where its object is (issue #136, runtime/start_glide.h).
 void update_sprite_recorder(App& app) {
-    const bool want = app.sprite_pack || app.cfg.dump_graphics || app.cfg.smooth_start || app.vs.on;
+    const bool want =
+        app.sprite_pack || app.cfg.dump_graphics || app.cfg.smooth_start || app.cfg.widescreen || app.vs.on;
     if (!want) app.sprites.reset();
     else if (!app.sprites) app.sprites = std::make_shared<SpriteRecorder>();
     if (app.sprites) {
         app.sprites->set_pack(app.sprite_pack);
         app.sprites->set_start_glide(app.cfg.smooth_start);
+        app.sprites->set_camera_follow(app.cfg.widescreen);
         app.sprites->dumping = app.cfg.dump_graphics;
     }
     if (app.m->sprites != app.sprites) app.m->sprites = app.sprites;

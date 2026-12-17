@@ -229,3 +229,77 @@ near the screen still scaled, and, where the game's object was at the
 character's place the picture before, that the object went with it. See
 [ISSUE_5_WIDESCREEN_FIXES.md](ISSUE_5_WIDESCREEN_FIXES.md), item 12.
 
+
+## The ball's sideways jump in widescreen (0.18.0)
+
+Reported on 0.18.0: in ISOLATED ISLAND the ball Knuckles falls in "makes
+sudden sideways jumps before returning to its original position", and
+"once it lands on the ground, its position suddenly snaps again". The
+videos are widened (about 61 px a side).
+
+![ISOLATED ISLAND from DATA LOAD, widened 61 px, frames 2442 to 2452, every second frame; the dotted line is X 160 of the 4:3 picture: 0.18.0 (top) and now (bottom)](images/issue-136-ball-jumps.png)
+
+### The sideways jump
+
+It is not SMOOTH START: it comes with SMOOTH START off, and only widened.
+It comes as a new game starts from DATA LOAD (title, DATA LOAD, an empty
+slot), not from ZONE TOUR, which loads the level a frame apart; the tests
+before only used ZONE TOUR.
+
+Measured with `--peek-every` (the camera at `$FFDFE8`, the player's object
+at `$FFAD88`: +8 its X, +$14 its screen X):
+
+- While the ball falls the camera is at X 0, the level's left edge. The ball
+  is fixed on the screen: its object's X is 160 and its screen X 160.
+- As the level loads (frame 2443) the camera clamp runs for the first time.
+  Widened, it keeps the camera E px inside the level's edges
+  (`kCamClampMin`, patches.h), so the camera goes from 0 to 61 in one frame.
+  The 32X never moves it there (its clamp's bound is 0).
+- The object follows the camera a frame later (frame 2444: X 160 + 61 =
+  221), but works its screen X out only every fourth frame. On frame 2444 it
+  did so before following: 160 - 61 = 99.
+- The next picture drew the ball at X 99, 61 px to the left, for four
+  frames, until the screen X was worked out again (frame 2448: 160).
+
+Whether the fourth frame falls there depends on the frame the level loads
+on, hence "occasionally".
+
+### The repair
+
+The picture is mended, as SMOOTH START does it; the machine keeps its own
+camera, objects and frame buffers. At each picture the recorder reads each
+character's object (the screen X, the X and the camera). If the object was
+drawn where it is the picture before (screen X = X - camera), then the
+camera moved by D (6 px or more), the object's X by the same D (it is
+fixed on the screen) and its screen X back by D, the screen X was left
+behind. The character's draws there are put D px further, where its object
+is, for as long as the three stay as they were (`Follow` in
+`runtime/start_glide.cpp`).
+
+- It is on with widescreen, whether SMOOTH START is or not: the app now
+  keeps the sprite recorder while widescreen is on (`update_sprite_recorder`).
+  `chaotix_headless --wide N` does the same; `--no-camera-follow` shows
+  0.18.0's picture. The run ends with `camera follow: N picture(s) ...`.
+- In play a camera following a character moves the object's X with it, but
+  the screen X stays (it is worked out every frame), so nothing is moved.
+  Random play in the five zones (levels 1, 3 and 5), the finished-run
+  recordings (one with a special stage) and play on from the island moved
+  only that one picture.
+
+Checked with `--hash-every 1 --state-hash-every 1`, SMOOTH START on and
+off, against `--no-camera-follow`: only frames 2446 to 2449 differ (the state
+hash takes in the picture), and they agree again from 2450. `--lockstep`
+from boot to frame 2700 is bit-identical.
+
+Tests: `start_glide.a_screen_x_left_behind_by_a_camera_jump_is_drawn_where_the_object_is`,
+`start_glide.a_camera_following_a_character_in_play_is_no_camera_jump`,
+`widescreen_isolated_island_ball_stays_put` (and `_smooth_start`),
+`widescreen_isolated_island_no_camera_follow_is_0_18_0`,
+`lockstep_widescreen_isolated_island_camera_follow`.
+
+### The snap after landing
+
+That one is the game's own. About half a second after Knuckles lands
+(frame 578 from ZONE TOUR), the 32X moves the camera 16 px right and down a
+little in one frame, and the level jumps under him; at 4:3 too (camera X 0
+to 16; widened 61 to 77). The port shows it as the 32X does.

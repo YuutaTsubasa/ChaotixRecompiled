@@ -48,6 +48,29 @@
 //    the object was elsewhere it says nothing: the RAM can be a picture
 //    ahead of the one shown, and a lone character falling into WORLD
 //    ENTRANCE is drawn away from its object.
+//
+// A character drawn a camera's jump away (issue #136, 0.18.0): in a widened
+// level the camera clamp keeps the camera E px inside the level's edges
+// (patches.h, kCamClampMin), so where a level starts with the camera at its
+// left edge it jumps from 0 to E in one frame as the clamp first runs. The
+// 32X never moves it there. As ISOLATED ISLAND starts (a new game from DATA
+// LOAD), Knuckles falls as a ball fixed on the screen at X 160: his object
+// follows the camera, its X (+8) going from 160 to 160 + E a frame after the
+// camera, but its screen X (+$14, which the ball's draw is put at) is worked
+// out only every fourth frame. When that comes on the frame between, it is
+// 160 - E, and the ball was drawn E px to the left for a picture (four
+// frames), then back: the "sudden sideways jump" of the report. Whether it
+// comes depends on the frame the level loads on (a new game from DATA LOAD
+// has it, ZONE TOUR not), and SMOOTH START has nothing to do with it.
+//
+// So with `follow_on` (the recorder sets it in a widened picture): a
+// character whose object was where it is drawn (screen X = X - camera) at
+// the picture before, and whose camera then moved by D, at least kMinJump,
+// with the object's X moving by D too (fixed on the screen) while its screen
+// X went back by D (still worked out from the X before) is drawn D px
+// further, where the object is. Only while the three stay as they were: the
+// next time the game works the screen X out it is right again. The machine
+// keeps its own picture, as with the glide.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -69,6 +92,9 @@ struct SpriteMove {
 struct GlideAnchor {
     bool seen = false;
     int32_t x = 0, y = 0;
+    // The object's X in the level (+8) and the camera's ($FFDFE8), for a
+    // screen X left behind by a camera's jump (above).
+    int32_t world_x = 0, camera_x = 0;
 };
 
 class StartGlide {
@@ -89,7 +115,10 @@ public:
     bool watching() const;
     void reset();
 
-    uint64_t glides = 0;  // glides started
+    bool glides_on = true;   // glides start (SMOOTH START)
+    bool follow_on = false;  // a screen X left behind by a camera's jump is mended (above)
+    uint64_t glides = 0;     // glides started
+    uint64_t follows = 0;    // characters drawn where their object is after a camera's jump
 
 private:
     struct Place {
@@ -106,6 +135,13 @@ private:
     GlideAnchor last_anchor_[2];
     Glide glide_[2];
     int fall_[2] = {0, 0};  // pictures falling (see above) up to the last
+    // A character's screen X left behind by a camera's jump: how far it is
+    // drawn on, while its object's screen X, X and the camera stay so.
+    struct Follow {
+        bool on = false;
+        int32_t dx = 0, x = 0, world_x = 0, camera_x = 0;
+    };
+    Follow follow_[2];
 };
 
 } // namespace chaotix

@@ -236,6 +236,90 @@ TEST(start_glide, a_hologram_alone_where_the_object_is_not_is_no_jump) {
     CHECK_EQ(f.glides + w.glides, 2u);
 }
 
+namespace {
+
+// The player's object (start_glide.h, GlideAnchor): screen X, X and camera.
+GlideAnchor object(int x, int y, int world_x, int camera_x) {
+    GlideAnchor a;
+    a.seen = true;
+    a.x = x;
+    a.y = y;
+    a.world_x = world_x;
+    a.camera_x = camera_x;
+    return a;
+}
+
+} // namespace
+
+TEST(start_glide, a_screen_x_left_behind_by_a_camera_jump_is_drawn_where_the_object_is) {
+    // ISOLATED ISLAND from DATA LOAD, widened 61 px (issue #136 on 0.18.0):
+    // the ball falls fixed on the screen at X 160 with the camera at 0. The
+    // widened clamp moves the camera to 61, the object's X follows it a frame
+    // later, and its screen X, worked out in between, is 99 for a picture.
+    StartGlide g;
+    g.follow_on = true;
+    g.glides_on = false;
+    std::vector<SpriteMove> moves;
+    GlideAnchor at[2] = {object(160, 46, 160, 0), {}};
+    CHECK(!g.picture(picture({character(2, 0x12, 160, 46, 0x9E)}), moves, at));
+    at[0] = object(99, 47, 221, 61);
+    CHECK(g.picture(picture({character(2, 0x12, 99, 47, 0xA0)}), moves, at));
+    CHECK(moves[0].on);
+    CHECK_EQ(moves[0].x, 160);
+    CHECK_EQ(moves[0].y, 47);
+    CHECK_EQ(moves[0].sx, 0xA0);
+    CHECK_EQ(g.follows, 1u);
+    CHECK(g.watching());
+    // Shown again while the object's screen X is still the one left behind.
+    CHECK(g.picture(picture({character(2, 0x12, 99, 47, 0xA0)}), moves, at));
+    CHECK_EQ(moves[0].x, 160);
+    // The game works it out again: the picture is its own.
+    at[0] = object(160, 48, 221, 61);
+    CHECK(!g.picture(picture({character(2, 0x12, 160, 48, 0xA2)}), moves, at));
+    CHECK_EQ(g.follows, 2u);
+    // A picture drawn before the screen X went wrong is left as it is.
+    StartGlide h;
+    h.follow_on = true;
+    at[0] = object(160, 46, 160, 0);
+    h.picture(picture({character(2, 0x12, 160, 46, 0x9E)}), moves, at);
+    at[0] = object(99, 47, 221, 61);
+    CHECK(!h.picture(picture({character(2, 0x12, 160, 47, 0x9E)}), moves, at));
+    // Without it (4:3, where the camera never jumps; or widescreen off) the
+    // game's picture.
+    StartGlide off;
+    at[0] = object(160, 46, 160, 0);
+    off.picture(picture({character(2, 0x12, 160, 46, 0x9E)}), moves, at);
+    at[0] = object(99, 47, 221, 61);
+    CHECK(!off.picture(picture({character(2, 0x12, 99, 47, 0xA0)}), moves, at));
+    CHECK_EQ(off.follows, 0u);
+}
+
+TEST(start_glide, a_camera_following_a_character_in_play_is_no_camera_jump) {
+    StartGlide g;
+    g.follow_on = true;
+    std::vector<SpriteMove> moves;
+    // Running right with the camera on the player: X and camera move on
+    // together, and the screen X stays (worked out every frame).
+    GlideAnchor at[2];
+    for (int i = 0; i < 6; ++i) {
+        at[0] = object(160, 112, 400 + 12 * i, 240 + 12 * i);
+        CHECK(!g.picture(picture({character(2, 0x12, 160, 112, 0x100)}), moves, at));
+    }
+    // The screen X a step behind the X (worked out before the move), as in
+    // play: not where the object was drawn, so no jump is looked for.
+    for (int i = 0; i < 6; ++i) {
+        at[0] = object(154, 112, 400 + 12 * i, 240 + 12 * i);
+        CHECK(!g.picture(picture({character(2, 0x12, 154, 112, 0x100)}), moves, at));
+    }
+    // The camera moving on alone (the character stays in the level): its
+    // screen X goes back with it, and so does its draw.
+    at[0] = object(160, 112, 500, 340);
+    g.picture(picture({character(2, 0x12, 160, 112, 0x100)}), moves, at);
+    at[0] = object(144, 112, 500, 356);
+    CHECK(!g.picture(picture({character(2, 0x12, 144, 112, 0x100)}), moves, at));
+    CHECK_EQ(g.follows, 0u);
+}
+
 TEST(start_glide, a_character_gone_from_the_picture_ends_its_glide) {
     StartGlide g;
     std::vector<SpriteMove> moves;
