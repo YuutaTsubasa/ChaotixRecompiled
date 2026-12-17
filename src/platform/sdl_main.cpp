@@ -358,6 +358,9 @@ struct App {
     // Touch devices have neither Esc nor a stick to click, so the progress
     // counter doubles as the way in. Empty when it is not being drawn.
     SDL_FRect achievement_tap{0, 0, 0, 0};
+    // The counter's tab as drawn (without the padding for a finger), which
+    // RetroAchievements' pop-ups keep clear of (issue #207).
+    SDL_FRect achievement_box{0, 0, 0, 0};
     // SHOW FPS (issue #54): last second's figures, the host overlays drawn
     // this frame that the counter keeps clear of, and where it was drawn.
     fps_counter::Stats fps_stats;
@@ -368,6 +371,8 @@ struct App {
     // the title.
     using Toast = toast_queue::Toast;
     std::vector<Toast> toasts;
+    // Where RetroAchievements' pop-ups were drawn this frame, for tests.
+    std::vector<toast_layout::Rect> ra_popup_rects;
     // Issue #157, OPTIONS > SAVE DATA: the file dialog that is up, if any.
     // SDL may answer it on a thread of its own, so the answer waits here
     // for the main loop (poll_save_transfer).
@@ -596,7 +601,8 @@ bool option_takes_value(const std::string& a) {
                                        "--press", "--user-dir", "--install", "--menu", "--keys", "--type", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
                                        "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
                                        "--save-transfer", "--tour-file", "--poke", "--vs-race", "--vs-press", "--vs-layout",
-                                       "--vs-host", "--vs-join", "--ra-notice", "--ra-popup-size"};
+                                       "--vs-host", "--vs-join", "--ra-notice", "--ra-popup-size",
+                                       "--ra-popup-corner"};
     for (const char* o : with_value)
         if (a == o) return true;
     return false;
@@ -700,19 +706,15 @@ uint16_t device_buttons(const App& app, int player) {
     return out;
 }
 
-// Unlock notifications, newest at the bottom, and the full list on F7.
-// The unlock counter (a way into the menu on a touch screen) and the
-// notifications. The list itself is a page of the menu.
-void draw_toasts(App& app) {
+// The unlock counter (a way into the menu on a touch screen), top right.
+void draw_award_counter(App& app) {
     ui::Ui& g = app.ui;
+    app.achievement_tap = {0, 0, 0, 0};
+    app.achievement_box = {0, 0, 0, 0};
     if (!g.ready()) return;
-
     namespace art = award_art;
     namespace col = award_art::color;
     const float edge = std::max(2.0f, std::round(g.px(3)));
-    const Uint64 now = SDL_GetTicks();
-
-    app.achievement_tap = {0, 0, 0, 0};
     if (app.achievements_on && app.touch_enabled && !app.menu.open()) {
         // A ring and the count, on a small slanted tab in the top corner.
         char label[32];
@@ -728,7 +730,23 @@ void draw_toasts(App& app) {
         // around it so it clears the usual minimum touch target.
         const float pad = g.px(10);
         app.achievement_tap = {r.x - pad, r.y - pad, r.w + pad * 2, r.h + pad * 2};
+        app.achievement_box = r;
     }
+}
+
+// Unlock notifications, newest at the bottom; the full list is a page of
+// the menu. RetroAchievements' go to the top right by default (issue #207),
+// under the things the program has there: drawn after them, with
+// app.overlay_boxes, the award counter and the FPS counter's place known.
+void draw_toasts(App& app) {
+    ui::Ui& g = app.ui;
+    app.ra_popup_rects.clear();
+    if (!g.ready()) return;
+
+    namespace art = award_art;
+    namespace col = award_art::color;
+    const float edge = std::max(2.0f, std::round(g.px(3)));
+    const Uint64 now = SDL_GetTicks();
 
     toast_queue::tick(app.toasts, now);
     const auto shown = std::count_if(app.toasts.begin(), app.toasts.end(),
@@ -738,7 +756,8 @@ void draw_toasts(App& app) {
     // purple, edged in black, the award's emblem in a medallion over the left
     // end and its title in the game's own letters. They slide in from the
     // left and back out again. RetroAchievements' at SMALL (issue #207) are
-    // the same banners, smaller, above the others (platform/toast_layout.h).
+    // the same banners, smaller; at TOP RIGHT they slide in from the right
+    // (platform/toast_layout.h).
     namespace tl = toast_layout;
     const bool game_font_was = g.game_font_enabled();
     g.enable_game_font(app.cfg.menu_game_font);
@@ -754,20 +773,59 @@ void draw_toasts(App& app) {
     const float small_lean = tl::lean(small_h);
     const float small_edge = std::max(1.0f, std::round(b * 2));
     auto is_small = [&](const App::Toast& t) { return t.retro && app.cfg.ra_popup_small; };
-    // With touch controls on, the d-pad is in that corner: above it.
+    auto top_right = [&](const App::Toast& t) { return t.retro && app.cfg.ra_popup_top_right; };
+    // A small pop-up's width: what its longer line needs.
+    auto small_w = [&](const App::Toast& t, float& tag_w, char (&tag)[24]) {
+        if (t.retro_points > 0) std::snprintf(tag, sizeof tag, "%d PTS", t.retro_points);
+        else std::snprintf(tag, sizeof tag, "RA");
+        tag_w = g.text_width(ui::Font::Note, tag);
+        const float content = std::max(g.text_width(ui::Font::NotePixel, t.title) + b * 10 + tag_w,
+                                       g.text_width(ui::Font::Note, t.description) + small_lean + b * 2);
+        return tl::small_width(b, content, small_h, g.width());
+    };
+    // The lower left: the program's own banners, and RA's when they go
+    // there. With touch controls on, the d-pad is in that corner: above it.
     float small_floor = g.height();
     if (app.touch_enabled)
         for (const TouchButton& btn : app.touch.buttons())
             if (btn.is_dpad) small_floor = std::min(small_floor, btn.cy - btn.r * 1.3f);
     std::vector<tl::Item> items;
     for (const auto& t : app.toasts)
-        if (t.shown_ms) items.push_back({is_small(t), is_small(t) ? small_h : toast_h});
+        if (t.shown_ms && !top_right(t)) items.push_back({is_small(t), is_small(t) ? small_h : toast_h});
     const std::vector<float> tops = tl::place(items, g.height(), g.px(1), b, small_floor);
-    size_t slot = 0;
+    // The top right: under whatever the program has there this frame (the
+    // speedrun timer and input display wherever they were put, the netplay
+    // and rewind labels, the award counter, SHOW FPS) and any touch button.
+    std::vector<tl::Rect> avoid;
+    for (const fps_counter::Box& o : app.overlay_boxes) avoid.push_back({o.x, o.y, o.w, o.h});
+    if (app.achievement_box.w > 0)
+        avoid.push_back({app.achievement_box.x, app.achievement_box.y, app.achievement_box.w, app.achievement_box.h});
+    if (app.fps_box.w > 0) avoid.push_back({app.fps_box.x, app.fps_box.y, app.fps_box.w, app.fps_box.h});
+    if (app.touch_enabled)
+        for (const TouchButton& btn : app.touch.buttons())
+            avoid.push_back({btn.cx - btn.r * 1.15f, btn.cy - btn.r * 1.15f, btn.r * 2.3f, btn.r * 2.3f});
+    std::vector<tl::Rect> sizes;
+    for (const auto& t : app.toasts) {
+        if (!t.shown_ms || !top_right(t)) continue;
+        char tag[24];
+        float tag_w = 0;
+        sizes.push_back({0, 0, is_small(t) ? small_w(t, tag_w, tag) : toast_w, is_small(t) ? small_h : toast_h});
+    }
+    // SMALL in its own units, NORMAL in the program's banners' (14 from the
+    // edges, 10 apart), as at the bottom.
+    const bool tr_small = app.cfg.ra_popup_small;
+    const std::vector<tl::Rect> corner =
+        tl::place_top_right(sizes, g.width(), g.height(), tr_small ? b * tl::kSmallMargin : g.px(tl::kNormalEdge),
+                            tr_small ? b * tl::kSmallGap : g.px(tl::kNormalGap), avoid);
+    app.ra_popup_rects = corner;
+    size_t slot = 0, corner_slot = 0;
     for (auto& t : app.toasts) {
         if (!t.shown_ms) continue;  // waiting its turn
-        const float ty = tops[slot++];
-        // In over a fifth of a second, out over a quarter, eased.
+        const bool tr = top_right(t);
+        const tl::Rect* at = tr ? &corner[corner_slot++] : nullptr;
+        const float ty = tr ? at->y : tops[slot++];
+        // In over a fifth of a second, out over a quarter, eased. From the
+        // left at the bottom, from the right at the top.
         const float in = std::min(1.0f, float(now - t.shown_ms) / 220.0f);
         const float out = std::min(1.0f, float(t.until_ms - std::min(now, t.until_ms)) / 250.0f);
         const float k = std::min(in, out);
@@ -777,13 +835,10 @@ void draw_toasts(App& app) {
             // Two lines: the title, with the unlock's points (or "RA") in
             // gold on the right, and the description.
             char tag[24];
-            if (t.retro_points > 0) std::snprintf(tag, sizeof tag, "%d PTS", t.retro_points);
-            else std::snprintf(tag, sizeof tag, "RA");
-            const float tag_w = g.text_width(ui::Font::Note, tag);
-            const float content = std::max(g.text_width(ui::Font::NotePixel, t.title) + b * 10 + tag_w,
-                                           g.text_width(ui::Font::Note, t.description) + small_lean + b * 2);
-            const float w = tl::small_width(b, content, small_h, g.width());
-            const float x0 = b * tl::kSmallMargin - (1.0f - ease) * (w + b * tl::kSmallMargin * 2);
+            float tag_w = 0;
+            const float w = small_w(t, tag_w, tag);
+            const float slide = (1.0f - ease) * (w + b * tl::kSmallMargin * 2);
+            const float x0 = tr ? at->x + slide : b * tl::kSmallMargin - slide;
             const SDL_FRect box{x0, ty, w, small_h};
             art::banner(g, {box.x + small_lean * 0.5f, box.y + box.h - b * 4, box.w, b * 7}, small_lean * 0.4f,
                         col::magenta, col::ink, small_edge);
@@ -798,7 +853,8 @@ void draw_toasts(App& app) {
             continue;
         }
 
-        const float x0 = g.px(14) - (1.0f - ease) * (toast_w + medal * 2 + g.px(28));
+        const float slide = (1.0f - ease) * (toast_w + medal * 2 + g.px(28));
+        const float x0 = tr ? at->x + slide : g.px(14) - slide;
         const std::string icon = t.points > 0 ? t.icon : t.caption == "TIME ATTACK" ? "clock" : "";
         const bool medallion = t.points > 0 || !icon.empty();
         const float bx = x0 + (medallion ? medal : 0.0f);
@@ -2929,7 +2985,9 @@ void draw_speedrun(App& app, const SDL_FRect& image) {
 // below the award counter, a speedrun timer there or any touch button it
 // would cover. SDL's debug font at a whole-number scale that follows the
 // window and MENU SIZE.
-void draw_fps_counter(App& app, int ow, int oh) {
+// Placed before RetroAchievements' pop-ups are (issue #207), which go under
+// it; drawn at the end.
+void place_fps_counter(App& app, int ow, int oh) {
     const std::vector<std::string> lines = fps_counter::lines(app.fps_stats);
     const int s = fps_counter::scale_for(ow, oh, app.cfg.menu_zoom());
     std::vector<fps_counter::Box> avoid = app.overlay_boxes;
@@ -2938,8 +2996,13 @@ void draw_fps_counter(App& app, int ow, int oh) {
     if (app.touch_enabled)
         for (const TouchButton& b : app.touch.buttons())
             avoid.push_back({b.cx - b.r * 1.15f, b.cy - b.r * 1.15f, b.r * 2.3f, b.r * 2.3f});
-    const fps_counter::Box b = fps_counter::place(float(ow), float(oh), int(lines.size()), s, avoid);
-    app.fps_box = b;
+    app.fps_box = fps_counter::place(float(ow), float(oh), int(lines.size()), s, avoid);
+}
+
+void draw_fps_counter(App& app, int ow, int oh) {
+    const std::vector<std::string> lines = fps_counter::lines(app.fps_stats);
+    const int s = fps_counter::scale_for(ow, oh, app.cfg.menu_zoom());
+    const fps_counter::Box b = app.fps_box;
     SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 150);
     const SDL_FRect bg{b.x, b.y, b.w, b.h};
@@ -3900,6 +3963,11 @@ int main(int argc, char** argv) {
         else if (a == "--ra-popup-size" && i + 1 < argc) {
             const std::string v = argv[++i];
             app.cfg.ra_popup_small = !(v == "normal" || v == "NORMAL" || v == "Normal");
+        }
+        else if (a == "--ra-popup-corner" && i + 1 < argc) {
+            // topright | bottomleft
+            const std::string v = argv[++i];
+            app.cfg.ra_popup_top_right = !(v == "bottomleft" || v == "BOTTOMLEFT" || v == "BottomLeft");
         }
         else if (a == "--save-transfer" && i + 1 < argc) {
             // export|import:FRAME:FILE (issue #157)
@@ -4992,7 +5060,7 @@ int main(int argc, char** argv) {
                 if (n.points > 0) caption += ": " + std::to_string(n.points) + (n.points == 1 ? " POINT" : " POINTS");
                 push_ra_toast(app, n.title, n.description, n.points, caption, 60000);
             }
-            draw_toasts(app);
+            draw_award_counter(app);
             if (netplay_owns(app) && !app.menu.open()) {
                 // Top left: who this is and how the link is, and what the
                 // game waits for when it waits.
@@ -5017,6 +5085,10 @@ int main(int argc, char** argv) {
                 g.panel(r, ui::theme::surface.alpha(200), ui::theme::accent, h * 0.5f);
                 g.text(ui::Font::Pixel, r.x + g.px(14), r.y + g.px(7), label, ui::theme::text);
             }
+            // SHOW FPS's place first: RetroAchievements' pop-ups go under it.
+            app.fps_box = {};
+            if (app.cfg.show_fps && !app.menu.open()) place_fps_counter(app, ow, oh);
+            draw_toasts(app);
             app.ui.end_frame();
         }
         if (app.cfg.debug_overlay) {
@@ -5039,13 +5111,31 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < lines.size(); ++i) SDL_RenderDebugText(app.renderer, 4, 4 + 10.0f * float(i), lines[i].c_str());
             SDL_SetRenderScale(app.renderer, 1, 1);
         }
-        if (app.cfg.show_fps && !app.menu.open()) draw_fps_counter(app, ow, oh);
+        if (app.cfg.show_fps && !app.menu.open()) {
+            if (!app.ui.ready()) place_fps_counter(app, ow, oh);
+            draw_fps_counter(app, ow, oh);
+        }
         if (app.autotest_frames && app.m->frame_count + app.held_frames >= app.autotest_frames) {
             // For tests of SHOW FPS (issue #54): where the counter is, and the
             // game's own picture, which it must leave alone.
             if (app.cfg.show_fps && !app.menu.open())
                 LOGI("fps", "autotest: counter at %.0f,%.0f size %.0fx%.0f in %dx%d", double(app.fps_box.x),
                      double(app.fps_box.y), double(app.fps_box.w), double(app.fps_box.h), ow, oh);
+            // For tests of RetroAchievements' pop-ups in the top right (issue
+            // #207): where each was, and what they keep clear of.
+            for (const toast_layout::Rect& r : app.ra_popup_rects)
+                LOGI("ra", "autotest: pop-up at %.0f,%.0f size %.0fx%.0f in %dx%d", double(r.x), double(r.y),
+                     double(r.w), double(r.h), ow, oh);
+            for (const fps_counter::Box& o : app.overlay_boxes)
+                LOGI("ra", "autotest: overlay at %.0f,%.0f size %.0fx%.0f", double(o.x), double(o.y), double(o.w),
+                     double(o.h));
+            if (app.achievement_box.w > 0)
+                LOGI("ra", "autotest: award counter at %.0f,%.0f size %.0fx%.0f", double(app.achievement_box.x),
+                     double(app.achievement_box.y), double(app.achievement_box.w), double(app.achievement_box.h));
+            if (app.touch_enabled)
+                for (const TouchButton& b : app.touch.buttons())
+                    LOGI("ra", "autotest: touch button %s at %.0f,%.0f radius %.0f", b.label, double(b.cx),
+                         double(b.cy), double(b.r));
             LOGI("app", "autotest: picture hash %016llx",
                  (unsigned long long)image_hash(app.m->framebuffer, app.m->fb_width, app.m->fb_height, kScreenWidth));
             // For tests of the title held under the front end (issue #3,

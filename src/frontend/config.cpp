@@ -223,6 +223,9 @@ bool Config::load(const std::string& path) {
             else if (k == "PopupSize") {
                 if (v == "Small" || v == "small" || v == "SMALL") ra_popup_small = true;
                 else if (v == "Normal" || v == "normal" || v == "NORMAL") ra_popup_small = false;
+            } else if (k == "PopupCorner") {
+                // Anything but BottomLeft is the default, the top right.
+                ra_popup_top_right = !(v == "BottomLeft" || v == "bottomleft" || v == "BOTTOMLEFT");
             }
         } else if (section == "Extras") {
             if (k == "Rewind") rewind = parse_bool(v, rewind);
@@ -369,8 +372,9 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "[RetroAchievements]\n# Casual mode with your RetroAchievements account (OPTIONS > EXTRAS > RETROACHIEVEMENTS).\n");
     std::fprintf(f, "# The account's name and token are kept in a file of their own, not here.\n");
     std::fprintf(f, "Enabled = %s\n", ra_enabled ? "true" : "false");
-    std::fprintf(f, "# Its pop-ups: Small (in the lower left corner) or Normal\n");
-    std::fprintf(f, "PopupSize = %s\n\n", ra_popup_small ? "Small" : "Normal");
+    std::fprintf(f, "# Its pop-ups: Small or Normal, in the TopRight or BottomLeft corner\n");
+    std::fprintf(f, "PopupSize = %s\n", ra_popup_small ? "Small" : "Normal");
+    std::fprintf(f, "PopupCorner = %s\n\n", ra_popup_top_right ? "TopRight" : "BottomLeft");
     std::fprintf(f, "[Mods]\n# Write each graphic the game draws (Mega Drive tiles, 32X sprites) to Mods/Textures/Dump, for replacements\n");
     std::fprintf(f, "DumpGraphics = %s\n", dump_graphics ? "true" : "false");
     std::fprintf(f, "# Mod packs (folders in Mods with a mod.ini, docs/MOD_PACKS.md), by folder name: their order,\n");

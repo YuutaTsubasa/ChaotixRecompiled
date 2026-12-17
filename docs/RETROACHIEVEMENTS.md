@@ -142,8 +142,8 @@ for it to be zero.
 | HTTPS (GET and now POST) | `src/platform/http_get.{h,cpp}`, `http_get_apple.mm`, `ChaotixActivity.httpRequest` on Android |
 | The page | `src/platform/menu.cpp`, `build_retro` |
 | Wiring | `src/platform/sdl_main.cpp`: `ra_start`, `ra_stop`, `ra_pause_reason`, `ra_update` |
-| Pop-up size and place (issue #207) | `src/platform/toast_layout.h`, drawn by `draw_toasts` in `sdl_main.cpp`; `--ra-notice FRAME:TITLE\|DESCRIPTION[\|POINTS]` and `--ra-popup-size small\|normal` show them without logging in, for screenshots |
-| Tests | `tests/test_retro_achievements.cpp`, `tests/test_menu.cpp` (`retroachievements_is_off_until_asked...`, `retroachievements_pop_up_size...`), `tests/test_toast_queue.cpp` (`toast_layout.*`) |
+| Pop-up size and place (issue #207) | `src/platform/toast_layout.h`, drawn by `draw_toasts` in `sdl_main.cpp`; `--ra-notice FRAME:TITLE\|DESCRIPTION[\|POINTS]`, `--ra-popup-size small\|normal` and `--ra-popup-corner topright\|bottomleft` show them without logging in, for screenshots; an autotest run logs where each was drawn |
+| Tests | `tests/test_retro_achievements.cpp`, `tests/test_menu.cpp` (`retroachievements_is_off_until_asked...`, `retroachievements_pop_up_size...`, `retroachievements_pop_up_corner...`), `tests/test_toast_queue.cpp` (`toast_layout.*`) |
 
 ### 2.2 Settings and the account
 
@@ -168,6 +168,9 @@ for it to be zero.
   not tried at every start. LOG OUT logs out and deletes the file.
 - POP-UP SIZE (issue #207): `[RetroAchievements] PopupSize = Small`
   (the default, also for a file written before it) or `Normal`; see 2.5.
+- POP-UP CORNER (issue #207): `[RetroAchievements] PopupCorner = TopRight`
+  (the default, also for a file written before it or a value it does not
+  know) or `BottomLeft`; see 2.5.
 - STATUS shows NOT LOGGED IN, LOGGING IN, LOGIN FAILED, LOADING
   ACHIEVEMENTS, NO ACHIEVEMENTS, `n/m UNLOCKED`, or `PAUSED: <why>`.
 
@@ -261,18 +264,54 @@ POP-UP SIZE **SMALL** (the default):
   two above: about 210); everything three times that on a 4K screen;
 - they do not grow with MENU SIZE, so over a menu opened at EXTRA LARGE
   they stay small (the program's own banners grow with it, as before);
-- in the **lower left corner**, stacked 6 pixels apart (the newest lowest),
-  just above the program's own banners when some are up. Emulators often
-  put these in the upper left, but Chaotix's SCORE / TIME / RINGS are
-  there; the speedrun timer's default is the upper right. With touch
-  controls on, the d-pad is in the lower left, so they start just above
-  it.
+- stacked 6 pixels apart in the corner POP-UP CORNER says (below).
 
 NORMAL is the earlier look: the three-line banner the size of the program's
-own, in the same column. The program's other notices (awards, TIME ATTACK,
-save states, VS RACE, netplay) are not affected by the setting.
+own (14 pixels from the edges and 10 apart, as those are).
 
-![RA's pop-ups at SMALL (720p, 1440p, over an EXTRA LARGE menu) and NORMAL](images/issue-207-ra-popups.png)
+Where (POP-UP CORNER, issue #207 again): the first version of SMALL put them
+in the lower left, just above the program's own banners, and over a menu
+they covered the yellow button hints along its bottom. Now, by default:
+
+- **TOP RIGHT**: right-aligned 12 pixels in from the window's right edge
+  (in the window, not the picture: with a 4:3 picture they reach into the
+  black bar), stacked **downward**: the oldest at the top and each newer
+  one under it, so a pop-up already up never moves when another arrives,
+  and the rest move up when the top one goes. SCORE / TIME / RINGS are in
+  the upper *left*, so nothing of the game's is covered.
+- The program's own things in that corner come first; a pop-up that would
+  come within 6 pixels of one goes under it (they may be stacked, each is
+  checked in turn), whatever corner the player put it in:
+  - the speedrun timer and splits (top right by default; any corner),
+    and the input display (any corner);
+  - the touch screen's award counter tab (top right, touch controls on);
+  - SHOW FPS (top right, itself under the two above), placed before the
+    pop-ups each frame so they go under it rather than it under them;
+  - the netplay status (top left) and the REWIND label (top centre), which
+    a pop-up could reach in a narrow portrait window;
+  - every touch button (START top centre, MENU / FF / REW top left, the
+    face buttons lower right) as SHOW FPS sees them, each button's circle
+    padded to a square.
+- A pop-up with no room left under the others (a small window, many at
+  once) goes over the one before it, never over one of the above and never
+  past the window's edges.
+- NORMAL at TOP RIGHT: the same, with the NORMAL banners, right-aligned;
+  they slide in from the right instead of the left.
+- **BOTTOM LEFT** is the placement before: above the program's own banners
+  and, with touch controls on, above the d-pad.
+
+Over a menu the award counter, the speedrun overlays and SHOW FPS are not
+drawn, so the pop-ups sit in the very corner; at a large MENU SIZE they can
+touch the menu panel's top right corner, which is empty. The program's
+other notices (awards, TIME ATTACK, save states, VS RACE, netplay) are not
+affected by either setting: they stay in the lower left.
+
+The layout is `toast_layout::place_top_right` (tests `toast_layout.top_right_*`
+in `tests/test_toast_queue.cpp`, with the real touch layout and SHOW FPS
+placement); a run with `--autotest` logs each pop-up's box and the things it
+keeps clear of.
+
+![RA's pop-ups at TOP RIGHT, SMALL (720p, 1440p's corner pixel for pixel, under the speedrun timer and SHOW FPS, over an EXTRA LARGE menu, a phone with touch controls) and at BOTTOM LEFT](images/issue-207-ra-popups.png)
 
 Not drawn: badges (they would mean downloading and decoding images),
 challenge and progress indicators, leaderboard trackers (rcheevos submits
@@ -312,8 +351,12 @@ Tested without an account (`chaotix_tests`, `retro.*` and
   `chaotix.ini`;
 - the pop-ups (issue #207): SMALL by default and for older settings files,
   NORMAL kept once chosen; SMALL about half of NORMAL, the same over a larger
-  MENU SIZE, stacked in the lower left corner above the program's banners
-  and the touch d-pad;
+  MENU SIZE; TOP RIGHT by default and for older files (BOTTOM LEFT kept
+  once chosen), stacked downward from the corner under the speedrun timer
+  and splits, SHOW FPS and the award counter, clear of every touch button
+  (the real touch layout at phone sizes, landscape and portrait) and inside
+  the window; at BOTTOM LEFT stacked above the program's banners and the
+  touch d-pad;
 - with RA off nothing changes: full `ctest` and the 33-configuration
   lockstep sweep are bit-identical to before.
 

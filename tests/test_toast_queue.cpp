@@ -1,8 +1,11 @@
 // Notifications taking turns (platform/toast_queue.h): many awards earned at
 // once must not stack up over the game. No window needed.
+#include "frontend/fps_counter.h"
+#include "input/touch_controls.h"
 #include "platform/toast_layout.h"
 #include "platform/toast_queue.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -199,4 +202,120 @@ TEST(toast_layout, small_pop_ups_clear_the_touch_d_pad) {
     CHECK(y[1] + hs <= 400 - 1.5f * tl::kSmallMargin + 0.01f);
     CHECK(y[0] + hs <= y[1]);
     CHECK(y[0] > 0);
+}
+
+// Issue #207, again: by default the top right corner, under what the program
+// has there.
+namespace {
+
+std::vector<tl::Rect> touch_boxes(int w, int h) {
+    // As draw_toasts and SHOW FPS see them: each button's square, padded.
+    TouchControls t;
+    t.layout(w, h, false, false, true, true);
+    std::vector<tl::Rect> out;
+    for (const TouchButton& b : t.buttons())
+        out.push_back({b.cx - b.r * 1.15f, b.cy - b.r * 1.15f, b.r * 2.3f, b.r * 2.3f});
+    return out;
+}
+
+bool clear_of(const tl::Rect& r, const std::vector<tl::Rect>& avoid) {
+    for (const tl::Rect& a : avoid)
+        if (tl::overlaps(r, a)) return false;
+    return true;
+}
+
+bool inside(const tl::Rect& r, float w, float h) {
+    return r.x >= 0 && r.y >= 0 && r.x + r.w <= w + 0.01f && r.y + r.h <= h + 0.01f;
+}
+
+} // namespace
+
+TEST(toast_layout, top_right_stacks_downward_from_the_corner) {
+    // 1280x720, nothing else up: the first a margin in from the top and the
+    // right, the newer one under it, each right-aligned (they are as wide as
+    // their text).
+    const float h = tl::small_height(1, 16, 16), m = tl::kSmallMargin, gap = tl::kSmallGap;
+    const auto r = tl::place_top_right({{0, 0, 210, h}, {0, 0, 180, h}}, 1280, 720, m, gap, {});
+    CHECK_EQ(r.size(), size_t(2));
+    CHECK_EQ(int(r[0].y), int(m));
+    CHECK_EQ(int(r[0].x + r[0].w), int(1280 - m));
+    CHECK_EQ(int(r[1].x + r[1].w), int(1280 - m));
+    CHECK_EQ(int(r[1].y), int(r[0].y + h + gap));
+    // Both in the top sixth, nowhere near the bottom's button hints.
+    CHECK(r[1].y + h < 720 / 6);
+    // And SCORE / TIME / RINGS are top left: on the right half.
+    CHECK(r[0].x > 640 && r[1].x > 640);
+}
+
+TEST(toast_layout, top_right_goes_under_the_speedrun_timer_and_fps) {
+    // The timer in its default corner (RTA and IGT, about 150x50 at 720p),
+    // SHOW FPS under it as fps_counter::place puts it, then the pop-ups.
+    const float h = tl::small_height(1, 16, 16);
+    const tl::Rect timer{1280 - 10 - 150, 10, 150, 50};
+    const fps_counter::Box fps = fps_counter::place(1280, 720, 2, 1, {{timer.x, timer.y, timer.w, timer.h}});
+    const std::vector<tl::Rect> avoid{timer, {fps.x, fps.y, fps.w, fps.h}};
+    const auto r = tl::place_top_right({{0, 0, 210, h}, {0, 0, 210, h}}, 1280, 720, tl::kSmallMargin,
+                                       tl::kSmallGap, avoid);
+    for (const tl::Rect& p : r) {
+        CHECK(clear_of(p, avoid));
+        CHECK(inside(p, 1280, 720));
+    }
+    CHECK(r[0].y >= fps.y + fps.h);
+    CHECK(r[1].y >= r[0].y + h);
+    // A timer the player moved to the lower right leaves the corner free.
+    const tl::Rect low{1280 - 10 - 150, 720 - 60, 150, 50};
+    const auto free = tl::place_top_right({{0, 0, 210, h}}, 1280, 720, tl::kSmallMargin, tl::kSmallGap, {low});
+    CHECK_EQ(int(free[0].y), int(tl::kSmallMargin));
+    // A tall splits list there (a dozen rows): under all of it.
+    const tl::Rect splits{1280 - 10 - 260, 10, 260, 240};
+    const auto under = tl::place_top_right({{0, 0, 210, h}}, 1280, 720, tl::kSmallMargin, tl::kSmallGap, {splits});
+    CHECK(under[0].y >= 250);
+}
+
+TEST(toast_layout, top_right_on_a_phone_clears_the_award_counter_and_touch_buttons) {
+    // 1520x720 and a portrait phone, touch controls on: the award counter's
+    // tab top right, START top centre, FF / REW / MENU top left, the face
+    // buttons bottom right. Two pop-ups at 1.5 units (a phone's text is a
+    // little larger), and NORMAL ones too.
+    for (const auto& [w, h] : std::vector<std::pair<float, float>>{{1520, 720}, {800, 360}, {412, 860}, {720, 1520}}) {
+        std::vector<tl::Rect> avoid = touch_boxes(int(w), int(h));
+        // Ui's units there: from the height, or 0.42 of the width if more.
+        const float unit = std::clamp(std::max(h, w * 0.42f) / 720.0f, 0.62f, 3.0f);
+        const tl::Rect award{w - 12 * unit - 110 * unit, 12 * unit, 110 * unit, 30 * unit};
+        avoid.push_back(award);
+        const float hs = tl::small_height(unit, 16 * unit, 16 * unit);
+        const float ws = tl::small_width(unit, 10000, hs, w);
+        const auto small = tl::place_top_right({{0, 0, ws, hs}, {0, 0, ws, hs}}, w, h, unit * tl::kSmallMargin,
+                                               unit * tl::kSmallGap, avoid);
+        const float hn = tl::normal_height(unit, 16 * unit, 16 * unit), wn = tl::normal_width(unit, w);
+        const auto normal = tl::place_top_right({{0, 0, wn, hn}, {0, 0, wn, hn}}, w, h, unit * tl::kNormalEdge,
+                                                unit * tl::kNormalGap, avoid);
+        for (const auto* set : {&small, &normal})
+            for (const tl::Rect& p : *set) {
+                CHECK(clear_of(p, avoid));
+                CHECK(inside(p, w, h));
+                CHECK(p.y >= award.y + award.h);
+            }
+        CHECK(small[1].y >= small[0].y + hs);
+    }
+}
+
+TEST(toast_layout, top_right_stays_in_the_window) {
+    // More than fit: the last ones go over the one before rather than off
+    // the window, and a window narrower than a pop-up keeps its left edge.
+    const auto r = tl::place_top_right({{0, 0, 100, 60}, {0, 0, 100, 60}, {0, 0, 100, 60}}, 300, 150, 12, 6, {});
+    for (const tl::Rect& p : r) CHECK(inside(p, 300, 150));
+    CHECK_EQ(int(r[0].y), 12);
+    CHECK_EQ(int(r[1].y), 12 + 60 + 6);
+    CHECK_EQ(int(r[2].y), int(r[1].y));
+    // Nor over a touch button low on the right that the stack ran into:
+    // over the pop-up before it instead.
+    const tl::Rect button{200, 100, 90, 40};
+    const auto b = tl::place_top_right({{0, 0, 100, 40}, {0, 0, 100, 40}, {0, 0, 100, 40}}, 300, 150, 12, 6, {button});
+    for (const tl::Rect& p : b) {
+        CHECK(inside(p, 300, 150));
+        CHECK(clear_of(p, {button}));
+    }
+    const auto narrow = tl::place_top_right({{0, 0, 400, 40}}, 300, 150, 12, 6, {});
+    CHECK(narrow[0].x >= 0);
 }
