@@ -76,7 +76,9 @@ leave the margins of the title as the Mega Drive layer renders them instead of
 painting them black, when widescreen is on. That is all: no hook, no write to
 the machine, so the game runs exactly as before and lockstep is unaffected.
 The SEGA logo and the boot screens keep their bars (all 32X, nothing beside
-them).
+them). Issue #180 later found that the SEGA logo itself does reach past the
+screen as it flies and zooms in; that part is drawn into the margins now, the
+starfield still has none (see [ISSUE_180_WIDE_ATTRACT.md](ISSUE_180_WIDE_ATTRACT.md)).
 
 The front end's PUSH START plaque (issue #3) already placed itself from the
 frame buffer's extra columns (`Menu::push_start_box`), since the title was

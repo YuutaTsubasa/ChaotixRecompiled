@@ -842,6 +842,8 @@ void room_margins(Machine& m) {
 
 bool title_margins(const Machine& m) { return wram16(m, kGameMode) == title_hold::kModeTitle; }
 
+bool sega_logo_margins(const Machine& m) { return wram16(m, kGameMode) == 0x00; }
+
 bool menu_margins(const Machine& m) {
     const uint16_t mode = wram16(m, kGameMode);
     return mode == 0x60 || mode == 0x68 || mode == 0x48;
@@ -1093,9 +1095,10 @@ void begin_frame(Machine& m) {
     m.level_poly_on = level && !m.wide_special && (e > 0 || eb > 0);
     m.level_poly_margin = m.level_poly_on ? e : 0;
     m.level_poly_valid = false;
-    // The opening (issue #180, attract_wide.h): output only, the game is
-    // left as it is. Its polygons' margin parts are drawn as a level's.
-    m.attract_wide = !m.wide_active && m.wide_enabled && e > 0 && title_margins(m);
+    // The opening and the SEGA logo before it (issue #180, attract_wide.h):
+    // output only, the game is left as it is. Its polygons' margin parts are
+    // drawn as a level's.
+    m.attract_wide = !m.wide_active && m.wide_enabled && e > 0 && (title_margins(m) || sega_logo_margins(m));
     if (m.attract_wide) {
         m.level_poly_margin = e;
     } else {

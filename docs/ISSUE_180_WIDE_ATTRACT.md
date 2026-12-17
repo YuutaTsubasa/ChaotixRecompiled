@@ -99,10 +99,70 @@ before) holds more. In 4:3 nothing is drawn.
 - Checked by eye at 53 and 80 px, through both runs of the opening in a
   9000-frame attract loop.
 
+## The SEGA logo (after 0.17.2)
+
+0.16.5 left the SEGA logo (game mode `$00`, power-on frames ~40-375 and
+again ~4390-4745 in the attract loop) with its bars, saying its starfield is
+316 px wide. That was true of the starfield only. The reporter then showed
+the logo zoomed in at 16:9, its S and A cut at the 4:3 edges. Followed draw
+by draw (`--sprites-log`), every picture is four calls of the same blitters
+as the opening's:
+
+- **The starfield** is one graphic (bank 81 frame 0) drawn twice, the second
+  flipped, at X 80 and 240, with a third piece, the glow in the middle, at
+  X 160. Drawn again with the clip widened, none of it lands beyond the 4:3
+  screen: its stars reach columns 3-316 and nothing lies past them. Its
+  margins stay black, as the city's sky does; nothing is made up for them.
+- **The logo** (bank 48) flies in stretched (the warped blitter): for a few
+  frames (~90-95) its S and its TM reach past the edges.
+- **The zoom** (~355-385): the logo scaled up by the scaled blitter until its
+  letters fill the screen. It reaches far past both edges, on lines 8-219;
+  the art there is the logo's own (the S, the A, the TM). Its last frames
+  (~376-385) are already the title's mode, where 0.16.5 did widen sprites,
+  but its margins were shown only for a picture the opening's own clear
+  had been into, and these pictures were cleared in the SEGA logo's mode.
+
+The SEGA logo now runs through the same host-side drawing as the opening
+(`patches::sega_logo_margins`, `attract_wide.h`): the game clears its lines
+from the first column every picture there too, which clears and marks the
+margins, and the compositor shows the shadow in them. Nothing the machine
+runs on changes, and in 4:3 nothing is drawn.
+
+In the attract loop's second SEGA logo the Mega Drive planes still hold a
+strip of the demo in the left margin (the artefacts of issue #5, see
+[ISSUE_5_RENDERING.md](ISSUE_5_RENDERING.md)). The 32X picture's cleared
+pixels are opaque, as in the centre, so the margins show black over it, and
+before the first cleared picture the margins are black bars as before.
+
+![SEGA logo](images/issue-180-sega-logo.png)
+
+Left 0.17.2, right this change, at 16:9 (53 px a side): frames 90 (the logo
+flying in), 200 (the starfield: unchanged, nothing beyond the 4:3 screen),
+362, 368 and 374 (the zoom).
+
+Validated by:
+
+- `widescreen_sega_logo_goes_on_into_the_margins` (53 px: frames 90, 200,
+  362, 370, 376, 380) and `..._80`; all but the starfield's (200) fail on
+  0.17.2, whose hashes are in the test's comment. `sega_logo_4_3_unchanged`:
+  0.17.2's hashes in 4:3.
+- `widescreen_title_horizon`: the zoom (370) is lit in both margins on lines
+  30-190, black above the logo; the starfield (100) keeps black margins.
+- Every frame 0-400 and 4370-4790 at 53 px: the centre is the 4:3 run's,
+  pixel for pixel; the margins change only on frames 90-95 and 356-380 (and
+  4454-4459, 4720-4744, the same pictures again).
+- In 4:3 every picture hash and whole-machine state hash over 1700 frames is
+  0.17.2's. At 53 and 80 px the picture hashes differ from 0.17.2 only on
+  those frames, and the state hashes (which hold the margin shadow) only on
+  frames 2-380; from 381 on they are 0.17.2's.
+- `widescreen_attract_ram_matches_4_3` and `lockstep_widescreen_attract`
+  (both from power-on, through the SEGA logo) and the unit test
+  `the_opening_draws_its_margins_host_side` (mode `$00` now widened too).
+
 ## Not done
 
-- The SEGA logo (another game mode) keeps its bars: its starfield is 316 px
-  wide and fades to black, and its zoom's last frames were left as they are.
+- The SEGA logo's starfield has nothing beyond the 4:3 screen, so beside it
+  the margins stay black (the logo's zoom goes on over them).
 - With a sprite pack that replaces the opening's graphics, the margins would
   show the original graphics' part there: the replacement layer recomposes
   the picture with the game's (4:3) clip, and copies the margins as they are.

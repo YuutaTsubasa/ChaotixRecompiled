@@ -1,4 +1,8 @@
-// The opening (attract) sequence in widescreen (issue #180).
+// The opening (attract) sequence in widescreen (issue #180), and the SEGA
+// logo before it (game mode $00, patches::sega_logo_margins): its logo, a
+// 32X sprite, flies in and zooms in past the 4:3 edges, drawn into the
+// margins as the opening's sprites are; its starfield lies within the 4:3
+// screen, so beside it the margins stay black.
 //
 // The title's game mode ($08, patches::title_margins) runs the intro before
 // the settled title: the city and its tower (with the searchlight beams and

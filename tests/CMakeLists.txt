@@ -170,8 +170,9 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         set_tests_properties(idle_skip_changes_nothing PROPERTIES TIMEOUT 900)
         # Issue #77: the title's horizon goes on in the widescreen margins
         # (the mirror of the other side, the 4:3 edge carried on, the centre
-        # unchanged); the SEGA logo keeps its bars. Issue #180: the opening's
-        # city, beams and fireball go on into the margins.
+        # unchanged); the SEGA logo's starfield keeps black margins. Issue
+        # #180: the opening's city, beams and fireball, and the SEGA logo's
+        # zoom, go on into the margins.
         add_test(NAME widescreen_title_horizon
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_wide_title.py"
                     $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}")
@@ -776,6 +777,32 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --expect-hash 1470:2e71b2eec2bff82c)
     set_tests_properties(widescreen_attract_goes_on_into_the_margins widescreen_attract_goes_on_into_the_margins_80
         attract_4_3_unchanged PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # Issue #180, the SEGA logo (game mode $00) before the opening: the logo
+    # is a 32X sprite that reaches past the 4:3 edges as it flies in (90, the
+    # TM) and as it zooms in (362, 370; 376 and 380 are already the title's
+    # mode); the host draws that part into the margins as the opening's. The
+    # starfield (200) lies wholly inside the 4:3 screen: its margins stay
+    # black, the hash 0.17.2's. 0.17.2 at 53 px: b41fd7dabf10e372,
+    # c2ebd4412dab59f3, 6ae0e67bbcad8eb7, d5c0c2ab4381a4c3, 8dedc9c0d9989a83.
+    add_test(NAME widescreen_sega_logo_goes_on_into_the_margins
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 381 --wide 53
+                --expect-hash 90:b55731e2b86b1a7f --expect-hash 200:34e26615bf480b20
+                --expect-hash 362:a787cfea566d5b13 --expect-hash 370:a6e0f1d05ef8292f
+                --expect-hash 376:9d28e24d892e6f8b --expect-hash 380:185c851e0834a28a)
+    # At the widest margin (0.17.2: 571a87f6100e8ce0, d5f80d1ad881a7c3).
+    add_test(NAME widescreen_sega_logo_goes_on_into_the_margins_80
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 371 --wide 80
+                --expect-hash 90:c237680de008b25b --expect-hash 200:c463143a4f7e3006
+                --expect-hash 370:1b159832b485c483)
+    # In 4:3 nothing changes: 0.17.2's hashes.
+    add_test(NAME sega_logo_4_3_unchanged
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 381
+                --expect-hash 90:39f95dfd85f9eda0 --expect-hash 200:863fe7a4de58b8c6
+                --expect-hash 362:aef69c0809b1f4ff --expect-hash 370:0c04297eaee262c3
+                --expect-hash 380:febd867c854a9783)
+    set_tests_properties(widescreen_sega_logo_goes_on_into_the_margins widescreen_sega_logo_goes_on_into_the_margins_80
+        sega_logo_4_3_unchanged PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
     # The game runs as in 4:3 through the whole opening and title: the 68K
     # work RAM is the 4:3 run's on every frame up to the attract demo (a

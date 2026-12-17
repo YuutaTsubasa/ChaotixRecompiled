@@ -515,6 +515,9 @@ void Machine::render_output_line(int src_line, int dst_row) {
         // The title's horizon (issue #77): the game draws it wider than the
         // screen, so its margins are shown as they are.
         else if (wide_enabled && patches::title_margins(*this)) cut = patches::MarginCut{};
+        // The SEGA logo's zoom (issue #180): its margins are the shadow's,
+        // black where the logo is not (the Mega Drive layer is black there).
+        else if (attract_wide::shown(*this)) cut = patches::MarginCut{};
         else if (menu) cut = patches::MarginCut{};
         for (int x = 0; x < cut.left; ++x) row[x] = 0xFF000000u;
         for (int x = 0; x < cut.right; ++x) row[n - 1 - x] = 0xFF000000u;

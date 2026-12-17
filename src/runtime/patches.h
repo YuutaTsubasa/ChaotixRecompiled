@@ -488,10 +488,23 @@ bool wide_scene_active(const Machine& m);
 // do not extend; beside it they show the sky (the black backdrop) and the
 // floor, which is what lies there. Nothing is patched, so the game runs as
 // ever; only the side bars go. The SEGA logo and the boot screens (other
-// modes) are all 32X and keep their bars. The intro's 32X sprites and
+// modes) are all 32X and keep their bars, but for the SEGA logo's own art
+// beyond the 4:3 screen (sega_logo_margins). The intro's 32X sprites and
 // polygons, which the game clips at the 4:3 edges, are drawn on into the
 // margins by the host (issue #180, runtime/attract_wide.h).
 bool title_margins(const Machine& m);
+
+// The SEGA logo (game mode $00, issue #180): the logo comes in over a
+// starfield, then zooms in until it fills the screen and goes past it. All
+// of it is 32X sprites. The starfield is one graphic (bank 81 frame 0) drawn
+// twice, the second flipped, side by side at X 80 and 240; together they
+// cover columns 3-316 and nothing beyond, so its margins stay black. The
+// logo (bank 48), scaled up by the scaled blitter, reaches far past the 4:3
+// edges as it zooms (power-on frames ~355-385, again ~4740 in the attract
+// loop), and the host draws that part into the margins as the opening's
+// (runtime/attract_wide.h). Mode $00 is also the black frames at power-on,
+// before the SH-2 draws anything.
+bool sega_logo_margins(const Machine& m);
 
 // DATA LOAD (game mode $60), TRAINING and PLAY STYLE ($68) and PLAYER SELECT
 // ($48) (issue #135): their backdrop, the rock, is part of the 32X picture,

@@ -11,7 +11,9 @@ and at the widest margin (80), with a 4:3 run beside them:
   the margins hold the floor on every line below the horizon and the black sky
   above it, and carry on across the 4:3 edge in the edge's colours; the left margin is the exact mirror of the right one, as the
   floor is (anything the game had not drawn there would not be);
-- the SEGA logo (100), all 32X with nothing beyond the screen: black margins;
+- the SEGA logo's starfield (100), all 32X with nothing beyond the screen:
+  black margins; the logo zooming in over it (370) goes on into the margins
+  with its own art (issue #180), black where it is not;
 - the opening (issue #180): the searchlight beams (520), the fireball (920)
   and the city (1100) go on into the margins with the game's own art, which
   the 4:3 screen clips; the centre is still the 4:3 picture.
@@ -27,7 +29,7 @@ import zlib
 EXE, ROM = (Path(p).resolve() for p in sys.argv[1:3])
 del sys.argv[1:3]
 
-FRAMES = (100, 520, 920, 1100, 1320, 1470, 1700)
+FRAMES = (100, 370, 520, 920, 1100, 1320, 1470, 1700)
 HORIZON = 97  # the first line of the floor on the settled title
 
 
@@ -129,6 +131,17 @@ class WideTitle(unittest.TestCase):
             rows, left, right = self.margins(wide, 100)
             self.assertEqual({p for side in (left, right) for r in side for p in r}, {(0, 0, 0)}, wide)
             self.assertTrue(any(p != (0, 0, 0) for r in rows for p in r), wide)
+
+    def test_the_sega_logo_zoom_goes_on_into_the_margins(self):
+        for wide in (53, 80):
+            rows, left, right = self.margins(wide, 370)
+            # The logo, cut at the 4:3 edges before, fills lines ~8-219 on
+            # both sides; above it, beside the starfield, the margins stay
+            # black (0.17.2: black margins on every line).
+            self.assertGreater(self.lit(left, 30, 190), 0.95, wide)
+            self.assertGreater(self.lit(right, 30, 190), 0.95, wide)
+            self.assertEqual(self.lit(left, 0, 8), 0, wide)
+            self.assertEqual(self.lit(right, 0, 6), 0, wide)
 
     def lit(self, side, y0, y1):
         """The share of a margin's pixels on lines [y0, y1) that are not black."""
