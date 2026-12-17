@@ -266,36 +266,38 @@ on, hence "occasionally".
 
 ### The repair
 
-The picture is mended, as SMOOTH START does it; the machine keeps its own
-camera, objects and frame buffers. At each picture the recorder reads each
-character's object (the screen X, the X and the camera). If the object was
-drawn where it is the picture before (screen X = X - camera), then the
-camera moved by D (6 px or more), the object's X by the same D (it is
-fixed on the screen) and its screen X back by D, the screen X was left
-behind. The character's draws there are put D px further, where its object
-is, for as long as the three stay as they were (`Follow` in
-`runtime/start_glide.cpp`).
+The jump is ours: the 32X's camera never makes it. The level puts its camera
+(and the camera's target, `$FFDFE8` and `$FFDFEC`) at its start X as it
+loads (ROM `0x8893BE`); here X 0. Widened, the clamp then holds it E px
+inside the level's edges, but it first runs when the level engine starts,
+about 120 frames later as a new game starts from DATA LOAD. The camera is now put
+inside those bounds where the level puts it (`kCamStart`, a hook at ROM
+`0x8893C8` in `runtime/patches.cpp`): the start X is clamped to the
+widened bounds the way `kCamClampMin`/`kCamClampMax` clamp it, so the clamp
+finds the camera where it holds it already and nothing jumps. The ball's
+object is fixed on the screen while it falls, so it stays at screen X 160
+throughout.
 
-- It is on with widescreen, whether SMOOTH START is or not: the app now
-  keeps the sprite recorder while widescreen is on (`update_sprite_recorder`).
-  `chaotix_headless --wide N` does the same; `--no-camera-follow` shows
-  0.18.0's picture. The run ends with `camera follow: N picture(s) ...`.
-- In play a camera following a character moves the object's X with it, but
-  the screen X stays (it is worked out every frame), so nothing is moved.
-  Random play in the five zones (levels 1, 3 and 5), the finished-run
-  recordings (one with a special stage) and play on from the island moved
-  only that one picture.
+- Only widened, and only where the clamp is (not WORLD ENTRANCE, the special
+  stages or anything else `wide_zone` leaves alone). At 4:3 the hook does
+  nothing and the machine is 0.18.0's, bit for bit.
+- As a new game starts from DATA LOAD, every picture is 0.18.0's except
+  frames 2446 to 2449 (`--hash-every 1`): the ball stays at X 160 + 61.
+- From ZONE TOUR, every stop (0 to 16), widened 61 px, puts the camera at
+  its place in the first frame of the level and moves it no more than 16 px
+  a frame for 900 frames after; where 4:3 starts at X 0 (or 48), widened
+  starts at 61.
+- The same jump came under the level's title card wherever a level starts
+  at its left edge: in MARINA MADNESS 1 widened 64 px the camera went from
+  0 to 64 at frame 544, as the card came in, and the card's pieces were
+  laid out 64 px to the left of where 4:3 has them. It is now laid out as
+  at 4:3 (`widescreen_title_card_leaves_the_margin_64`, new golden).
+- `--lockstep` from boot to frame 2700 (SMOOTH START on) is bit-identical.
 
-Checked with `--hash-every 1 --state-hash-every 1`, SMOOTH START on and
-off, against `--no-camera-follow`: only frames 2446 to 2449 differ (the state
-hash takes in the picture), and they agree again from 2450. `--lockstep`
-from boot to frame 2700 is bit-identical.
-
-Tests: `start_glide.a_screen_x_left_behind_by_a_camera_jump_is_drawn_where_the_object_is`,
-`start_glide.a_camera_following_a_character_in_play_is_no_camera_jump`,
-`widescreen_isolated_island_ball_stays_put` (and `_smooth_start`),
-`widescreen_isolated_island_no_camera_follow_is_0_18_0`,
-`lockstep_widescreen_isolated_island_camera_follow`.
+Tests: `widescreen_isolated_island_camera_starts_inside` (camera X 61 at
+frame 2442; 0.18.0: 0), `widescreen_isolated_island_ball_stays_put` (and
+`_smooth_start`; 0.18.0's frame 2446 is `865aa6b7d1bf0411`),
+`lockstep_widescreen_isolated_island_from_data_load`.
 
 ### The snap after landing
 

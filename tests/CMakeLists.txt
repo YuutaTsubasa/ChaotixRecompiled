@@ -752,7 +752,11 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # The host carries them on at their last step (runtime/card_exit.h) until
     # they are off the widened screen: at 2444 nothing is left (the hash is
     # 0.15.27's). MARINA MADNESS at 64 px: the box's strip at 799 and 801,
-    # gone at 803 (0.15.27: 31c68643ab368dd3, 3641e66ba341096e).
+    # gone at 803 (0.15.27: 31c68643ab368dd3, 3641e66ba341096e). Since issue
+    # #136 the level's camera starts inside the widened bounds instead of
+    # jumping from 0 to 64 at frame 544, under the card: the card is laid out
+    # as at 4:3 (on 0.18.0 its pieces were 64 px to the left), so the box's
+    # strip is at 799 (0.18.0: d07637f5793c4ac8) and gone from 801.
     add_test(NAME widescreen_title_card_leaves_the_margin
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2445 --wide 53
                 --stage 300:7:0:0:2:7:0 --press 600:right:2600
@@ -762,7 +766,7 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
     add_test(NAME widescreen_title_card_leaves_the_margin_64
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 804 --wide 64 --stage 300:4:1:0:2:7:0
-                --expect-hash 799:d07637f5793c4ac8 --expect-hash 801:47fddf2e6c110636
+                --expect-hash 799:4409d9ab07c9ea8c --expect-hash 801:47fddf2e6c110636
                 --expect-hash 803:3c1933ff7f3624c2)
     set_tests_properties(widescreen_title_card_leaves_the_margin_64 PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
@@ -1002,38 +1006,36 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
 
     # Issue #136 on 0.18.0: ISOLATED ISLAND as a new game from DATA LOAD
     # (title, DATA LOAD, an empty slot), widened 61 px (the reporter's
-    # window). As the level loads the widened camera clamp moves the camera
-    # from 0 to 61 (frame 2443); the ball's object follows it a frame later,
-    # and its screen X, worked out in between, put the ball 61 px to the
-    # left for one picture (frames 2445 to 2448; 0.18.0: 2446
-    # 865aa6b7d1bf0411), with SMOOTH START on or off. It is now drawn where
-    # the object is (runtime/start_glide.h). ZONE TOUR loads the level a frame
-    # apart and never had it. The machine is the same: --no-camera-follow is
-    # 0.18.0's picture, and only frames 2446 to 2449 differ.
-    set(_island_from_data_load --frames 2451 --wide 61 --press 1750:start:5 --press 1950:start:5 --press 2300:start:5)
+    # window). The level put its camera at X 0, the level's left edge, and the
+    # widened clamp (kCamClampMin), first run when the level engine starts
+    # (frame 2443), moved it to 61 in one frame. The ball's object followed it
+    # a frame later, and its screen X, worked out in between, put the ball
+    # 61 px to the left for four pictures (0.18.0: frame 2442 camera 0000,
+    # 2446 865aa6b7d1bf0411), with SMOOTH START on or off. The camera now
+    # starts inside the widened bounds (kCamStart, runtime/patches.h), so it
+    # never jumps. Against 0.18.0 only the pictures of frames 2446 to 2449
+    # differ. ZONE TOUR loads the level a frame apart and never had it.
+    set(_island_from_data_load --wide 61 --press 1750:start:5 --press 1950:start:5 --press 2300:start:5)
+    add_test(NAME widescreen_isolated_island_camera_starts_inside
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2443 ${_island_from_data_load}
+                --peek-every 2442:DFE8:2)
+    set_tests_properties(widescreen_isolated_island_camera_starts_inside PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 2442 DFE8 003D")
     add_test(NAME widescreen_isolated_island_ball_stays_put
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" ${_island_from_data_load}
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2451 ${_island_from_data_load}
                 --expect-hash 2444:76cf0910d11a656f --expect-hash 2446:82a1a00b13136509
                 --expect-hash 2450:a74c2b33d7db4acd)
     add_test(NAME widescreen_isolated_island_ball_stays_put_smooth_start
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" ${_island_from_data_load} --start-glide
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2451 ${_island_from_data_load} --start-glide
                 --expect-hash 2444:76cf0910d11a656f --expect-hash 2446:82a1a00b13136509
                 --expect-hash 2450:a74c2b33d7db4acd)
     set_tests_properties(widescreen_isolated_island_ball_stays_put
         widescreen_isolated_island_ball_stays_put_smooth_start PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "matches golden.*camera follow: 1 picture"
-        FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
-    add_test(NAME widescreen_isolated_island_no_camera_follow_is_0_18_0
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" ${_island_from_data_load} --no-camera-follow
-                --expect-hash 2444:76cf0910d11a656f --expect-hash 2446:865aa6b7d1bf0411
-                --expect-hash 2450:a74c2b33d7db4acd)
-    set_tests_properties(widescreen_isolated_island_no_camera_follow_is_0_18_0 PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH|camera follow")
-    add_test(NAME lockstep_widescreen_isolated_island_camera_follow
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2700 --wide 61 --lockstep --start-glide
-                --press 1750:start:5 --press 1950:start:5 --press 2300:start:5)
-    set_tests_properties(lockstep_widescreen_isolated_island_camera_follow PROPERTIES TIMEOUT 900
-        PASS_REGULAR_EXPRESSION "lockstep: 2700 frames bit-identical.*camera follow: 1 picture")
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME lockstep_widescreen_isolated_island_from_data_load
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2700 --lockstep --start-glide ${_island_from_data_load})
+    set_tests_properties(lockstep_widescreen_isolated_island_from_data_load PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lockstep: 2700 frames bit-identical")
 
     # Issue #5 on 0.17.1: GROW near ISOLATED ISLAND's holograms. TRAINING 4
     # (Knuckles and Vector), random play, GROW put on at frame 1500: the

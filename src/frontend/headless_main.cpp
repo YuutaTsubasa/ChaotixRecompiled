@@ -569,10 +569,6 @@ int main(int argc, char** argv) {
     // draw list at those frames; --sprites-check rebuilds every new picture's
     // sprites host-side and compares them with the emulated frame buffer.
     bool want_sprites = false, sprites_check = false, start_glide = false;
-    // A character drawn a camera's jump away as a widened level starts
-    // (issue #136, runtime/start_glide.h): mended with widescreen, as the
-    // front end does; --no-camera-follow shows it as 0.18.0 did.
-    bool camera_follow = true;
     std::set<uint64_t> sprites_log;
     // --sprites-oracle N[:SEED]: N random blitter calls, game code vs rebuild.
     int oracle_calls = 0;
@@ -734,7 +730,6 @@ int main(int argc, char** argv) {
         // The glide into a level's start (issue #136), as the app's VIDEO >
         // SMOOTH START.
         else if (a == "--start-glide") want_sprites = start_glide = true;
-        else if (a == "--no-camera-follow") camera_follow = false;
         else if (a == "--sprites-check") want_sprites = sprites_check = true;
         else if (a == "--sprites-oracle") {
             const std::vector<std::string> parts = split(next(), ':');
@@ -1137,14 +1132,11 @@ int main(int argc, char** argv) {
         if (sprite_pack->empty()) sprite_pack = nullptr;
     }
     if (sprite_pack || !dump_tiles_dir.empty()) want_sprites = true;
-    camera_follow = camera_follow && (wide > 0 || wide_at > 0);
-    if (camera_follow) want_sprites = true;
     if (want_sprites) {
         m->sprites = std::make_shared<SpriteRecorder>();
         m->sprites->track_writes = sprites_check;
         m->sprites->set_pack(sprite_pack);
         m->sprites->set_start_glide(start_glide);
-        m->sprites->set_camera_follow(camera_follow);
         m->sprites->dumping = !dump_tiles_dir.empty();
     }
     if (six_button >= 0) m->input.six_button[0] = m->input.six_button[1] = six_button != 0;
@@ -1195,7 +1187,6 @@ int main(int argc, char** argv) {
             ref->sprites = std::make_shared<SpriteRecorder>();
             ref->sprites->set_pack(sprite_pack);
             ref->sprites->set_start_glide(start_glide);
-            ref->sprites->set_camera_follow(camera_follow);
         }
         if (!rs.active) std::printf("warning: --lockstep without generated code compares the interpreter with itself\n");
     }
@@ -2124,9 +2115,6 @@ int main(int argc, char** argv) {
         if (sr.start_glide())
             std::printf("start glide: %llu glide(s), %llu pictures composed\n", (unsigned long long)sr.glide().glides,
                         (unsigned long long)sr.pictures_composed);
-        if (sr.camera_follow())
-            std::printf("camera follow: %llu picture(s) drawn where the object is\n",
-                        (unsigned long long)sr.glide().follows);
         if (sr.dumping) std::printf("sprites: %d graphics dumped\n", sprites_dumped);
     }
     if (sprites_check)

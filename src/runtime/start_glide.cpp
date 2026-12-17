@@ -53,31 +53,11 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves,
     moves.assign(list.draws.size(), SpriteMove{});
     bool any = false;
     for (int who = 0; who < 2; ++who) {
-        Place now = place_of(list, who);
-        GlideAnchor anchor = anchors ? anchors[who] : GlideAnchor{};
-        const GlideAnchor anchor_before = last_anchor_[who];
-        // A screen X left behind by a camera's jump (start_glide.h): the
-        // object was where it was drawn, the camera and the object moved on
-        // together, and its screen X went back by as much.
-        Follow& f = follow_[who];
-        if (f.on && !(follow_on && anchor.seen && anchor.x == f.x && anchor.world_x == f.world_x &&
-                      anchor.camera_x == f.camera_x))
-            f.on = false;
-        if (!f.on && follow_on && anchor.seen && anchor_before.seen &&
-            anchor_before.world_x - anchor_before.camera_x == anchor_before.x) {
-            const int32_t d = anchor.camera_x - anchor_before.camera_x;
-            if (std::abs(d) >= kMinJump && anchor.world_x - anchor_before.world_x == d &&
-                anchor.x == anchor_before.x - d)
-                f = Follow{true, d, anchor.x, anchor.world_x, anchor.camera_x};
-        }
-        // Only a picture drawn there: the one before the screen X was worked
-        // out again, or drawn before it went wrong, is where the object is.
-        const int32_t shift = f.on && now.seen && now.x == f.x ? f.dx : 0;
-        if (f.on) anchor.x += f.dx;
-        now.x += shift;
-        if (shift) ++follows;
+        const Place now = place_of(list, who);
         const Place before = last_[who];
         last_[who] = now;
+        const GlideAnchor anchor = anchors ? anchors[who] : GlideAnchor{};
+        const GlideAnchor anchor_before = last_anchor_[who];
         last_anchor_[who] = anchor;
         // Where the object was at the character's place before, it must have
         // gone where the place went; elsewhere it says nothing (start_glide.h).
@@ -97,7 +77,7 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves,
             g.step = 0;
             continue;
         }
-        if (glides_on && before.seen && std::abs(before.s - 0x100) >= kMinScaleJump && now.s == 0x100 && !now.scaled &&
+        if (before.seen && std::abs(before.s - 0x100) >= kMinScaleJump && now.s == 0x100 && !now.scaled &&
             !object_stayed && (std::abs(now.x - before.x) >= kMinJump || std::abs(now.y - before.y) >= kMinJump)) {
             g.step = 1;
             g.from = before;
@@ -110,13 +90,14 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves,
         } else if (g.step) {
             ++g.step;
         }
-        if (g.step >= kPictures) g.step = 0;
-        if (!g.step && !shift) continue;
-        // Gliding, a mix of where it was and where it is; otherwise only
-        // moved on by the shift. Smoothstep: no jolt at either end.
-        const double t = double(g.step) / kPictures, e = g.step ? t * t * (3 - 2 * t) : 1.0;
-        const int32_t x = g.step ? mix(g.from.x, now.x, e) : now.x, y = g.step ? mix(g.from.y, now.y, e) : now.y;
-        const int32_t s = g.step ? mix(g.from.s, now.s, e) : now.s;
+        if (!g.step) continue;
+        if (g.step >= kPictures) {
+            g.step = 0;
+            continue;
+        }
+        // Smoothstep: no jolt at either end.
+        const double t = double(g.step) / kPictures, e = t * t * (3 - 2 * t);
+        const int32_t x = mix(g.from.x, now.x, e), y = mix(g.from.y, now.y, e), s = mix(g.from.s, now.s, e);
         // A scale is a step (8.8): larger draws smaller. Offsets from the
         // first draw shrink as the scale grows; the scales grow with it.
         const double k = double(s) / now.s;
@@ -127,7 +108,7 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves,
             const int32_t sy = d.kind == SpriteKind::Scaled ? d.sy : 0x100;
             SpriteMove& mv = moves[j];
             mv.on = true;
-            mv.x = x + int32_t(std::lround((d.x + shift - now.x) / k));
+            mv.x = x + int32_t(std::lround((d.x - now.x) / k));
             mv.y = y + int32_t(std::lround((d.y - now.y) / k));
             mv.sx = int32_t(std::lround(sx * k));
             mv.sy = int32_t(std::lround(sy * k));
@@ -139,7 +120,7 @@ bool StartGlide::picture(const SpriteList& list, std::vector<SpriteMove>& moves,
 
 bool StartGlide::watching() const {
     for (int who = 0; who < 2; ++who)
-        if ((last_[who].seen && last_[who].s != 0x100) || glide_[who].step || follow_[who].on) return true;
+        if ((last_[who].seen && last_[who].s != 0x100) || glide_[who].step) return true;
     return false;
 }
 
@@ -149,7 +130,6 @@ void StartGlide::reset() {
         last_anchor_[who] = GlideAnchor{};
         glide_[who] = Glide{};
         fall_[who] = 0;
-        follow_[who] = Follow{};
     }
 }
 
