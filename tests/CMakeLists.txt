@@ -1961,12 +1961,15 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # The ring tether: random play in BOTANIC BASE 1 pulls it hard and then
     # past its limit, three frames in a row (FFFCE2 0xD9, 0x100, -1): felt
     # rising, band by band. A moment later it is pulled again, to band 2.
+    # Around it two bounces (issue #194's third list): at 1851 the tether
+    # catches Knuckles falling from the ledge Espio stands on (0x57 px
+    # below), at 1874 Espio dangling below Knuckles climbing a wall.
     add_test(NAME rumble_the_tether_pulled_hard
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1900 --lockstep --rumble-log
                 --stage 300:0:1:0:2:7:0 --fuzz 7:700:6000)
     set_tests_properties(rumble_the_tether_pulled_hard PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION
-        "rumble 1824 tether both 1 low 1600 high 0000 ms 50\nrumble 1825 tether both 2 low 2400 high 1000 ms 70\nrumble 1826 tether both 3 low 4000 high 2800 ms 110\nrumble 1853 tether both 1 [^\n]*\nrumble 1854 tether both 2 [^\n]*\n.*rumble: 5 pulse\\(s\\)")
+        "rumble 1824 tether both 1 low 1600 high 0000 ms 50\nrumble 1825 tether both 2 low 2400 high 1000 ms 70\nrumble 1826 tether both 3 low 4000 high 2800 ms 110\nrumble 1851 bounce [^\n]*\nrumble 1853 tether both 1 [^\n]*\nrumble 1854 tether both 2 [^\n]*\nrumble 1874 bounce [^\n]*\n.*rumble: 7 pulse\\(s\\)")
     # The attract demo pulls the tether hard too (FFFCE2 0x100 at frame
     # 7782), and none of it is felt: the demo plays itself.
     add_test(NAME rumble_nothing_in_the_attract_demo
@@ -2098,12 +2101,15 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # climbs, 1290-1418) with Knuckles running into the walls beside it, and
     # TECHNO TOWER 4's missile turret, whose explosions ask for the same
     # sound (0x3B) from the same place ($8BCBDA) as the driller's: neither
-    # is felt as one.
+    # is felt as one. The lift is felt as itself (issue #194's third list):
+    # held while it climbs (state 0xC from frame 1289), 33 pulses to 1417,
+    # and nothing once it stops.
+    set(_tt1_lift --stage 300:3:1:0:2:7:0 --press 850:right:2200)
     add_test(NAME rumble_techno_towers_lift_is_not_a_driller
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 --rumble-log --stage 300:3:1:0:2:7:0
-                --press 850:right:2200)
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 --lockstep --rumble-log ${_tt1_lift})
     set_tests_properties(rumble_techno_towers_lift_is_not_a_driller PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "rumble: 0 pulse\\(s\\)" FAIL_REGULAR_EXPRESSION "rumble [0-9]+ drill")
+        PASS_REGULAR_EXPRESSION "rumble 1289 lift both 1 low 1400 high 0C00 ms 150\nrumble 1293 lift [^\n]*\n.*rumble 1417 lift [^\n]*\n.*rumble: 33 pulse\\(s\\) at Light\n.*lockstep: 3000 frames bit-identical"
+        FAIL_REGULAR_EXPRESSION "rumble [0-9]+ drill")
     add_test(NAME rumble_techno_towers_turret_explosions_are_not_a_driller
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1300 --rumble-log --sound-log --stage 300:3:4:0:2:7:0
                 --poke 1000:AD50:02 --poke 1000:AD51:40 --poke 1000:AD54:07 --poke 1000:AD55:B0
@@ -2111,16 +2117,141 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(rumble_techno_towers_turret_explosions_are_not_a_driller PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "soundcall 1105 3B from 8BCBDA .*soundcall 1274 3B from 8BCBDA .*rumble: 2 pulse\\(s\\)"
         FAIL_REGULAR_EXPRESSION "rumble [0-9]+ (drill|explosion)")
+    # Issue #194's third list. MARINA MADNESS 4's switch that lowers the
+    # ships (object 0x234 at x 0x1C7, y 0x300; the two put on it on frame
+    # 1100): pressed at 1112 (a click), the ships going down from 1234 to
+    # 1362 (held), then nothing.
+    set(_mm4_ships --stage 300:4:4:0:2:7:0
+        --poke 1100:AD90:01 --poke 1100:AD91:C7 --poke 1100:AD94:02 --poke 1100:AD95:E0
+        --poke 1100:AE50:01 --poke 1100:AE51:B0 --poke 1100:AE54:02 --poke 1100:AE55:E0)
+    add_test(NAME rumble_marina_madness_switch_lowers_the_ships
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1450 --lockstep --rumble-log ${_mm4_ships})
+    set_tests_properties(rumble_marina_madness_switch_lowers_the_ships PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1112 switch both 1 low 1800 high 2800 ms 60\nrumble 1234 ships both 1 low 1C00 high 1000 ms 150\nrumble 1238 ships [^\n]*\n.*rumble 1362 ships [^\n]*\n.*rumble: 34 pulse\\(s\\) at Light\n.*lockstep: 1450 frames bit-identical")
+    # AMAZING ARENA 5's weighted spring (the walk above): it sinks under the
+    # two (held, 1061-1089) and throws them up (a launch at 1093), three
+    # times as they land back on it; nothing while it rises back empty.
+    add_test(NAME rumble_amazing_arena_weighted_spring_presses_then_throws
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep --rumble-log ${_aa5_walk})
+    set_tests_properties(rumble_amazing_arena_weighted_spring_presses_then_throws PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1061 press both 1 low 1800 high 2000 ms 150\n(rumble 10[6-8][0-9] press [^\n]*\n)*rumble 1093 launch both 1 low 6000 high 5000 ms 300\nrumble 1201 press [^\n]*\n.*rumble 1233 launch [^\n]*\nrumble 1341 press [^\n]*\n.*rumble 1373 launch [^\n]*\n.*rumble: 27 pulse\\(s\\) at Light\n.*lockstep: 1400 frames bit-identical")
+    # Its saucer (the platform above): a light hum from 1106, as it starts
+    # along its track, to 1366, where it stops at x 0xA30; not before, while
+    # it waits for the two (the tether at 910 is the pokes).
+    add_test(NAME rumble_amazing_arena_saucer_hums_while_it_carries
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep --rumble-log ${_aa5_platform})
+    set_tests_properties(rumble_amazing_arena_saucer_hums_while_it_carries PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 910 tether [^\n]*\nrumble 1106 saucer both 1 low 1000 high 0C00 ms 150\nrumble 1110 saucer [^\n]*\n.*rumble 1366 saucer [^\n]*\n.*rumble: 67 pulse\\(s\\) at Light\n.*lockstep: 1500 frames bit-identical")
+    # AMAZING ARENA 1's light switch (object 0x248 at x 0x6F0, y 0xFAE):
+    # the two held below it, then on it, Knuckles pushing it for 40 frames
+    # (its sound every frame, 1301-1340): one click.
+    set(_aa1_switch --stage 300:2:1:0:2:7:0 --press 1290:right:80)
+    foreach(_f RANGE 1200 1290 10)
+        list(APPEND _aa1_switch --poke ${_f}:AD10:06 --poke ${_f}:AD11:A0 --poke ${_f}:AD14:0F --poke ${_f}:AD15:40
+                                --poke ${_f}:ADD0:06 --poke ${_f}:ADD1:90 --poke ${_f}:ADD4:0F --poke ${_f}:ADD5:40)
+    endforeach()
+    foreach(_f RANGE 1300 1339)
+        list(APPEND _aa1_switch --poke ${_f}:AD10:06 --poke ${_f}:AD11:F0 --poke ${_f}:AD14:0F --poke ${_f}:AD15:AE
+                                --poke ${_f}:ADD0:06 --poke ${_f}:ADD1:E0 --poke ${_f}:ADD4:0F --poke ${_f}:ADD5:AE)
+    endforeach()
+    add_test(NAME rumble_amazing_arena_light_switch_clicks_once
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep --rumble-log --sound-log ${_aa1_switch})
+    set_tests_properties(rumble_amazing_arena_light_switch_clicks_once PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1301 4A from 89FDDC [^\n]*\nrumble 1301 switch both 1 low 1800 high 2800 ms 60\n.*soundcall 1340 4A from 89FDDC .*rumble: 1 pulse\\(s\\) at Light\n.*lockstep: 1500 frames bit-identical")
+    # The bonus stage's springs and monitors (stage select, random play):
+    # seed 1 its springs at 1898 and 2098 (besides its block and spikes);
+    # seed 7 the picture at 2590 and ten rings at 2904; seed 10 the 500
+    # points at 830.
+    foreach(_seed 1 7 10)
+        if(_seed EQUAL 1)
+            set(_expect "rumble 678 bumper [^\n]*\nrumble 796 mine [^\n]*\nrumble 1898 spring both 1 low 2000 high 5800 ms 80\nrumble 2098 spring [^\n]*\nrumble 2751 bumper [^\n]*\n.*rumble: 5 pulse")
+        elseif(_seed EQUAL 7)
+            set(_expect "rumble 2526 bumper [^\n]*\nrumble 2590 monitor both 1 low 2C00 high 4000 ms 70\nrumble 2904 monitor [^\n]*\n.*rumble: 5 pulse")
+        else()
+            set(_expect "rumble 830 monitor both 1 [^\n]*\nrumble 1000 bumper [^\n]*\n.*rumble: 4 pulse")
+        endif()
+        add_test(NAME rumble_bonus_stage_springs_and_monitors_${_seed}
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 --rumble-log --stage 300:9:0:0:3:0:0 --fuzz ${_seed}:500:3000)
+        set_tests_properties(rumble_bonus_stage_springs_and_monitors_${_seed} PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "${_expect}")
+    endforeach()
+    # BOTANIC BASE 1, random play then up from frame 1867: Knuckles climbs
+    # a wall and stands on the ledge above while Espio hangs below on the
+    # tether, bobbing: a bounce each time the tether catches him, about
+    # every 37 frames (1879-2288), and nothing else but the two throws.
+    set(_bb1_hang --stage 300:0:1:0:2:7:0 --fuzz 4:700:1866 --press 1867:up:400)
+    add_test(NAME rumble_the_partner_bouncing_on_the_tether_below
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2300 --lockstep --rumble-log ${_bb1_hang})
+    set_tests_properties(rumble_the_partner_bouncing_on_the_tether_below PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1701 throw [^\n]*\nrumble 1879 bounce both 1 low 1C00 high 0800 ms 60\nrumble 1913 bounce [^\n]*\nrumble 1947 bounce [^\n]*\n.*rumble 2288 bounce [^\n]*\n.*rumble: 14 pulse\\(s\\) at Light\n.*lockstep: 2300 frames bit-identical")
+    # ISOLATED ISLAND 2's small bridge (object 0x9C at x 0x830, y 0x270):
+    # the two held beside it until it is loaded, then put on it curled up;
+    # it gives way at 1246 (sound 0x31 from $89AE06). The bonus stage's blue
+    # block asks for 0x31 too (seed 11, 1812, from $8BDB58): not felt.
+    set(_ii2_bridge --stage 300:6:2:0:2:7:0
+        --poke 1100:AD10:09 --poke 1100:AD11:00 --poke 1100:AD14:02 --poke 1100:AD15:50 --poke 1100:ADD0:08
+        --poke 1100:ADD1:E8 --poke 1100:ADD4:02 --poke 1100:ADD5:50 --poke 1110:AD10:09 --poke 1110:AD11:00
+        --poke 1110:AD14:02 --poke 1110:AD15:50 --poke 1110:ADD0:08 --poke 1110:ADD1:E8 --poke 1110:ADD4:02
+        --poke 1110:ADD5:50 --poke 1120:AD10:09 --poke 1120:AD11:00 --poke 1120:AD14:02 --poke 1120:AD15:50
+        --poke 1120:ADD0:08 --poke 1120:ADD1:E8 --poke 1120:ADD4:02 --poke 1120:ADD5:50 --poke 1130:AD10:09
+        --poke 1130:AD11:00 --poke 1130:AD14:02 --poke 1130:AD15:50 --poke 1130:ADD0:08 --poke 1130:ADD1:E8
+        --poke 1130:ADD4:02 --poke 1130:ADD5:50 --poke 1140:AD10:09 --poke 1140:AD11:00 --poke 1140:AD14:02
+        --poke 1140:AD15:50 --poke 1140:ADD0:08 --poke 1140:ADD1:E8 --poke 1140:ADD4:02 --poke 1140:ADD5:50
+        --poke 1150:AD10:09 --poke 1150:AD11:00 --poke 1150:AD14:02 --poke 1150:AD15:50 --poke 1150:ADD0:08
+        --poke 1150:ADD1:E8 --poke 1150:ADD4:02 --poke 1150:ADD5:50 --poke 1160:AD10:09 --poke 1160:AD11:00
+        --poke 1160:AD14:02 --poke 1160:AD15:50 --poke 1160:ADD0:08 --poke 1160:ADD1:E8 --poke 1160:ADD4:02
+        --poke 1160:ADD5:50 --poke 1170:AD10:09 --poke 1170:AD11:00 --poke 1170:AD14:02 --poke 1170:AD15:50
+        --poke 1170:ADD0:08 --poke 1170:ADD1:E8 --poke 1170:ADD4:02 --poke 1170:ADD5:50 --poke 1180:AD10:09
+        --poke 1180:AD11:00 --poke 1180:AD14:02 --poke 1180:AD15:50 --poke 1180:ADD0:08 --poke 1180:ADD1:E8
+        --poke 1180:ADD4:02 --poke 1180:ADD5:50 --poke 1190:AD10:09 --poke 1190:AD11:00 --poke 1190:AD14:02
+        --poke 1190:AD15:50 --poke 1190:ADD0:08 --poke 1190:ADD1:E8 --poke 1190:ADD4:02 --poke 1190:ADD5:50
+        --poke 1200:AD10:09 --poke 1200:AD11:00 --poke 1200:AD14:02 --poke 1200:AD15:50 --poke 1200:ADD0:08
+        --poke 1200:ADD1:E8 --poke 1200:ADD4:02 --poke 1200:ADD5:50 --poke 1210:AD10:09 --poke 1210:AD11:00
+        --poke 1210:AD14:02 --poke 1210:AD15:50 --poke 1210:ADD0:08 --poke 1210:ADD1:E8 --poke 1210:ADD4:02
+        --poke 1210:ADD5:50 --poke 1220:AD10:09 --poke 1220:AD11:00 --poke 1220:AD14:02 --poke 1220:AD15:50
+        --poke 1220:ADD0:08 --poke 1220:ADD1:E8 --poke 1220:ADD4:02 --poke 1220:ADD5:50 --poke 1230:AD10:09
+        --poke 1230:AD11:00 --poke 1230:AD14:02 --poke 1230:AD15:50 --poke 1230:ADD0:08 --poke 1230:ADD1:E8
+        --poke 1230:ADD4:02 --poke 1230:ADD5:50 --poke 1240:AD10:08 --poke 1240:AD11:34 --poke 1240:AD14:02
+        --poke 1240:AD15:50 --poke 1240:ADD0:08 --poke 1240:ADD1:28 --poke 1240:ADD4:02 --poke 1240:ADD5:50
+        --poke 1242:AD10:08 --poke 1242:AD11:34 --poke 1242:AD14:02 --poke 1242:AD15:50 --poke 1242:ADD0:08
+        --poke 1242:ADD1:28 --poke 1242:ADD4:02 --poke 1242:ADD5:50 --poke 1244:AD10:08 --poke 1244:AD11:34
+        --poke 1244:AD14:02 --poke 1244:AD15:50 --poke 1244:ADD0:08 --poke 1244:ADD1:28 --poke 1244:ADD4:02
+        --poke 1244:ADD5:50 --poke 1246:AD10:08 --poke 1246:AD11:34 --poke 1246:AD14:02 --poke 1246:AD15:50
+        --poke 1246:ADD0:08 --poke 1246:ADD1:28 --poke 1246:ADD4:02 --poke 1246:ADD5:50 --poke 1248:AD10:08
+        --poke 1248:AD11:34 --poke 1248:AD14:02 --poke 1248:AD15:50 --poke 1248:ADD0:08 --poke 1248:ADD1:28
+        --poke 1248:ADD4:02 --poke 1248:ADD5:50)
+    add_test(NAME rumble_isolated_islands_bridge_gives_way
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep --rumble-log --sound-log ${_ii2_bridge})
+    set_tests_properties(rumble_isolated_islands_bridge_gives_way PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1246 31 from 89AE06 [^\n]*\nrumble 1246 crumble both 1 low 2800 high 3800 ms 90\n.*rumble: 1 pulse\\(s\\) at Light\n.*lockstep: 1400 frames bit-identical")
+    add_test(NAME rumble_bonus_stage_blue_block_is_no_bridge
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1900 --rumble-log --sound-log --stage 300:9:0:0:3:0:0 --fuzz 11:500:3000)
+    set_tests_properties(rumble_bonus_stage_blue_block_is_no_bridge PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1812 31 from 8BDB58 " FAIL_REGULAR_EXPRESSION "rumble [0-9]+ crumble")
     # Rumble on changes nothing in the lobby, the special stage, the
-    # INTRODUCTION or on the driller either: the same frames (and save
-    # states) as with it off.
-    foreach(_case lobby special intro driller)
+    # INTRODUCTION, on the driller or the third list's machines, switches
+    # and bounces either: the same frames (and save states) as with it off.
+    foreach(_case lobby special intro driller lift ships spring saucer switch bounce bridge)
         if(_case STREQUAL "lobby")
             set(_args --frames 1990 --stage 300:7:0:0:2:7:0 --press 600:right:2600)
         elseif(_case STREQUAL "driller")
             set(_args --frames 2400 ${_tt5_driller})
         elseif(_case STREQUAL "special")
             set(_args --frames 3200 --stage 300:10:0:0:3:0:0 --fuzz 1:700:3600)
+        elseif(_case STREQUAL "lift")
+            set(_args --frames 1500 ${_tt1_lift})
+        elseif(_case STREQUAL "ships")
+            set(_args --frames 1450 ${_mm4_ships})
+        elseif(_case STREQUAL "spring")
+            set(_args --frames 1400 ${_aa5_walk})
+        elseif(_case STREQUAL "saucer")
+            set(_args --frames 1500 ${_aa5_platform})
+        elseif(_case STREQUAL "switch")
+            set(_args --frames 1400 ${_aa1_switch})
+        elseif(_case STREQUAL "bounce")
+            set(_args --frames 2300 ${_bb1_hang})
+        elseif(_case STREQUAL "bridge")
+            set(_args --frames 1400 ${_ii2_bridge})
         else()
             set(_args --frames 3800 ${_intro_story})
         endif()

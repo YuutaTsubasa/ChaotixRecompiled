@@ -72,17 +72,26 @@ const char* event_name(Event e) {
     case Event::Launch: return "launch";
     case Event::Drill: return "drill";
     case Event::DrillBlast: return "drillblast";
+    case Event::Lift: return "lift";
+    case Event::Ships: return "ships";
+    case Event::Press: return "press";
+    case Event::Saucer: return "saucer";
+    case Event::Switch: return "switch";
+    case Event::Bounce: return "bounce";
+    case Event::Crumble: return "crumble";
     }
     return "?";
 }
 
 int cooldown(Event e) {
     switch (e) {
-    case Event::Spring: case Event::Bumper: case Event::Mine: case Event::Capsule: return 8;
+    case Event::Spring: case Event::Bumper: case Event::Mine: case Event::Capsule: case Event::Crumble: return 8;
     case Event::Monitor: case Event::Spindash: return 4;
     case Event::Explosion: return 12;
+    case Event::Switch: return kSwitchGap;
+    case Event::Bounce: return kBounceGap;
     case Event::Warp: case Event::Leave: case Event::Approach: case Event::Launch: case Event::DrillBlast: return 30;
-    default: return 0;  // the first four have rules of their own; Dash and Drill are held
+    default: return 0;  // the first four have rules of their own; Dash, Drill and kHeldObjects' are held
     }
 }
 
@@ -134,6 +143,19 @@ Pulse pulse(const Hit& h, Level level) {
     // a boss beaten.
     case Event::Drill: p = {0x2400, 0x3400, 150}; break;
     case Event::DrillBlast: p = {0x9000, 0xA000, 400}; break;
+    // Issue #194's third list. The machines that carry the two: a light
+    // hum held as the driller's is (each pulse outlasts kHeldRefresh
+    // frames), the ships and the weighted spring a little heavier, the
+    // saucer lightest. A switch: a slight click. A bounce on the tether:
+    // a soft tug, like the tether's own.
+    case Event::Lift: p = {0x1400, 0x0C00, 150}; break;
+    case Event::Ships: p = {0x1C00, 0x1000, 150}; break;
+    case Event::Press: p = {0x1800, 0x2000, 150}; break;
+    case Event::Saucer: p = {0x1000, 0x0C00, 150}; break;
+    case Event::Switch: p = {0x1800, 0x2800, 60}; break;
+    case Event::Bounce: p = {0x1C00, 0x0800, 60}; break;
+    // A bridge giving way: a short crack, between a monitor and a bumper.
+    case Event::Crumble: p = {0x2800, 0x3800, 90}; break;
     }
     p.low = scale(p.low, level);
     p.high = scale(p.high, level);
@@ -178,6 +200,8 @@ void Detector::reset() {
     drill_ = 0;
     drill_was_ = -1;
     drill_blasted_ = false;
+    std::memset(held_, 0, sizeof held_);
+    force_ = 0;
 }
 
 std::vector<Hit> Detector::update(const Machine& m) {
@@ -189,17 +213,32 @@ std::vector<Hit> Detector::update(const Machine& m) {
 
 namespace {
 
-// TECHNO TOWER's driller's state (kDrillState), or -1 when there is none
-// among the level's objects (the list at kObjectList).
-int drill_state(const uint8_t* wram) {
+// What the level's objects (the list at kObjectList) are doing: TECHNO
+// TOWER's driller's state (kDrillState; -1 when there is none), and which of
+// kHeldObjects carries the two.
+struct Objects {
+    int drill = -1;
+    bool held[kHeldCount] = {};
+};
+
+Objects scan_objects(const uint8_t* wram) {
+    Objects o;
     uint16_t obj = rd16(wram, kObjectList);
     // Objects are in the upper half of work RAM; the list is never this
     // long, so a broken one cannot hold the detector up.
     for (int n = 0; n < 256 && obj >= 0x8000; ++n) {
-        if (rd16(wram, obj + 6u) == kDrillObject) return rd16(wram, obj + kDrillState);
+        const uint16_t id = rd16(wram, obj + 6u);
+        if (id == kDrillObject && o.drill < 0) o.drill = rd16(wram, obj + kDrillState);
+        for (int i = 0; i < kHeldCount; ++i) {
+            const HeldObject& h = kHeldObjects[i];
+            if (id != h.object) continue;
+            const uint16_t state = rd16(wram, obj + h.state_at);
+            if ((state == h.state_a || state == h.state_b) && (!h.riders || wram[(obj + kRidersAt) & 0xFFFF] == h.riders))
+                o.held[i] = true;
+        }
         obj = rd16(wram, obj);
     }
-    return -1;
+    return o;
 }
 
 } // namespace
@@ -226,7 +265,11 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
     // ago (cooldown).
     auto feel = [&](Event e, Who who, bool own_only = false) {
         uint8_t& w = wait_[int(e)][int(who)];
-        if (w) return;
+        if (w) {
+            // A switch held down sounds on: still the same press.
+            if (e == Event::Switch) w = uint8_t(cooldown(e));
+            return;
+        }
         w = uint8_t(cooldown(e));
         out.push_back({e, who, 1, own_only});
     };
@@ -239,6 +282,7 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
         // An object is in the upper half of work RAM; anything else is not
         // (yet) a character.
         now[i].state = now[i].object >= 0x8000 ? wram[(now[i].object + 7) & 0xFFFF] : 0;
+        now[i].y = now[i].object >= 0x8000 ? int16_t(rd16(wram, now[i].object + kObjY)) : 0;
     }
     const uint16_t force = rd16(wram, kTetherForce);
     // The tether only pulls with both in play and its physics on.
@@ -254,9 +298,11 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
         // A new scene: whatever carried the two is gone.
         dash_ = drill_ = 0;
         drill_blasted_ = false;
+        std::memset(held_, 0, sizeof held_);
     }
+    const Objects objects = level_mode ? scan_objects(wram) : Objects{};
     // TECHNO TOWER's driller: drilling a wall, or breaking down after it.
-    const int drill = level_mode ? drill_state(wram) : -1;
+    const int drill = objects.drill;
     // Its last explosion comes on the frame it turns into a wreck (0x18).
     const bool breaking = drill == kDrillBreaking || (same_scene && drill_was_ == kDrillBreaking);
     if (!breaking) drill_blasted_ = false;
@@ -311,6 +357,15 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
         drill_ = 0;
     }
     drill_was_ = drill;
+    // The machines that carry the two (kHeldObjects), held as the driller is.
+    for (int i = 0; i < kHeldCount; ++i) {
+        if (objects.held[i] && same_scene) {
+            if (held_[i] <= kHeldLongest && ++held_[i] % kHeldRefresh == 1)
+                out.push_back({kHeldObjects[i].event, Who::Both, 1});
+        } else {
+            held_[i] = 0;
+        }
+    }
     // What follows reads a level's RAM.
     if (!level_mode) {
         have_ = true;
@@ -359,6 +414,19 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
                 tether_cooldown_ = kTetherCooldown;
             }
         }
+        // One of the two bouncing on the tether below the other, who holds
+        // on: each time the tether catches it (kBounceForce).
+        if ((flags & 0x05) == 0x05 && force != 0xFFFF && force_ < kBounceForce && force >= kBounceForce) {
+            auto holds = [](uint8_t s) { return s == 0x02 || s == 0x20 || s == 0x26 || s == 0x28 || s == 0x32; };
+            for (int i = 0; i < 2; ++i) {
+                const Character& low = now[i];
+                const Character& high = now[1 - i];
+                if (low.state == kStateAir && holds(high.state) && low.y > high.y + kBounceBelow) {
+                    feel(Event::Bounce, Who::Both);
+                    break;
+                }
+            }
+        }
     } else {
         // A new scene, or the first frame: a ring already taut is not a pull.
         tether_felt_ = band;
@@ -369,6 +437,7 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
     level_ = level;
     rings_ = rings;
     score_ = score;
+    force_ = force == 0xFFFF ? 0x100 : force;
     chars_[0] = now[0];
     chars_[1] = now[1];
     return out;
