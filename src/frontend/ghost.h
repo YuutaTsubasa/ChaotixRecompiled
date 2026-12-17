@@ -78,6 +78,15 @@ struct Ghost {
     std::vector<uint8_t> start;
     std::vector<uint32_t> inputs;
     std::vector<SettingsChange> settings;   // the first at frame 0
+    // Not recorded, for tests only (chaotix_headless --vs-poke): bytes of
+    // 68K work RAM written before frame `frame` of the replay (1 = the first
+    // after the start), so a ghost of a game a test wrote into is that game.
+    struct Poke {
+        uint64_t frame = 0;
+        uint16_t addr = 0;
+        uint8_t value = 0;
+    };
+    std::vector<Poke> pokes;
 };
 
 // The file's bytes: a header, then the start state and the inputs (LZ4,
@@ -218,7 +227,9 @@ public:
     // pads and settings changes as they arrive. advance() asks for a frame as
     // ever, but a frame is only run once its pads are here: until then the
     // ghost holds where it is, and catches up when they come. A live run has
-    // no recorded end, so it ends with its level and is never a desync.
+    // no recorded end, so it ends with its level and is never a desync; a
+    // bonus ring does not end it (it goes on through the bonus stage and
+    // back, drawing nothing while it is there).
     bool start_live(const Rom& rom, Ghost g, bool threaded, std::string* why);
     void feed(const std::vector<uint32_t>& pads, const std::vector<SettingsChange>& changes);
     // Frames whose pads have been fed (live), and frames asked for.

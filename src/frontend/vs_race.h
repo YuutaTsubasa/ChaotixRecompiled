@@ -49,7 +49,10 @@ std::string team_name(const Team& t, const std::vector<std::string>& names = {})
 // One player's game in the race, followed once per frame (after the frame).
 // The race begins for it at the end of the frame its game takes the stage:
 // from there `frames` counts the frames it has run, which is what the race
-// compares (the game's clock stops while it is paused; a race does not).
+// compares (the game's clock stops while it is paused; a race does not). A
+// bonus ring does not end it: the frames go on through the bonus stage and
+// back, as real time does, and the time is the level clock's, which counts
+// the bonus stage as the game itself does.
 class Follower {
 public:
     void begin(const stage_select::Request& r);
@@ -67,8 +70,12 @@ public:
     bool out() const { return out_; }                // its level ended without the goal
     // The clock is running and the goal not reached: its characters are
     // drawn for the other player (not the title card's portraits, nor the
-    // results screen's icons).
-    bool in_play() const { return started_ && run_.have_start && !run_.finished && run_.running; }
+    // results screen's icons). Not in the bonus stage either: its picture is
+    // not the level's, so neither its characters nor its camera mean
+    // anything there.
+    bool in_play() const { return started_ && run_.have_start && !run_.finished && run_.running && !run_.away; }
+    // In the bonus stage (a level's bonus ring): still racing, not drawn.
+    bool away() const { return run_.away; }
     const time_attack::Run& run() const { return run_; }
 
 private:
@@ -108,8 +115,17 @@ public:
     // 0 or 1; -1 for a tie or no winner (or not decided yet).
     int winner() const { return winner_; }
     const Player& player(int p) const { return p_[p & 1]; }
+    // A player is done: at the goal with its time settled, out of level, or
+    // gone.
+    bool done(int p) const;
     // Both are done: each reached the goal, left or ran out of level.
     bool over() const;
+    // The winner is done (or there is none). A race won because the other
+    // player left or ran out of level is decided while the winner is still on
+    // the way: it goes on until they reach the goal, so the result can show
+    // their time (issue #203: it was put away ten seconds after it was
+    // decided, the winner's time blank). The loser's game is not waited for.
+    bool winner_done() const { return winner_ < 0 || done(winner_); }
     // "PLAYER 1 WINS", "A TIE", "PLAYER 2 WINS - PLAYER 1 LEFT", ...
     std::string headline(const char* names[2] = nullptr) const;
     // A player's time as the result shows it: "0'34\"66", "--'--\"--" not yet,

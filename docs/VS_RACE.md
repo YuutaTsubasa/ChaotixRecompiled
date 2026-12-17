@@ -24,8 +24,8 @@ race is on, to see it or leave it).
 * **SPLIT SCREEN** (LOCAL): AUTO, TOP / BOTTOM or SIDE BY SIDE.
 * **START RACE** (LOCAL), or **HOST A RACE** / **JOIN A RACE** (ONLINE, on
   NETPLAY's **PORT** and **ADDRESS**, which this page shows too).
-* **STATUS**: what the race is doing; **LEAVE THE RACE** ends it (online,
-  leaving is losing).
+* **STATUS**: what the race is doing (once it is over, the last race's
+  result and times); **LEAVE THE RACE** ends it (online, leaving is losing).
 
 Each game starts from the title screen and is taken to the stage the way
 LEVEL SELECT does (no save is written). The race starts for each player the
@@ -35,13 +35,38 @@ heat**. The times shown are the level clock, as TIME ATTACK shows them; a
 pause stops the clock but not the race.
 
 The result is shown when it is decided ("PLAYER 1 WINS", "A DEAD HEAT",
-"YOU WIN - YOUR RIVAL LEFT", ...) with both times. When both have finished
-(or ten seconds after it was decided) the games go back to the title and the
-VS RACE page opens with the result.
+"YOU WIN - YOUR RIVAL LEFT", ...) with both times, filled in as they come (a
+time settles a few frames after the goal, and reads GOAL until then). When
+both have finished (or ten seconds after it was decided, for the one still on
+the way) the games go back to the title and the VS RACE page opens with the
+result. A winner who is still on the way, because the other left or ran out
+of level, is not cut short: the race goes on until they reach the goal, so
+the result has their time.
 
 * A player whose level ends without the goal (the ten-minute limit) loses.
 * Online, a player who leaves, closes the program or is not heard from for
   five seconds loses.
+* A bonus ring is part of the race (below).
+
+### Bonus rings
+
+A level's bonus ring takes the player into the bonus stage and back to the
+level, as in the game alone; the race goes on through it. The race's frames
+keep counting while a player is in the bonus stage, since that is real time
+spent: a trip there is a detour, and the other player can get ahead. The time
+shown is the level's own clock, as the HUD shows it, which counts the bonus
+stage the game's way (at the stage's half rate; it stands still on the way in
+and out). As with a pause, the winner is the first to the goal in frames, and
+the clocks may read otherwise.
+
+While a player is in the bonus stage they are not drawn in the other's
+picture (the bonus stage is not the level the other is in), and nothing is
+drawn over theirs; they appear again when they are back in the level. Online
+the ghost follows the other player into the bonus stage and back the same
+way, frame for frame.
+
+The special stage, through the goal's giant ring, comes after the goal: the
+race is decided by then.
 
 ### On one screen (LOCAL)
 
@@ -99,11 +124,23 @@ During a race, as during a TIME ATTACK run:
 
 * **`Follower`** watches one game: the frame it took the stage, every frame
   after, the goal (TIME ATTACK's own tracker, `time_attack::Run`), the time
-  once the clock has settled, or the level ending without the goal.
+  once the clock has settled, or the level ending without the goal. Its run
+  goes on through the bonus stage (`Run::through_bonus`; TIME ATTACK's runs
+  still end there, as they always have): the bonus stage keeps the level's
+  game mode and its zone and level, but for a moment of WORLD ENTRANCE 3 as
+  it loads, which ended the run (issue #203: the player lost). What tells it
+  apart is the routine the level engine runs each frame, the long at
+  `FFC032`: `$884D58` in play, `$8BE27A` from the touch of the bonus ring
+  until the player is back. The time after a trip is the HUD's clock,
+  `FFE010` (minutes, seconds and frames), plus the HUD's lag, which is what
+  the counter-based time gives without one; the counter itself runs on
+  through the bonus stage at full rate.
 * **`Race`** is the referee. It is told each player's progress (on one screen
   by both followers, online by this side's and by the link) and decides as
   soon as the result is certain: a player at the goal on frame N wins once the
-  other is known to have run frame N without reaching it.
+  other is known to have run frame N without reaching it. It is put away
+  once both are done, or once the winner is done and ten seconds have passed
+  (`Race::winner_done`).
 * **`Characters`** keeps what a game's characters looked like each frame (the
   32X sprites the game drew, recorded by the sprite recorder) and the camera,
   with TIME ATTACK's one-frame lag so a picture and its characters match.
@@ -165,7 +202,8 @@ behind instead.
 ## Testing it
 
 * `tests/test_vs_race.cpp` (no ROM): the referee (start, finish, winner, dead
-  heat, leaving, a level ended without the goal), the split, and the link over
+  heat, leaving, a level ended without the goal, a winner still on the way
+  waited for), a follower through a bonus stage, the split, and the link over
   the in-process network with latency, jitter and loss (start and every pad
   carried in order, leaving, silence, another ROM turned away, a host that
   never answers).
@@ -174,13 +212,22 @@ behind instead.
   other drawn exactly where its own characters are, and the split screen is
   written; a half-second pause loses; online, each side's ghost of the other
   is that game frame for frame; leaving and going silent lose; and two
-  processes race over real UDP.
+  processes race over real UDP. Issue #203's two bugs: the winner whose rival
+  left goes on to the goal and has their time; and a bonus ring put on
+  player 1 near the end of the run (`--vs-poke`, as
+  `bonus_stage_from_a_level` does) takes it into the bonus stage and back,
+  on one screen and online, the race going on to both goals, player 1's time
+  the HUD's (0'48"63), nothing drawn for or over it in the bonus stage, and
+  the online ghost the other game frame for frame through it.
+* `tests/test_time_attack.cpp`: TIME ATTACK's run still ends in the bonus
+  stage; a race's goes on through it on the level's own clock.
 * `tests/test_vs_race_app.py` (`vs_race_split_screen`): the program itself,
   split one over the other in 16:9 and side by side in 32:9.
 
 By hand: `chaotix_headless --vs-race FRAME:PLACE:LEVEL:TIME:P1:P1C:P2:P2C`
 (or `--vs-ghost1 / --vs-ghost2 FILE` to play recorded runs), with
 `--vs-press P:FRAME:BUTTON[:DUR]`, `--vs-fuzz P:SEED`, `--vs-pause P:FRAME:N`,
+`--vs-delay P:N[:FROM]`, `--vs-poke P:FRAME:ADDR:VALUE`,
 `--vs-layout`, `--vs-shot FRAME:PNG`, `--vs-loopback MS:MS:PCT`,
 `--vs-host PORT` / `--vs-join ADDR`, `--vs-leave P:FRAME`, `--vs-cut P:FRAME`.
 The program takes `--vs-race` (the same spec, started at FRAME),

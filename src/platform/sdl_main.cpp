@@ -447,7 +447,10 @@ struct App {
         bool other_started = false;
         // The end: when it was decided, and when the result was shown.
         uint64_t decided_ms = 0;
+        bool away[2] = {false, false};   // in the bonus stage, as last logged
         bool told = false;
+        // The last race's result, for the page's STATUS once it is over.
+        std::string last_result;
         vs_race::Race::End told_end = vs_race::Race::End::Racing;
     } vs;
     bool text_input_on = false;   // the system's text input, for a text row of the menu
@@ -2066,6 +2069,7 @@ void vs_drop(App& app) {
         v.chars[p].reset();
     }
     v.decided_ms = 0;
+    v.away[0] = v.away[1] = false;
     v.told = false;
     if (app.recompiled) bind_recompiled_code(*app.m);
     // The awards start again from here rather than count the race's frames.
@@ -2172,7 +2176,9 @@ void vs_start_local(App& app) {
     v.online = false;
     v.on = true;
     v.decided_ms = 0;
+    v.away[0] = v.away[1] = false;
     v.told = false;
+    v.last_result.clear();
     vs_texture(app);
     app.menu.close();
     LOGI("vs", "local race: place %u level %u time %u, player 1 %s, player 2 %s", unsigned(st.place),
@@ -2220,7 +2226,9 @@ void vs_start_online(App& app, bool host) {
     v.on = true;
     v.race.begin();
     v.decided_ms = 0;
+    v.away[0] = v.away[1] = false;
     v.told = false;
+    v.last_result.clear();
     v.other_started = false;
     v.start.clear();
     stop_ghost(app);
@@ -2229,7 +2237,7 @@ void vs_start_online(App& app, bool host) {
 
 std::string vs_status(const App& app) {
     const App::Vs& v = app.vs;
-    if (!v.on) return "NO RACE";
+    if (!v.on) return v.last_result.empty() ? "NO RACE" : "LAST RACE: " + v.last_result;
     if (v.race.decided()) return vs_headline(app);
     if (!v.online) return v.follow[0].started() && v.follow[1].started() ? "RACING" : "STARTING";
     switch (v.link.phase()) {
@@ -2264,6 +2272,16 @@ void vs_before_frame(App& app) {
     }
 }
 
+// A player's trips into the bonus stage and back, for the log (the race goes
+// on through them).
+void vs_log_away(App& app, int p) {
+    App::Vs& v = app.vs;
+    if (v.follow[p].away() == v.away[p]) return;
+    v.away[p] = v.follow[p].away();
+    LOGI("vs", "player %d: %s at race frame %u", p + 1,
+         v.away[p] ? "into the bonus stage" : "back in the level from the bonus stage", v.follow[p].frames());
+}
+
 // After player 1's frame: the race watches it; LOCAL runs player 2's frame,
 // with player 2's pad, and mixes its sound effects in (its music is not
 // heard: two tunes at once are noise, and both play the same stage's).
@@ -2274,6 +2292,7 @@ void vs_after_frame(App& app, uint16_t pad2, size_t first_sample) {
         const bool before = v.follow[0].started();
         v.follow[0].after_frame(*app.m);
         v.chars[0].after_frame(*app.m, v.follow[0].in_play());
+        vs_log_away(app, 0);
         if (v.online && v.follow[0].started() && !before) {
             v.start = savestate::save(*app.m, {}, 0, 0);
             v.link.set_start(v.start);
@@ -2324,6 +2343,7 @@ void vs_after_frame(App& app, uint16_t pad2, size_t first_sample) {
     if (v.audio2.size() > kVsAudioSlack) v.audio2.clear();  // the two drifted apart (player 1's sound off, say)
     v.follow[1].after_frame(m2);
     v.chars[1].after_frame(m2, v.follow[1].in_play());
+    vs_log_away(app, 1);
 }
 
 // Online, after a pass: the link, the other player's ghost, what they said.
@@ -2410,7 +2430,9 @@ void vs_finish(App& app) {
     const std::string headline = vs_headline(app), times = vs_times(app);
     const bool before_start = app.vs.online && !app.vs.follow[0].started();
     const std::string link_end = app.vs.online ? app.vs.link.end_reason() : std::string();
+    if (!before_start) LOGI("vs", "result shown: %s (%s)", headline.c_str(), times.c_str());
     vs_drop(app);
+    app.vs.last_result = before_start ? std::string() : headline + " - " + times;
     if (app.handed_over) return_to_title(app);
     app.toasts.erase(std::remove_if(app.toasts.begin(), app.toasts.end(),
                                     [](const App::Toast& t) { return t.caption == "VS RACE"; }),
@@ -2454,11 +2476,22 @@ void vs_pass(App& app) {
         v.decided_ms = now;
         LOGI("vs", "decided: %s (%s)", vs_headline(app).c_str(), vs_times(app).c_str());
         app.toasts.push_back({vs_headline(app), vs_times(app), now + 6000u, "VS RACE"});
+    } else if (v.decided_ms) {
+        // The result as it fills in: a time settles a few frames after the
+        // goal (it read GOAL until then), the other's comes over the link.
+        const std::string headline = vs_headline(app), times = vs_times(app);
+        for (App::Toast& t : app.toasts)
+            if (t.caption == "VS RACE" && t.title == headline && t.description != times) {
+                t.description = times;
+                LOGI("vs", "result: %s (%s)", headline.c_str(), times.c_str());
+            }
     }
-    // Once both are done (or a while after it was decided, for the one still
-    // on the way), back to VS RACE with the result.
-    if (v.decided_ms && (v.race.over() || now - v.decided_ms > kVsAfterDecidedMs ||
-                         (app.autotest_frames && now - v.decided_ms > 1000)))
+    // Once both are done, or a while after it was decided for the one still
+    // on the way, back to VS RACE with the result. A winner still on the way
+    // (the other left, or ran out of level) is waited for, so the result has
+    // their time (issue #203).
+    if (v.decided_ms && (v.race.over() || (v.race.winner_done() && (now - v.decided_ms > kVsAfterDecidedMs ||
+                                                                    (app.autotest_frames && now - v.decided_ms > 1000)))))
         vs_finish(app);
 }
 
