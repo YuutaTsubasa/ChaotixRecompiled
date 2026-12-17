@@ -397,7 +397,10 @@ TEST(rumble, the_bonus_stages_points_are_not_an_enemy) {
     rumble::Detector d;
     step(d, *m);
     wr32(*m, rumble::kScore, rumble::kBonusScore);
-    CHECK(step(d, *m, {call(rumble::kBonusScoreItem, 0x2E)}).empty());
+    // Its monitor, felt as one.
+    auto points = step(d, *m, {call(rumble::kBonusScoreItem, 0x2E)});
+    CHECK_EQ(points.size(), size_t(1));
+    CHECK(points[0].event == Event::Monitor);
     // An enemy in the same frame still is.
     wr32(*m, rumble::kScore, 2 * rumble::kBonusScore + 100);
     const auto hits = step(d, *m, {call(rumble::kBonusScoreItem, 0x2E)});
@@ -721,4 +724,198 @@ TEST(rumble, setting_names) {
     CHECK(rumble::parse_level(nullptr) == rumble::Level::Off);
     for (int i = 0; i < rumble::kLevelCount; ++i)
         CHECK(rumble::parse_level(rumble::level_name(rumble::Level(i))) == rumble::Level(i));
+}
+
+namespace {
+
+// A level whose list of objects (FFE02C) holds one object, `id`, its state
+// word at `at`.
+constexpr uint32_t kMachine = 0xB208;
+
+std::unique_ptr<Machine> machine(uint16_t id, uint32_t at, uint16_t state) {
+    auto m = level();
+    wr16(*m, rumble::kObjectList, uint16_t(kMachine));
+    wr16(*m, kMachine, 0);
+    wr16(*m, kMachine + 6, id);
+    wr16(*m, kMachine + at, state);
+    return m;
+}
+
+} // namespace
+
+TEST(rumble, machines_that_carry_the_two_hold_while_they_move) {
+    struct Case {
+        uint16_t id;
+        uint32_t at;
+        uint16_t moving, still;
+        Event event;
+    };
+    const Case cases[] = {
+        {0x0084, 0x2A, 0x0C, 0x08, Event::Lift}, {0x0084, 0x2A, 0x24, 0x00, Event::Lift},
+        {0x0234, 0x2C, 0x18, 0x1C, Event::Ships}, {0x0234, 0x2C, 0x14, 0x08, Event::Ships},
+        {0x001C, 0x2A, 0x08, 0x04, Event::Saucer}, {0x001C, 0x2A, 0x18, 0x14, Event::Saucer},
+    };
+    for (const Case& c : cases) {
+        auto m = machine(c.id, c.at, c.still);
+        rumble::Detector d;
+        CHECK(run(d, *m, 50).empty());
+        wr16(*m, kMachine + c.at, c.moving);
+        auto hits = d.update(*m);
+        CHECK_EQ(hits.size(), size_t(1));
+        CHECK(hits[0].event == c.event);
+        CHECK(hits[0].who == Who::Both);
+        int pulses = 0;
+        for (int f = 0; f < 100; ++f) pulses += count(d.update(*m), c.event);
+        CHECK_EQ(pulses, 100 / rumble::kHeldRefresh);
+        const rumble::Pulse p = rumble::pulse({c.event, Who::Both, 1}, rumble::Level::Light);
+        CHECK(int(p.ms) > 2 * rumble::kHeldRefresh * 1000 / 60);
+        // Light: no stronger than the driller.
+        const rumble::Pulse drill = rumble::pulse({Event::Drill, Who::Both, 1}, rumble::Level::Light);
+        CHECK(p.low <= drill.low);
+        CHECK(p.high <= drill.high);
+        // Stopped: nothing more. Another object's state the same: nothing.
+        wr16(*m, kMachine + c.at, c.still);
+        CHECK(run(d, *m, 50).empty());
+        wr16(*m, kMachine + 6, 0x0128 + 4);
+        wr16(*m, kMachine + c.at, c.moving);
+        CHECK(run(d, *m, 50).empty());
+    }
+}
+
+TEST(rumble, a_machine_stops_on_a_new_scene_a_pause_or_in_time) {
+    for (const int how : {0, 1, 2}) {
+        auto m = machine(0x0084, 0x2A, 0x0C);
+        rumble::Detector d;
+        step(d, *m);
+        CHECK_EQ(count(step(d, *m), Event::Lift), 1);
+        if (how == 0) wr16(*m, rumble::kLevel, 2);
+        if (how == 1) m->zram[rumble::kZ80Paused] = 2;
+        int pulses = 0;
+        for (int f = 0; f < rumble::kHeldLongest + 50; ++f) pulses += count(step(d, *m), Event::Lift);
+        if (how == 0) CHECK_EQ(pulses, rumble::kHeldLongest / rumble::kHeldRefresh + 1);  // its first frame only looks, then all of it
+        if (how == 1) CHECK_EQ(pulses, 0);
+        if (how == 2) CHECK_EQ(pulses, rumble::kHeldLongest / rumble::kHeldRefresh);
+        if (how == 2) CHECK(run(d, *m, 200).empty());  // never for ever
+    }
+}
+
+TEST(rumble, the_weighted_spring_holds_while_both_press_it_then_throws) {
+    auto m = machine(0x0038, 0x2A, 0x00);
+    rumble::Detector d;
+    run(d, *m, 2);
+    // Pressed (4) with one on it: rising back, nothing.
+    wr16(*m, kMachine + 0x2A, 0x04);
+    m->wram[kMachine + rumble::kRidersAt] = 1;
+    CHECK(run(d, *m, 30).empty());
+    // Both on it: it sinks, held.
+    m->wram[kMachine + rumble::kRidersAt] = 2;
+    CHECK_EQ(count(run(d, *m, 32), Event::Press), 32 / rumble::kHeldRefresh);
+    // Thrown up: a launch, and the press is over.
+    wr16(*m, kMachine + 0x2A, 0x08);
+    const auto hits = step(d, *m, {call(0x89DCF2, 0x52)});
+    CHECK_EQ(count(hits, Event::Launch), 1);
+    CHECK_EQ(count(hits, Event::Press), 0);
+    CHECK(run(d, *m, 30).empty());
+    // Its pressed sound (0x51) is not a launch.
+    CHECK(step(d, *m, {call(0x89DC02, 0x51)}).empty());
+}
+
+TEST(rumble, a_switch_is_felt_once_a_press) {
+    auto m = level();
+    rumble::Detector d;
+    step(d, *m);
+    // A wall button held 40 frames sounds every frame: one click.
+    int clicks = 0;
+    for (int f = 0; f < 40; ++f) clicks += count(step(d, *m, {call(0x89FDDC, 0x4A)}), Event::Switch);
+    CHECK_EQ(clicks, 1);
+    // Let go, then pressed again: another.
+    CHECK(run(d, *m, rumble::kSwitchGap).empty());
+    auto hits = step(d, *m, {call(0x89FDDC, 0x4A)});
+    CHECK_EQ(count(hits, Event::Switch), 1);
+    CHECK(hits[0].who == Who::Both);
+    // A switch that stays down, MARINA MADNESS's: one.
+    run(d, *m, rumble::kSwitchGap);
+    CHECK_EQ(count(step(d, *m, {call(0x8A5870, 0x4A)}), Event::Switch), 1);
+    // 0x4A from what is no switch: nothing.
+    run(d, *m, rumble::kSwitchGap);
+    CHECK(step(d, *m, {call(0x89357A, 0x4A), call(0x8A8C1A, 0x4A), call(0x8A8C30, 0x4A)}).empty());
+    // Slight: lighter than a spring.
+    const rumble::Pulse click = rumble::pulse({Event::Switch, Who::Both, 1}, rumble::Level::Light);
+    const rumble::Pulse spring = rumble::pulse({Event::Spring, Who::Both, 1}, rumble::Level::Light);
+    CHECK(click.low <= spring.low);
+    CHECK(click.high < spring.high);
+    CHECK(click.ms < spring.ms);
+}
+
+TEST(rumble, the_bonus_stages_springs_and_monitors) {
+    auto m = level();
+    rumble::Detector d;
+    step(d, *m);
+    auto hits = step(d, *m, {call(0x8BD9B0, 0x2F), call(0x8BDAB0, 0x2D)});
+    CHECK_EQ(count(hits, Event::Spring), 1);
+    CHECK_EQ(count(hits, Event::Monitor), 1);
+    run(d, *m, 10);
+    CHECK_EQ(count(step(d, *m, {call(0x8BDB70, 0x5E)}), Event::Monitor), 1);
+    run(d, *m, 10);
+    CHECK_EQ(count(step(d, *m, {call(0x8BDBA0, 0x5E)}), Event::Monitor), 1);
+    // Its signs and blue blocks: nothing.
+    run(d, *m, 10);
+    CHECK(step(d, *m, {call(0x8BDAFE, 0x2E), call(0x8BDB1A, 0x2E), call(0x8BDB58, 0x31)}).empty());
+}
+
+TEST(rumble, bouncing_on_the_tether_below_the_other) {
+    // The partner in the air 0x40 below the player, who climbs a wall.
+    auto hanging = [] {
+        auto m = level();
+        m->wram[kPlayer + 7] = 0x26;
+        wr16(*m, kPlayer + rumble::kObjY, 0x0660);
+        m->wram[kPartner + 7] = rumble::kStateAir;
+        wr16(*m, kPartner + rumble::kObjY, 0x06A0);
+        return m;
+    };
+    {
+        auto m = hanging();
+        rumble::Detector d;
+        run(d, *m, 2);
+        // The tether catches it: one bounce, not again while it pulls.
+        wr16(*m, rumble::kTetherForce, 0x0009);
+        CHECK(d.update(*m).empty());
+        wr16(*m, rumble::kTetherForce, 0x0029);
+        auto hits = d.update(*m);
+        CHECK_EQ(hits.size(), size_t(1));
+        CHECK(hits[0].event == Event::Bounce);
+        CHECK(hits[0].who == Who::Both);
+        CHECK(run(d, *m, 10).empty());
+        // Slack, and caught again some 37 frames later: another.
+        wr16(*m, rumble::kTetherForce, 0);
+        CHECK(run(d, *m, 25).empty());
+        wr16(*m, rumble::kTetherForce, 0x0019);
+        CHECK_EQ(count(d.update(*m), Event::Bounce), 1);
+        // Too soon after: not.
+        wr16(*m, rumble::kTetherForce, 0);
+        d.update(*m);
+        wr16(*m, rumble::kTetherForce, 0x0019);
+        CHECK(d.update(*m).empty());
+        // The player below the partner, who stands on a ledge: the same.
+        m->wram[kPlayer + 7] = rumble::kStateAir;
+        wr16(*m, kPlayer + rumble::kObjY, 0x06A0);
+        m->wram[kPartner + 7] = 0x02;
+        wr16(*m, kPartner + rumble::kObjY, 0x0660);
+        wr16(*m, rumble::kTetherForce, 0);
+        run(d, *m, rumble::kBounceGap);
+        wr16(*m, rumble::kTetherForce, 0x0019);
+        CHECK_EQ(count(d.update(*m), Event::Bounce), 1);
+    }
+    // Not: side by side, jumping (4), both in the air, or without the tether.
+    for (const int how : {0, 1, 2, 3}) {
+        auto m = hanging();
+        if (how == 0) wr16(*m, kPartner + rumble::kObjY, 0x0670);
+        if (how == 1) m->wram[kPartner + 7] = 0x04;
+        if (how == 2) m->wram[kPlayer + 7] = rumble::kStateAir;
+        if (how == 3) m->wram[rumble::kCombiFlags] = 0x01;
+        rumble::Detector d;
+        run(d, *m, 2);
+        wr16(*m, rumble::kTetherForce, 0x0029);
+        CHECK_EQ(count(d.update(*m), Event::Bounce), 0);
+    }
 }

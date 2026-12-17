@@ -50,6 +50,12 @@ were found.
 | The lobby's dash panel (`dash`, `launch`) | sound 0x4D as it starts to carry the two, 0x3C as it throws them | held: 0x1800, 0x0C00; 150 ms every 4 frames. Launch: 0x6000, 0x5000; 300 ms |
 | TECHNO TOWER's driller drilling a wall (`drill`) | the drill car's state (object word `+2A`) is 0x10 | held: 0x2400, 0x3400; 150 ms every 4 frames |
 | The driller blowing up (`drillblast`, then `explosion`) | sound 0x3B from the explosion object while the drill car breaks down (state 0x14) | the first: 0x9000, 0xA000; 400 ms. The rest as a boss's explosions |
+| TECHNO TOWER's lift moving (`lift`) | the lift's state (object 0x84, word `+2A`) is 0xC or 0x24 | held: 0x1400, 0x0C00; 150 ms every 4 frames |
+| MARINA MADNESS's ships lowered (`ships`) | the switch's state (object 0x234, word `+2C`) is 0x14 or 0x18 | held: 0x1C00, 0x1000; 150 ms every 4 frames |
+| AMAZING ARENA's weighted spring pressed (`press`, then `launch`) | its state (object 0x38, word `+2A`) is 4 with both on it (byte `+2D` = 2); sound 0x52 as it throws them | held: 0x1800, 0x2000; 150 ms every 4 frames. Launch: as the dash panel's |
+| AMAZING ARENA's saucer carrying the two (`saucer`) | its state (object 0x1C, word `+2A`) is 8 or 0x18 | held: 0x1000, 0x0C00; 150 ms every 4 frames |
+| A switch pressed (`switch`) | sound 0x4A from a switch | 0x1800, 0x2800; 60 ms, once a press |
+| Bouncing on the tether below the other (`bounce`) | one of the two in the air below the other, who holds on, as the tether's force rises to 0x18 | 0x1C00, 0x0800; 60 ms |
 
 STRONG is 1.75 times as strong (up to the motors' maximum) and 1.25 times as
 long. A hit that also loses rings is one pulse, the stronger of each motor and
@@ -57,7 +63,7 @@ the longer of the two. No pulse is longer than 525 ms (a warp at STRONG).
 
 The same event for the same character is not felt again within a few frames
 (`rumble::cooldown`): 8 for springs, bumpers, mines and the capsule, 4 for
-monitors and spin dash revs, 12 for explosions, 30 for warps, leaving, the
+monitors and spin dash revs, 16 for a bounce, 12 for explosions, 30 for warps, leaving, the
 launch, the driller blowing up and towards the screen. Two springs at once (both characters) are one
 pulse each, and a boss's chain of explosions, one every 8 frames, is a beat
 of one every 16 rather than a buzz.
@@ -226,7 +232,61 @@ two put beside it at x 0x170, y 0xEC0 on frame 1000 and a jump onto it
 from 1602 to 2114, breaking down from 2115, explosions at 2145 (felt as
 `drillblast`), 2175, 2205, 2235, 2265 and 2295, a wreck from 2295 (its last explosion on that frame).
 
-### Looked for and left out
+### Issue #194's third list
+
+Felt by both (`Who::Both`): the two ride the machines together, and the
+switches and the tether are the pair's.
+
+Machines that carry the two are held as the driller is (`kHeldObjects`,
+found in the same list of objects): a pulse every 4 frames, each 150 ms, while
+the machine's state says it moves; it stops when the state changes, a new
+scene, a pause and the rest above, or after 600 frames whatever happens.
+
+| Event | Object | States held | Sounds (not what is read) |
+| --- | --- | --- | --- |
+| lift | 0x84 (`$898B42`), TECHNO TOWER's capsule lift, at x 0x620, y 0xC65 in levels 1-5 | `+2A` 0xC (going one way) and 0x24 (the other) | 0x66 every frame at `$898CFE`, `$898F1E` while it moves; 0x6A as it stops (`$898DA0`, `$898FC0`) |
+| ships | 0x234 (`$8A5720`), MARINA MADNESS's switch that lowers the ships | `+2C` 0x14 and 0x18, from its sound 0x64 (`$8A591A`) until 0x68 (`$8A59E6`), some 130 frames; 8 is waiting, 0xC-0x10 the switch going down, 0x1C-0x20 done | 0x4A as it is pressed (`$8A5870`, felt as a switch) |
+| press | 0x38 (`$89DAE0`, put up by 0x34), AMAZING ARENA's weighted spring | `+2A` 4 (pressed) while its count, byte `+2D`, is 2: it sinks under the two (32 frames) and throws them (`$89DCBC`, sound 0x52 at `$89DCF2`, felt as `launch`); with one it rises back to 0, not felt | 0x51 every frame in state 4 (`$89DC02`), sinking or rising |
+| saucer | 0x1C (`$89DD98`), AMAZING ARENA's floating saucer | `+2A` 8 (carrying the two along its track) and 0x18 (carrying them back); 4 and 0x14 are its 120 frames at each end, 0, 0xC, 0x10, 0x1C waiting | 0x53 every 60 frames while it moves (`$89DEE2`, `$89E0C0`) |
+
+Switches all ask for sound 0x4A: the floor switches that stay down (objects
+0x6C, 0x70: `$8982BC`, `$8983EC`), the wall buttons (0x148-0x154: `$89BD4C`,
+`$89BE20`, `$89BEF4`, `$89BFC8`; AMAZING ARENA's light switches 0x23C-0x248,
+which object 0xC puts up and which set `FFC21D` bit 5: `$89FB60`, `$89FC34`,
+`$89FD08`, `$89FDDC`), the toggle (0x188: `$89C604`, `$89C668`) and MARINA
+MADNESS's ship switch (`$8A5870`). A wall button sounds every frame it is
+pushed, so a switch is felt once and again only after 8 frames without its
+sound (the cooldown starts again with each). 0x4A from object 0x10
+(`$89357A`, every 8 frames, no switch) and from the lobby's choice
+(`$8A8C1A`, `$8A8C30`) are not felt.
+
+The bonus stage's items (`$8BD918`, by their kind `$24(a6)`): its springs
+(0x2F at `$8BD9B0`) are springs; its monitors -- ten rings (0x2D at
+`$8BDAB0`), 500 points (0x2E at `$8BDADE`) and the two pictures that set
+`FFFDD6` and `FFFDD7` (0x5E at `$8BDB70`, `$8BDBA0`) -- are monitors. Its
+UP and DOWN signs (0x2E at `$8BDAFE`, `$8BDB1A`) and blue blocks (0x31 at
+`$8BDB58`) are not felt.
+
+In play (the ROM tests): the lift held from 1289 to 1417 (its sound
+1290-1418), the ships from 1234 to 1362 (0x64 at 1236, 0x68 at 1365), the
+weighted spring from 1061 to 1089 and its launch at 1093, the saucer from
+1106 to 1366, a light switch pushed for 40 frames (its sound 1301-1340)
+felt once at 1301.
+
+A bounce on the tether: when one of the two hangs below the other -- the
+partner below Knuckles climbing a wall, or below a character standing on a
+ledge -- it bobs on the ring, and the tether's force (`FFFCE2`) goes from 0
+up to 0x19-0x3D about every 37 frames as it catches it. A `bounce` is felt
+as the force rises to 0x18 while one of the two is in the air (state 8) more
+than 0x20 px below the other, who stands, clings or climbs (states 2, 0x20,
+0x26, 0x28, 0x32), at most one every 16 frames. Far below the tether's own
+bands (0xC1 and up), so the two are not felt together. Random play in
+BOTANIC BASE, SPEED SLIDER, AMAZING ARENA, TECHNO TOWER and MARINA MADNESS
+(27 runs of 2800 frames) gave 11 bounces besides, every one a character
+caught by the tether in the air below the other (pictures checked); the
+BOTANIC BASE 1 run with Knuckles climbing gives one every 34-40 frames for
+as long as Espio hangs (1879-2288).
+
 
 - The special stage's goal or a warp ring out of it: the stage is cleared
   when its LIMITS count reaches the target (SDRAM `0x7DF1`, `0x7DF2`), and no
@@ -235,6 +295,14 @@ from 1602 to 2114, breaking down from 2115, explosions at 2145 (felt as
   (0x5C, 0x6D) after it, which are not play. Leaving it by COURSE OUT is felt.
   An unidentified 0x42 from `$885BA2` (stage 0 seed 3 at 1510, stage 1 at
   1302) is not felt.
+- TRAINING's small collapsing bridge (issue #194's third list, item 8):
+  not found. Random play and walking through TRAINING's levels 0-4 at each
+  time of day found no sound of anything breaking or falling (0x31 is the
+  game's crumble sound, from objects 0x140, 0xB8 and 0x144, none of them in
+  TRAINING, and from the breakable block 0x9C, no bridge), and none of TRAINING's objects (0x24, 0x74, 0x78, 0x98,
+  0x9C, 0xF4, 0xFC, 0x100, 0x10C, 0x164, 0x1C8, 0x1D4, 0x1D8, 0x1E0, 0x270,
+  0x274, 0x308, 0x314) falls apart: the ones near the screenshot's place are
+  the lessons that wait for both characters. Not felt until it is found.
 - The other bosses' explosions: BOTANIC BASE 5's and the final battle's are
   checked; the other attractions' bosses use the same explosion object
   (0x40 at `$8BCBDA`), so they should be felt the same, but were not played.
@@ -338,7 +406,16 @@ setting.
   time, and held again after; its first explosion a heavy knock, the rest a
   beat, two at once one, the last as it turns into a wreck, and the same
   sound without a driller breaking down nothing; a list that loops does not
-  hold the detector up; both who ride it feel it.
+  hold the detector up; both who ride it feel it. The third list: TECHNO
+  TOWER's lift, MARINA MADNESS's ships, AMAZING ARENA's saucer held while
+  their state says they move (no stronger than the driller), stopped by a
+  new scene, a pause or their time, and not by another object in that
+  state; the weighted spring held only while both press it, then its
+  launch; a switch held down felt once, pressed again felt again, 0x4A from
+  what is no switch not; the bonus stage's springs and monitors, not its
+  signs or blocks; a bounce on the tether felt each time it catches the one
+  below (either of the two), not too soon after, and not side by side,
+  jumping, both in the air or without the tether.
 - `tests/test_menu.cpp`: the RUMBLE row cycles OFF, LIGHT, STRONG; the setting
   is kept, and a file without it, or with a value it does not know, is OFF;
   LIGHT and STRONG picked send a sample, OFF none.
@@ -360,6 +437,16 @@ setting.
   135 pulses, nothing while it is ridden to the wall; lockstep), and nothing
   of it from TECHNO TOWER 1's lift with Knuckles running into its walls, nor
   from TECHNO TOWER 4's missile turret's explosions (the same sound from the
-  same place). `rumble_on_and_off_play_the_same_*` runs the lobby, a special
-  stage, the INTRODUCTION and the driller with rumble STRONG and with it off,
-  and compares the whole machine's fingerprint every 50 frames.
+  same place). Issue #194's third list: TECHNO TOWER 1's lift held from
+  1289 to 1417 (33 pulses, lockstep); MARINA MADNESS 4's switch at 1112 and
+  its ships from 1234 to 1362 (34); AMAZING ARENA 5's weighted spring
+  pressed from 1061 and thrown at 1093, three times (27); its saucer from
+  1106 to 1366 (67); AMAZING ARENA 1's light switch pushed 40 frames, felt
+  once at 1301; the bonus stage's springs (1898, 2098), its picture (2590),
+  ten rings (2904) and 500 points (830); Espio bouncing below Knuckles in
+  BOTANIC BASE 1 from 1879 to 2288 (12 bounces), and in the tether test
+  two bounces around its pulls. `rumble_on_and_off_play_the_same_*` runs the
+  lobby, a special stage, the INTRODUCTION, the driller, the lift, the
+  ships, the weighted spring, the saucer, the light switch and the bounces
+  with rumble STRONG and with it off, and compares the whole machine's
+  fingerprint every 50 frames.

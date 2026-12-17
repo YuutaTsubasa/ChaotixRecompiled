@@ -93,11 +93,16 @@ enum class Event : uint8_t {
     Bumper, Mine, Leave, Dash, Launch,
     // TECHNO TOWER's driller: drilling a wall (held), and blowing up.
     Drill, DrillBlast,
+    // Issue #194's third list: held while a machine carries the two
+    // (kHeldObjects), a switch pressed, one of the two bouncing on the
+    // tether below the other.
+    Lift, Ships, Press, Saucer, Switch, Bounce,
 };
-inline constexpr int kEventCount = int(Event::DrillBlast) + 1;
+inline constexpr int kEventCount = int(Event::Bounce) + 1;
 // "enemy", "hurt", "rings", "tether", "spring", "monitor", "warp", "throw",
 // "spindash", "approach", "explosion", "capsule", "bumper", "mine", "leave",
-// "dash", "launch", "drill", "drillblast"
+// "dash", "launch", "drill", "drillblast", "lift", "ships", "press",
+// "saucer", "switch", "bounce"
 const char* event_name(Event e);
 
 // Whose character it happened to: the player's (player 1's) or the partner's
@@ -228,6 +233,30 @@ inline constexpr Site kSites[] = {
     // at the end of its run, throws them into the sky ($8A8F0E).
     {0x8A8EBE, 0x4D, Event::Dash, SiteWho::Both},
     {0x8A8F16, 0x3C, Event::Launch, SiteWho::Both},
+    // AMAZING ARENA's weighted spring (object 0x38, $89DAE0): sunk all the
+    // way under the two, it throws both up ($89DCBC).
+    {0x89DCF2, 0x52, Event::Launch, SiteWho::Both},
+    // The bonus stage's items ($8BD918 by their kind): its springs, and the
+    // monitors: ten rings ($8BDAA8), 500 points (kBonusScoreItem), and the
+    // two that set FFFDD6 and FFFDD7 ($8BDB68, $8BDB98). Not its UP and DOWN
+    // signs (0x2E from $8BDAFE, $8BDB1A) nor its blue blocks (0x31, $8BDB58).
+    {0x8BD9B0, 0x2F, Event::Spring, SiteWho::Both},
+    {0x8BDAB0, 0x2D, Event::Monitor, SiteWho::Both}, {0x8BDADE, 0x2E, Event::Monitor, SiteWho::Both},
+    {0x8BDB70, 0x5E, Event::Monitor, SiteWho::Both}, {0x8BDBA0, 0x5E, Event::Monitor, SiteWho::Both},
+    // Switches, all sound 0x4A: the floor switches that stay down (objects
+    // 0x6C, 0x70), the wall buttons that sound every frame they are pushed
+    // (0x148-0x154; AMAZING ARENA's light switches 0x23C-0x248), the
+    // toggle (0x188), and MARINA MADNESS's switch that lowers the ships
+    // (0x234). Felt once a press: see kSwitchGap. Not 0x4A from object 0x10
+    // ($89357A, every 8 frames, no switch) nor from the lobby ($8A8C1A,
+    // $8A8C30, a choice made).
+    {0x8982BC, 0x4A, Event::Switch, SiteWho::Both}, {0x8983EC, 0x4A, Event::Switch, SiteWho::Both},
+    {0x89BD4C, 0x4A, Event::Switch, SiteWho::Both}, {0x89BE20, 0x4A, Event::Switch, SiteWho::Both},
+    {0x89BEF4, 0x4A, Event::Switch, SiteWho::Both}, {0x89BFC8, 0x4A, Event::Switch, SiteWho::Both},
+    {0x89C604, 0x4A, Event::Switch, SiteWho::Both}, {0x89C668, 0x4A, Event::Switch, SiteWho::Both},
+    {0x89FB60, 0x4A, Event::Switch, SiteWho::Both}, {0x89FC34, 0x4A, Event::Switch, SiteWho::Both},
+    {0x89FD08, 0x4A, Event::Switch, SiteWho::Both}, {0x89FDDC, 0x4A, Event::Switch, SiteWho::Both},
+    {0x8A5870, 0x4A, Event::Switch, SiteWho::Both},
 };
 // The bonus stage's score item adds 500 ($8BDAE6) right after this sound: a
 // rise of the score that is not an enemy.
@@ -285,6 +314,49 @@ inline constexpr uint32_t kExplosionSite = 0x8BCBDA;
 inline constexpr uint8_t kDrillExplosion = 0x3B;
 inline constexpr int kDrillRefresh = 4;
 inline constexpr int kDrillLongest = 900;
+// Machines that carry the two, held as the driller is while their state
+// (the word at `state_at`) is one of two, found in the same list. With
+// `riders`, only while the byte at kRidersAt counts that many on it.
+//  - TECHNO TOWER's lift (0x84, $898B42): 0xC going one way, 0x24 the other
+//    (sound 0x66 every frame), until it stops (0x6A).
+//  - MARINA MADNESS's ships lowered (0x234, $8A5720, state at +$2C): 0x14
+//    and 0x18 from its sound 0x64 until 0x68, some 130 frames.
+//  - AMAZING ARENA's weighted spring (0x38, $89DAE0): 4, pressed (sound
+//    0x51 every frame), sinking while both stand on it (rising when one
+//    steps off), until it throws them (Launch, kSites).
+//  - AMAZING ARENA's saucer (0x1C, $89DD98): 8 carrying the two along its
+//    track, 0x18 carrying them back (sound 0x53 every 60 frames); not the
+//    120 frames it waits at each end.
+struct HeldObject {
+    uint16_t object;
+    uint8_t state_at;
+    uint16_t state_a, state_b;
+    uint8_t riders;
+    Event event;
+};
+inline constexpr HeldObject kHeldObjects[] = {
+    {0x0084, 0x2A, 0x0C, 0x24, 0, Event::Lift},
+    {0x0234, 0x2C, 0x14, 0x18, 0, Event::Ships},
+    {0x0038, 0x2A, 0x04, 0x04, 2, Event::Press},
+    {0x001C, 0x2A, 0x08, 0x18, 0, Event::Saucer},
+};
+inline constexpr int kHeldCount = int(sizeof kHeldObjects / sizeof kHeldObjects[0]);
+inline constexpr uint32_t kRidersAt = 0x2D;
+inline constexpr int kHeldRefresh = 4;
+inline constexpr int kHeldLongest = 600;
+// A switch pushed sounds every frame it is held: one Switch, and another only
+// after kSwitchGap frames without its sound.
+inline constexpr int kSwitchGap = 8;
+// Bouncing on the tether: one of the two in the air (state 8) more than
+// kBounceBelow px below the other, who stands, clings or climbs (states 2,
+// 0x20, 0x26, 0x28, 0x32), as the tether's force (kTetherForce) rises to
+// kBounceForce; once a bounce (some 37 frames apart), kBounceGap frames
+// between at the least.
+inline constexpr uint8_t kStateAir = 0x08;
+inline constexpr uint32_t kObjY = 0x0C;
+inline constexpr int kBounceBelow = 0x20;
+inline constexpr uint16_t kBounceForce = 0x18;
+inline constexpr int kBounceGap = 16;
 
 class Detector {
 public:
@@ -304,6 +376,7 @@ private:
     struct Character {
         uint16_t object = 0;
         uint8_t state = 0;
+        int16_t y = 0;
     };
     bool have_ = false;
     uint16_t mode_ = 0, zone_ = 0, level_ = 0;
@@ -321,6 +394,8 @@ private:
     int drill_ = 0;  // frames the driller has drilled; 0 not drilling
     int drill_was_ = -1;  // its state on the last frame seen; -1 none
     bool drill_blasted_ = false;  // its first explosion felt (while it breaks down)
+    int held_[kHeldCount] = {};  // frames each of kHeldObjects has carried the two; 0 not
+    uint16_t force_ = 0;  // the tether's force on the last frame seen
 };
 
 } // namespace rumble
