@@ -88,6 +88,10 @@ struct Config {
     // name and token are not kept here but in a file of their own
     // (retro::credentials_path), so this file can be shared without them.
     bool ra_enabled = false;
+    // RA's pop-ups (issue #207): SMALL, about half the size, in the lower
+    // left corner (the default, also for files from before it), or NORMAL,
+    // the size of the program's own notices. PopupSize = Small | Normal.
+    bool ra_popup_small = true;
     // Write each graphic drawn (Mega Drive tiles, 32X sprites) to
     // Mods/Textures/Dump (issue #35).
     bool dump_graphics = false;

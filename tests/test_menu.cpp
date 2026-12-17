@@ -3419,3 +3419,70 @@ TEST(menu, retroachievements_is_off_until_asked_and_the_password_is_not_kept) {
     CHECK(text.find("Token") == std::string::npos);
     std::filesystem::remove(path);
 }
+
+TEST(menu, retroachievements_pop_up_size_is_small_by_default_and_kept) {
+    // Issue #207: RA's pop-ups SMALL (the default) or NORMAL, on the
+    // RETROACHIEVEMENTS page, kept in chaotix.ini.
+    Config cfg;
+    cfg.set_defaults();
+    CHECK(cfg.ra_popup_small);
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    h.ra_available = [] { return true; };
+    h.ra_status = [] { return std::string("NOT LOGGED IN"); };
+    m.set_hooks(h);
+    open_category(m, "EXTRAS");
+    CHECK(select_row(m, "RETROACHIEVEMENTS"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "retroachievements");
+    CHECK(select_row(m, "POP-UP SIZE"));
+    CHECK_STR(m.selected_value(), "SMALL");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK(!cfg.ra_popup_small);
+    CHECK_STR(m.selected_value(), "NORMAL");
+    CHECK(!cfg.ra_enabled);  // only the size changed
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK(cfg.ra_popup_small);
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK(!cfg.ra_popup_small);
+
+    // Kept as NORMAL, and back as SMALL.
+    const std::string path = (std::filesystem::temp_directory_path() / "chaotix_ra_popup_test.ini").string();
+    auto read_text = [&] {
+        std::string text;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            char buf[4096];
+            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+            std::fclose(f);
+        }
+        return text;
+    };
+    CHECK(cfg.save(path));
+    CHECK(read_text().find("PopupSize = Normal") != std::string::npos);
+    Config back;
+    CHECK(back.load(path));
+    CHECK(!back.ra_popup_small);
+    back.ra_popup_small = true;
+    CHECK(back.save(path));
+    CHECK(read_text().find("PopupSize = Small") != std::string::npos);
+    Config again;
+    CHECK(again.load(path));
+    CHECK(again.ra_popup_small);
+
+    // A file from before it (no PopupSize) or with a value it does not know:
+    // SMALL.
+    for (const char* body : {"[RetroAchievements]\nEnabled = true\n",
+                             "[RetroAchievements]\nEnabled = true\nPopupSize = Huge\n"}) {
+        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fputs(body, f);
+            std::fclose(f);
+        }
+        Config old;
+        old.ra_popup_small = false;
+        CHECK(old.load(path));
+        CHECK(old.ra_enabled);
+        CHECK(old.ra_popup_small);
+    }
+    std::filesystem::remove(path);
+}

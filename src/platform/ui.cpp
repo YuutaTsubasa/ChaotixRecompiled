@@ -26,7 +26,7 @@ namespace {
 // Point sizes at scale 1, i.e. in a 720-pixel-tall window. The pixel face is
 // an 8x8 design, so its sizes are multiples of 8 and get snapped again after
 // scaling.
-constexpr float kSizes[size_t(Font::Count_)] = {13.0f, 16.0f, 20.0f, 30.0f, 16.0f, 32.0f, 8.0f};
+constexpr float kSizes[size_t(Font::Count_)] = {13.0f, 16.0f, 20.0f, 30.0f, 16.0f, 32.0f, 8.0f, 13.0f, 16.0f};
 
 // Text that has not been drawn for this many frames is released. The screens
 // redraw the same strings every frame, so anything still in use is refreshed
@@ -152,9 +152,10 @@ PixelSize pixel_steps(float design, float scale, int zoom) {
 void Ui::set_sizes() {
     for (size_t i = 0; i < size_t(Font::Count_); ++i) {
         if (!fonts_[i]) continue;
-        float size = kSizes[i] * scale_;
+        const bool zoomed = follows_menu_size(Font(i));
+        float size = kSizes[i] * (zoomed ? scale_ : base_scale_);
         if (is_pixel(Font(i))) {
-            const PixelSize p = pixel_steps(kSizes[i], base_scale_, sized_zoom_);
+            const PixelSize p = pixel_steps(kSizes[i], base_scale_, zoomed ? sized_zoom_ : 0);
             size = p.face;
             // The small glyphs are half as tall, so twice as many pixels of
             // them fit the face.

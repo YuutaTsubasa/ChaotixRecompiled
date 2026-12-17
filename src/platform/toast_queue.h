@@ -30,6 +30,10 @@ struct Toast {
     uint64_t queued_ms = 0;  // when the queue first saw it
     uint64_t duration_ms = 0;
     int merged = 0;          // awards folded into this one ("N MORE AWARDS")
+    // RetroAchievements' (issue #207: drawn SMALL if so set), and an unlock's
+    // points. Not award points: RA's notices never wait their turn.
+    bool retro = false;
+    int retro_points = 0;
     bool award() const { return points > 0; }
 };
 

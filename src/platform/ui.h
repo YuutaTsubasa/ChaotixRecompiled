@@ -60,13 +60,23 @@ enum class Font {
     Pixel,      // in-game menu labels
     PixelBig,   // in-game menu headings
     PixelSmall, // the hint lines under the menus (issue #96)
+    // RetroAchievements' small pop-ups (issue #207): the same faces as Small
+    // and Pixel, but sized for the window alone, never MENU SIZE's larger
+    // menu, so a pop-up over an open menu stays small.
+    Note,
+    NotePixel,
     Count_
 };
+
+// Whether f grows with MENU SIZE (issue #49). Only the pop-ups' fonts do not.
+constexpr bool follows_menu_size(Font f) { return f != Font::Note && f != Font::NotePixel; }
 
 // True for the fonts drawn from the bitmap-style face, whose sizes are
 // snapped to whole pixels so the glyphs stay sharp. These are also the ones
 // the game's own font stands in for (set_game_font).
-constexpr bool is_pixel(Font f) { return f == Font::Pixel || f == Font::PixelBig || f == Font::PixelSmall; }
+constexpr bool is_pixel(Font f) {
+    return f == Font::Pixel || f == Font::PixelBig || f == Font::PixelSmall || f == Font::NotePixel;
+}
 // The pixel faces the game's own font stands in for: all three, the small
 // one with the font's half-height glyphs (GameFont::kSmallGlyphH), since its
 // full 8x16 letters are as tall as a menu row.
@@ -123,6 +133,9 @@ public:
     // window and a 4K screen.
     float scale() const { return scale_; }
     float px(float units) const { return units * scale_; }
+    // The same units without MENU SIZE: for what is laid out with the Note
+    // fonts, whatever the menu's size.
+    float base_px(float units) const { return units * base_scale_; }
     // MENU SIZE (issue #49): 0 NORMAL, 1 LARGE, 2 EXTRA LARGE. Everything is
     // laid out kMenuZoom times larger, the pixel faces as pixel_steps says.
     // It takes effect at the next begin_frame; the app sets it while its menu
@@ -231,7 +244,7 @@ private:
     bool game_tint_ = false;
     int small_cap_ = 0;
     float pixel_sizes_[size_t(Font::Count_)] = {};
-    int game_scales_[size_t(Font::Count_)] = {1, 1, 1, 1, 1, 2, 1};
+    int game_scales_[size_t(Font::Count_)] = {1, 1, 1, 1, 1, 2, 1, 1, 1};
 
     SDL_Renderer* renderer_ = nullptr;
     TTF_TextEngine* engine_ = nullptr;

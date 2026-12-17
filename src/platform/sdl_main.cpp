@@ -42,6 +42,7 @@
 #include "platform/menu.h"
 #include "platform/pad_input.h"
 #include "platform/award_art.h"
+#include "platform/toast_layout.h"
 #include "platform/toast_queue.h"
 #include "platform/ui.h"
 #include "game/achievements.h"
@@ -209,6 +210,10 @@ struct App {
     // --shots: extra captures, so one run can show a whole flow.
     struct Shot { uint64_t frame; std::string path; bool done = false; };
     std::vector<Shot> extra_shots;
+    // --ra-notice (issue #207): RetroAchievements' pop-ups shown at a frame
+    // without logging in, for screenshots and tests. Nothing is sent.
+    struct RaNoticeAt { uint64_t frame; std::string title, description; int points = 0; bool done = false; };
+    std::vector<RaNoticeAt> ra_test_notices;
     // Achievements: evaluated once per emulated frame, unlocks shown as a
     // notification and written to the save folder straight away.
     achievements::Tracker achievements;
@@ -591,7 +596,7 @@ bool option_takes_value(const std::string& a) {
                                        "--press", "--user-dir", "--install", "--menu", "--keys", "--type", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
                                        "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
                                        "--save-transfer", "--tour-file", "--poke", "--vs-race", "--vs-press", "--vs-layout",
-                                       "--vs-host", "--vs-join"};
+                                       "--vs-host", "--vs-join", "--ra-notice", "--ra-popup-size"};
     for (const char* o : with_value)
         if (a == o) return true;
     return false;
@@ -732,24 +737,68 @@ void draw_toasts(App& app) {
     // Notifications are banners in the game's manner (issue #3): slanted,
     // purple, edged in black, the award's emblem in a medallion over the left
     // end and its title in the game's own letters. They slide in from the
-    // left and back out again.
+    // left and back out again. RetroAchievements' at SMALL (issue #207) are
+    // the same banners, smaller, above the others (platform/toast_layout.h).
+    namespace tl = toast_layout;
     const bool game_font_was = g.game_font_enabled();
     g.enable_game_font(app.cfg.menu_game_font);
     const float ls = g.line_height(ui::Font::Small), lp = g.line_height(ui::Font::Pixel);
-    const float toast_h = ls + lp + ls + g.px(24);
-    const float lean = toast_h * 0.28f;
+    const float toast_h = tl::normal_height(g.px(1), ls, lp);
+    const float lean = tl::lean(toast_h);
     const float medal = toast_h * 0.5f + g.px(4);
-    const float toast_w = std::min(g.width() - g.px(28), g.px(500));
-    float ty = g.height() - g.px(14) - (toast_h + g.px(10)) * float(shown);
+    const float toast_w = tl::normal_width(g.px(1), g.width());
+    // SMALL: units that ignore MENU SIZE, so they stay small over the menu.
+    const float b = g.base_px(1);
+    const float ns = g.line_height(ui::Font::Note), np = g.line_height(ui::Font::NotePixel);
+    const float small_h = tl::small_height(b, np, ns);
+    const float small_lean = tl::lean(small_h);
+    const float small_edge = std::max(1.0f, std::round(b * 2));
+    auto is_small = [&](const App::Toast& t) { return t.retro && app.cfg.ra_popup_small; };
+    // With touch controls on, the d-pad is in that corner: above it.
+    float small_floor = g.height();
+    if (app.touch_enabled)
+        for (const TouchButton& btn : app.touch.buttons())
+            if (btn.is_dpad) small_floor = std::min(small_floor, btn.cy - btn.r * 1.3f);
+    std::vector<tl::Item> items;
+    for (const auto& t : app.toasts)
+        if (t.shown_ms) items.push_back({is_small(t), is_small(t) ? small_h : toast_h});
+    const std::vector<float> tops = tl::place(items, g.height(), g.px(1), b, small_floor);
+    size_t slot = 0;
     for (auto& t : app.toasts) {
         if (!t.shown_ms) continue;  // waiting its turn
+        const float ty = tops[slot++];
         // In over a fifth of a second, out over a quarter, eased.
         const float in = std::min(1.0f, float(now - t.shown_ms) / 220.0f);
         const float out = std::min(1.0f, float(t.until_ms - std::min(now, t.until_ms)) / 250.0f);
         const float k = std::min(in, out);
         const float ease = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
-        const float x0 = g.px(14) - (1.0f - ease) * (toast_w + medal * 2 + g.px(28));
 
+        if (is_small(t)) {
+            // Two lines: the title, with the unlock's points (or "RA") in
+            // gold on the right, and the description.
+            char tag[24];
+            if (t.retro_points > 0) std::snprintf(tag, sizeof tag, "%d PTS", t.retro_points);
+            else std::snprintf(tag, sizeof tag, "RA");
+            const float tag_w = g.text_width(ui::Font::Note, tag);
+            const float content = std::max(g.text_width(ui::Font::NotePixel, t.title) + b * 10 + tag_w,
+                                           g.text_width(ui::Font::Note, t.description) + small_lean + b * 2);
+            const float w = tl::small_width(b, content, small_h, g.width());
+            const float x0 = b * tl::kSmallMargin - (1.0f - ease) * (w + b * tl::kSmallMargin * 2);
+            const SDL_FRect box{x0, ty, w, small_h};
+            art::banner(g, {box.x + small_lean * 0.5f, box.y + box.h - b * 4, box.w, b * 7}, small_lean * 0.4f,
+                        col::magenta, col::ink, small_edge);
+            art::banner(g, box, small_lean, col::purple, col::ink, small_edge);
+            const float text_x = box.x + small_lean + b * tl::kSmallPadX;
+            const float right = box.x + box.w - small_lean - b * tl::kSmallPadX;
+            const float y1 = ty + b * tl::kSmallPadY;
+            g.text(ui::Font::Note, right - tag_w, y1 + (np - ns) * 0.5f, tag, col::gold);
+            g.text_fit(ui::Font::NotePixel, text_x, y1, right - tag_w - b * 8 - text_x, t.title, col::text);
+            g.text_fit(ui::Font::Note, text_x, y1 + np + b * tl::kSmallLineGap,
+                       box.x + box.w - small_lean * 2 - b * 2 - text_x, t.description, col::text_dim);
+            continue;
+        }
+
+        const float x0 = g.px(14) - (1.0f - ease) * (toast_w + medal * 2 + g.px(28));
         const std::string icon = t.points > 0 ? t.icon : t.caption == "TIME ATTACK" ? "clock" : "";
         const bool medallion = t.points > 0 || !icon.empty();
         const float bx = x0 + (medallion ? medal : 0.0f);
@@ -779,7 +828,6 @@ void draw_toasts(App& app) {
             for (char ch : t.title) seed = seed * 31u + unsigned(uint8_t(ch));
             art::emblem(g, x0 + medal, ty + toast_h * 0.5f, medal, icon, true, turn, seed);
         }
-        ty += toast_h + g.px(10);
     }
     g.enable_game_font(game_font_was);
 }
@@ -1945,6 +1993,15 @@ void follow_rumble(App& app, int frames_run) {
     }
 }
 
+// One of RA's notices on screen (also --ra-notice's, for tests).
+void push_ra_toast(App& app, const std::string& title, const std::string& description, int points,
+                   const std::string& caption, uint64_t ms) {
+    App::Toast t{title, description, SDL_GetTicks() + ms, caption};
+    t.retro = true;
+    t.retro_points = points;
+    app.toasts.push_back(std::move(t));
+}
+
 // Each pass round the main loop: the answers that came, the account to keep
 // or forget, and the notices, as banners of their own (not awards: they
 // never wait their turn or fold into "N MORE AWARDS").
@@ -1962,7 +2019,8 @@ void ra_update(App& app, int frames_run) {
         std::string caption = "RETROACHIEVEMENTS";
         if (n.kind == retro::Notice::Kind::Unlock)
             caption += ": " + std::to_string(n.points) + (n.points == 1 ? " POINT" : " POINTS");
-        app.toasts.push_back({n.title, n.description, SDL_GetTicks() + 5000, caption});
+        const int points = n.kind == retro::Notice::Kind::Unlock ? n.points : 0;
+        push_ra_toast(app, n.title, n.description, points, caption, 5000);
     }
 }
 
@@ -3820,6 +3878,29 @@ int main(int argc, char** argv) {
             }
         }
         else if (a == "--record-input" && i + 1 < argc) app.record_path = argv[++i];
+        else if (a == "--ra-notice" && i + 1 < argc) {
+            // FRAME:TITLE|DESCRIPTION[|POINTS]
+            const std::string spec = argv[++i];
+            const size_t colon = spec.find(':');
+            if (colon != std::string::npos) {
+                App::RaNoticeAt n{std::strtoull(spec.c_str(), nullptr, 10), spec.substr(colon + 1), ""};
+                const size_t bar = n.title.find('|');
+                if (bar != std::string::npos) {
+                    n.description = n.title.substr(bar + 1);
+                    n.title.resize(bar);
+                    const size_t bar2 = n.description.find('|');
+                    if (bar2 != std::string::npos) {
+                        n.points = std::atoi(n.description.c_str() + bar2 + 1);
+                        n.description.resize(bar2);
+                    }
+                }
+                app.ra_test_notices.push_back(std::move(n));
+            }
+        }
+        else if (a == "--ra-popup-size" && i + 1 < argc) {
+            const std::string v = argv[++i];
+            app.cfg.ra_popup_small = !(v == "normal" || v == "NORMAL" || v == "Normal");
+        }
         else if (a == "--save-transfer" && i + 1 < argc) {
             // export|import:FRAME:FILE (issue #157)
             const std::string spec = argv[++i];
@@ -4904,6 +4985,13 @@ int main(int argc, char** argv) {
         if (app.ui.ready()) {
             draw_speedrun(app, dst);
             app.menu.draw(app.ui, app.achievements);
+            for (auto& n : app.ra_test_notices) {
+                if (n.done || app.m->frame_count + app.held_frames < n.frame) continue;
+                n.done = true;
+                std::string caption = "RETROACHIEVEMENTS";
+                if (n.points > 0) caption += ": " + std::to_string(n.points) + (n.points == 1 ? " POINT" : " POINTS");
+                push_ra_toast(app, n.title, n.description, n.points, caption, 60000);
+            }
             draw_toasts(app);
             if (netplay_owns(app) && !app.menu.open()) {
                 // Top left: who this is and how the link is, and what the

@@ -142,7 +142,8 @@ for it to be zero.
 | HTTPS (GET and now POST) | `src/platform/http_get.{h,cpp}`, `http_get_apple.mm`, `ChaotixActivity.httpRequest` on Android |
 | The page | `src/platform/menu.cpp`, `build_retro` |
 | Wiring | `src/platform/sdl_main.cpp`: `ra_start`, `ra_stop`, `ra_pause_reason`, `ra_update` |
-| Tests | `tests/test_retro_achievements.cpp`, `tests/test_menu.cpp` (`retroachievements_is_off_until_asked...`) |
+| Pop-up size and place (issue #207) | `src/platform/toast_layout.h`, drawn by `draw_toasts` in `sdl_main.cpp`; `--ra-notice FRAME:TITLE\|DESCRIPTION[\|POINTS]` and `--ra-popup-size small\|normal` show them without logging in, for screenshots |
+| Tests | `tests/test_retro_achievements.cpp`, `tests/test_menu.cpp` (`retroachievements_is_off_until_asked...`, `retroachievements_pop_up_size...`), `tests/test_toast_queue.cpp` (`toast_layout.*`) |
 
 ### 2.2 Settings and the account
 
@@ -165,6 +166,8 @@ for it to be zero.
 - At start, if switched on and a token is kept, it logs in with the token.
   A token RA refuses (`invalid_credentials`, expired) is forgotten, so it is
   not tried at every start. LOG OUT logs out and deletes the file.
+- POP-UP SIZE (issue #207): `[RetroAchievements] PopupSize = Small`
+  (the default, also for a file written before it) or `Normal`; see 2.5.
 - STATUS shows NOT LOGGED IN, LOGGING IN, LOGIN FAILED, LOADING
   ACHIEVEMENTS, NO ACHIEVEMENTS, `n/m UNLOCKED`, or `PAUSED: <why>`.
 
@@ -244,6 +247,33 @@ points), so they cannot be mistaken for the program's `AWARD GET!`:
   mastering is hardcore's);
 - server errors, offline / back online.
 
+How large (issue #207, `src/platform/toast_layout.h`): the first version
+drew them as large as the program's own banners, and the two that come
+together at the start (logged in, the set loaded) covered the lower half of
+the screen, more so with the menu open at a larger MENU SIZE. Now, at
+POP-UP SIZE **SMALL** (the default):
+
+- two lines instead of three: the title in the game's letters, with the
+  unlock's points (or `RA`) in gold on its right, and the description
+  under it; the `RETROACHIEVEMENTS` caption is left out;
+- about half the size: at a 720-line window 43 pixels tall instead of 72,
+  as wide as the text needs between 160 and 300 pixels instead of 500 (the
+  two above: about 210); everything three times that on a 4K screen;
+- they do not grow with MENU SIZE, so over a menu opened at EXTRA LARGE
+  they stay small (the program's own banners grow with it, as before);
+- in the **lower left corner**, stacked 6 pixels apart (the newest lowest),
+  just above the program's own banners when some are up. Emulators often
+  put these in the upper left, but Chaotix's SCORE / TIME / RINGS are
+  there; the speedrun timer's default is the upper right. With touch
+  controls on, the d-pad is in the lower left, so they start just above
+  it.
+
+NORMAL is the earlier look: the three-line banner the size of the program's
+own, in the same column. The program's other notices (awards, TIME ATTACK,
+save states, VS RACE, netplay) are not affected by the setting.
+
+![RA's pop-ups at SMALL (720p, 1440p, over an EXTRA LARGE menu) and NORMAL](images/issue-207-ra-popups.png)
+
 Not drawn: badges (they would mean downloading and decoding images),
 challenge and progress indicators, leaderboard trackers (rcheevos submits
 no leaderboard entries in casual mode).
@@ -280,6 +310,10 @@ Tested without an account (`chaotix_tests`, `retro.*` and
   name's capitals, the password masked, passed on once and then gone
   (also when the page is left), LOG OUT, the setting kept and no token in
   `chaotix.ini`;
+- the pop-ups (issue #207): SMALL by default and for older settings files,
+  NORMAL kept once chosen; SMALL about half of NORMAL, the same over a larger
+  MENU SIZE, stacked in the lower left corner above the program's banners
+  and the touch d-pad;
 - with RA off nothing changes: full `ctest` and the 33-configuration
   lockstep sweep are bit-identical to before.
 
