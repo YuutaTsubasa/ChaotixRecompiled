@@ -26,6 +26,8 @@ void set_low_word(uint32_t& r, uint32_t v) { r = (r & 0xFFFF0000u) | (v & 0xFFFF
 
 constexpr uint16_t kModeLevel = 0x18;
 constexpr unsigned kAttractions = 5;  // BOTANIC BASE .. MARINA MADNESS
+constexpr uint16_t kBotanicBase = 0;    // zone
+constexpr uint16_t kBossLevel = 5;      // level (FFDFF4) of an attraction's boss
 
 // Object fields (docs/CHARACTERS.md section 3).
 constexpr uint32_t kObjPriority = 0x04;  // byte: draw priority
@@ -228,6 +230,14 @@ void on_chars_update(Machine& m) {
     // Only once it is in play: tangible (the level's opening drop and the
     // game's own flights set +5 bit 5) and in a state of its own.
     if (can_send_away(state) && !(m.wram[partner + kObjFlags] & 0x20)) send_away(m, partner, player);
+}
+
+bool waiting_for_partner(const Machine& m) {
+    if (Partner(m.tether_partner) != Partner::Solo || !in_scope(m) || !cpu_partner(m)) return false;
+    if (rd16(m, patches::kSceneZone) != kBotanicBase || rd16(m, patches::kSceneLevel) != kBossLevel) return false;
+    if (!(m.wram[kArenaFlags] & 0x04) || (m.wram[kArenaFlags + 1] & 0x10)) return false;
+    const uint32_t partner = rd16(m, kPartnerObj);
+    return partner && m.wram[partner + kObjState] == kStateAway;
 }
 
 void on_scene_change(Machine& m) {

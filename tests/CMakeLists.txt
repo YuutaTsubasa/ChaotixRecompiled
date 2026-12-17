@@ -120,6 +120,13 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 PASS_REGULAR_EXPRESSION "save transfer: OK")
             # ZONE TOUR (issue #160): from the menu through a level's goal and
             # the route screen into the next.
+            # Issue #206: the real program shows SOLO's hint at BOTANIC BASE
+            # 5's boss (its log line), and not with NORMAL or FOLLOW.
+            add_test(NAME solo_call_hint_in_the_program
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_solo_call_hint.py"
+                        $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
+            set_tests_properties(solo_call_hint_in_the_program PROPERTIES TIMEOUT 900
+                PASS_REGULAR_EXPRESSION "solo call hint: OK")
             add_test(NAME zone_tour_goes_on_to_the_next_level
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_zone_tour.py"
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
@@ -1710,6 +1717,50 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
     set_tests_properties(tether_solo_waits_for_ever_at_botanic_base_boss PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "peek 2100 AECF 14\npeek 2100 C21C 2E20\n.*lockstep: 2100 frames bit-identical")
+    # SOLO's hint there (issue #206): while the arena is shut (frame 1102 on)
+    # and the claw waits for the partner, the app says to hold CALL -- 5 s
+    # after it shuts (frame 1402: the game takes the player's buttons away
+    # from 1167 to 1385, issue #208) and every 15 s (900 frames) while it
+    # still waits. Not with NORMAL, FOLLOW or TOUR (the tour lends the
+    # partner), and not once CALL has brought the partner back (then the
+    # fight starts: FFC21D bit 4).
+    add_test(NAME tether_solo_hints_hold_call_at_botanic_base_boss
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 ${_bb5_arena} --tether-partner solo)
+    set_tests_properties(tether_solo_hints_hold_call_at_botanic_base_boss PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "tether: hint \"HOLD CALL [(]A[)] TO BRING YOUR PARTNER BACK\" at frame 1402\ntether: hint [^\n]* at frame 2302\n")
+    # Issue #208 ("sometimes the game freezes"): nothing hangs there with
+    # SOLO. While the game has the buttons (1167-1385) CALL does nothing, as
+    # any button does then (the pad record FFE04E stays 0); held on through
+    # that, it brings the partner back once they are the player's again, and
+    # the fight starts. Left waiting, the level runs on to its time limit and
+    # the game's own warp back to WORLD ENTRANCE (zone 7).
+    add_test(NAME tether_solo_call_in_the_arena_lockout_does_nothing
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 --lockstep ${_bb5_arena} --press 1200:a:100
+                --tether-partner solo --peek-every 1250:E04E:1 --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
+    set_tests_properties(tether_solo_call_in_the_arena_lockout_does_nothing PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1250 E04E 00\n.*peek 2100 AECF 14\npeek 2100 C21C 2E20\n.*lockstep: 2100 frames bit-identical")
+    add_test(NAME tether_solo_call_held_through_the_lockout_starts_the_fight
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 --lockstep ${_bb5_arena} --press 1120:a:400
+                --tether-partner solo --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
+    set_tests_properties(tether_solo_call_held_through_the_lockout_starts_the_fight PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 2100 AECF 0E\npeek 2100 C21C 2E30\n.*lockstep: 2100 frames bit-identical")
+    add_test(NAME tether_solo_left_waiting_at_botanic_base_boss_runs_to_time_over
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 38500 ${_bb5_arena} --tether-partner solo
+                --peek-every 36000:DFF2:2 --peek-every 38500:DFF2:2)
+    set_tests_properties(tether_solo_left_waiting_at_botanic_base_boss_runs_to_time_over PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "peek 36000 DFF2 0000\n.*peek 38500 DFF2 0007")
+    foreach(_p normal follow tour)
+        add_test(NAME tether_${_p}_gives_no_hint_at_botanic_base_boss
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 ${_bb5_arena} --tether-partner ${_p}
+                    --peek-every 2100:C21C:2)
+        set_tests_properties(tether_${_p}_gives_no_hint_at_botanic_base_boss PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 2100 C21C 2E30" FAIL_REGULAR_EXPRESSION "tether: hint")
+    endforeach()
+    add_test(NAME tether_solo_hint_stops_once_call_brings_the_partner
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 ${_bb5_arena} --press 1500:a:60 --tether-partner solo
+                --peek-every 3000:C21C:2)
+    set_tests_properties(tether_solo_hint_stops_once_call_brings_the_partner PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "at frame 1402\n.*peek 3000 C21C 2E30" FAIL_REGULAR_EXPRESSION "at frame 2302")
     # And the fight can be won: jumps from frame 2000 on, the robot one hit
     # from the end (FFB4BC), and it is beaten; the level is cleared (FFC21C
     # bit 0) with the partner sent away again (state $14).
@@ -1739,9 +1790,7 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
             COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner ${_p}
                     --peek-every 1400:AD54:2 --peek-every 1400:AE0F:1)
         set_tests_properties(tether_${_p}_takes_amazing_arena_spring_meant_for_two PROPERTIES TIMEOUT 600
-            PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B
-peek 1400 AE0F 14
-.*lockstep: 1400 frames bit-identical")
+            PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B\npeek 1400 AE0F 14\n.*lockstep: 1400 frames bit-identical")
     endforeach()
     # Its floating platform (x 0x530) waits for both to stand on it before it
     # carries them along its track: SOLO and TOUR, Knuckles alone rides it to
@@ -1755,9 +1804,7 @@ peek 1400 AE0F 14
             COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner ${_p}
                     --peek-every 1500:AD50:2 --peek-every 1500:AE0F:1)
         set_tests_properties(tether_${_p}_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
-            PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30
-peek 1500 AE0F 14
-.*lockstep: 1500 frames bit-identical")
+            PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
     endforeach()
     # ZONE TOUR with PARTNER NONE plays as TOUR, not as SOLO.
     add_test(NAME zone_tour_partner_none_lends_the_partner

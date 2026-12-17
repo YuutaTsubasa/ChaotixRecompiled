@@ -1341,6 +1341,7 @@ int main(int argc, char** argv) {
             if (x) x->tether_partner = uint8_t(want);
         std::printf("tether: partner %s from frame %llu\n", tether::kPartnerNames[want], (unsigned long long)frame);
     };
+    tether::CallHint call_hint;
     uint64_t start_frame = 0;
     if (!load_state_path.empty()) {
         std::vector<uint8_t> file;
@@ -1610,6 +1611,10 @@ int main(int argc, char** argv) {
         const auto frame_t0 = std::chrono::steady_clock::now();
         m->run_frame();
         ghost_recorder.after_frame(*m);
+        // The app's hint at BOTANIC BASE 5's boss with plain SOLO (issue #206).
+        if (call_hint.tick(*m))
+            std::printf("tether: hint \"%s %s\" at frame %llu\n", tether::kCallHintTitle, tether::kCallHintNote,
+                        (unsigned long long)m->frame_count);
         live_camera.push(patches::camera_x(*m), patches::camera_y(*m));
         if (ghost_player.active()) {
             const auto g0 = std::chrono::steady_clock::now();

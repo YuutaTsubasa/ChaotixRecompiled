@@ -249,6 +249,11 @@ struct App {
     uint64_t cli_vs_frame = 0;   // --vs-race: a VS RACE on one screen started at this frame
     stage_select::Request cli_stage{};
     std::function<void(const stage_select::Request&)> start_stage;
+    // --level-select: --stage starts it as LEVEL SELECT does instead (its
+    // tether options apply, as TIME ATTACK's do not), as chaotix_headless's
+    // --level-select does.
+    bool cli_level_select = false;
+    std::function<void(const stage_select::Request&, bool)> start_level;
     // --log-timing: a line a second with the frame rate and the slowest pass.
     bool log_timing = false;
     // A time attack run in progress. The game has no idea it is one: when the
@@ -363,6 +368,8 @@ struct App {
     // the title.
     using Toast = toast_queue::Toast;
     std::vector<Toast> toasts;
+    // Plain SOLO at BOTANIC BASE 5's boss: when to say to hold CALL (issue #206).
+    tether::CallHint call_hint;
     // Issue #157, OPTIONS > SAVE DATA: the file dialog that is up, if any.
     // SDL may answer it on a thread of its own, so the answer waits here
     // for the main loop (poll_save_transfer).
@@ -982,12 +989,13 @@ void take_update_answer(App& app) {
     app.menu.front_changed();
 }
 
-void notice(App& app, const std::string& caption, const std::string& title, const std::string& note = "") {
+void notice(App& app, const std::string& caption, const std::string& title, const std::string& note = "",
+            uint64_t ms = 2500) {
     // One at a time: a row of SAVED from pressing it repeatedly is noise.
     app.toasts.erase(std::remove_if(app.toasts.begin(), app.toasts.end(),
                                     [&](const App::Toast& t) { return t.caption == caption; }),
                      app.toasts.end());
-    app.toasts.push_back({title, note, SDL_GetTicks() + 2500, caption});
+    app.toasts.push_back({title, note, SDL_GetTicks() + ms, caption});
 }
 
 void save_state(App& app, int slot) {
@@ -3841,6 +3849,7 @@ int main(int argc, char** argv) {
         else if (a == "--vs-host" && i + 1 < argc) app.cli_vs_host = std::atoi(argv[++i]);
         else if (a == "--vs-join" && i + 1 < argc) app.cli_vs_join = argv[++i];
         else if (a == "--show-achievements") menu_page = "awards";
+        else if (a == "--level-select") app.cli_level_select = true;
         else if (a == "--window-size" && i + 1 < argc) {
             int w = 0, h = 0;
             if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2) { app.cfg.raw["cli.w"] = std::to_string(w); app.cfg.raw["cli.h"] = std::to_string(h); }
@@ -4194,6 +4203,7 @@ int main(int argc, char** argv) {
         };
         hooks.music_replaced = [&app](uint8_t id) { return app.music.has(id); };
         app.start_stage = hooks.start_stage;
+        app.start_level = hooks.start_level;
         hooks.new_version = [&app] { return update_check::display_version(app.new_version); };
         hooks.open_new_version = [&app] {
             if (!app.new_version.empty()) SDL_OpenURL(update_check::release_page(app.new_version).c_str());
@@ -4593,7 +4603,10 @@ int main(int argc, char** argv) {
         if (app.cli_stage_frame && app.m->frame_count >= app.cli_stage_frame && app.start_stage) {
             app.cli_stage_frame = 0;
             app.menu.close();
-            app.start_stage(app.cli_stage);
+            if (app.cli_level_select && app.start_level)
+                app.start_level(app.cli_stage, false);
+            else
+                app.start_stage(app.cli_stage);
         }
         int steps = 0;
         // How many frames this pass: one per elapsed frame period (at most
@@ -4698,6 +4711,13 @@ int main(int argc, char** argv) {
             vs_before_frame(app);
             app.m->run_frame();
             app.ghost_rec.after_frame(*app.m);
+            if (app.call_hint.tick(*app.m)) {
+                // The arena stays shut until CALL brings the partner back
+                // (tether::waiting_for_partner): say so, once and then now
+                // and again while it waits.
+                LOGI("tether", "hint: %s %s", tether::kCallHintTitle, tether::kCallHintNote);
+                notice(app, "PARTNER SOLO", tether::kCallHintTitle, tether::kCallHintNote, 6000);
+            }
             app.ghost_live_camera.push(patches::camera_x(*app.m), patches::camera_y(*app.m));
             if (autotest && app.ghost.active()) {
                 // Autotests run frames in batches as fast as they go: the

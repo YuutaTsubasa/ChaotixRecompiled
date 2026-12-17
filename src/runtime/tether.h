@@ -186,5 +186,44 @@ bool solo(const Machine& m);
 // away again in the next level.
 void on_scene_change(Machine& m);
 
+// The hint for plain SOLO at BOTANIC BASE 5's boss (issue #206). There the
+// claw (kLendSites) waits for the partner, so with SOLO the arena stays shut
+// and empty until CALL is held; ZONE TOUR lends the partner instead. Only
+// read by the front end, to tell the player: nothing in the machine changes.
+// True while: plain SOLO (not the tour's), BOTANIC BASE 5, its arena shut
+// (kArenaFlags bit 2), the fight not started (kArenaFlags + 1 bit 4) and the
+// partner away.
+bool waiting_for_partner(const Machine& m);
+// When to show it: kCallHintFirstFrames after the game starts to wait, and
+// again every kCallHintRepeatFrames while it still does. Not at once: as the
+// arena shuts the game takes the player's buttons away for a while (its
+// record of the buttons held, FFE04E, reads nothing from 65 to 283 frames
+// after it shuts, measured walking in from x 0xCC0, issue #208), so CALL held
+// only then does nothing; by kCallHintFirstFrames the buttons are the
+// player's again. tick() once per emulated frame; true on the frames the hint
+// is to be shown.
+inline constexpr uint32_t kCallHintFirstFrames = 300;   // 5 s
+inline constexpr uint32_t kCallHintRepeatFrames = 900;  // 15 s
+struct CallHint {
+    bool waiting = false;
+    uint32_t frames = 0;
+    bool tick(const Machine& m) {
+        if (!waiting_for_partner(m)) {
+            waiting = false;
+            return false;
+        }
+        if (!waiting) {
+            waiting = true;
+            frames = 0;
+            return false;
+        }
+        ++frames;
+        return frames >= kCallHintFirstFrames && (frames - kCallHintFirstFrames) % kCallHintRepeatFrames == 0;
+    }
+};
+// The hint's words, in the game's font (no lower case needed).
+inline constexpr const char* kCallHintTitle = "HOLD CALL (A)";
+inline constexpr const char* kCallHintNote = "TO BRING YOUR PARTNER BACK";
+
 } // namespace tether
 } // namespace chaotix

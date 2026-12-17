@@ -221,7 +221,8 @@ Three routines of an object at `$8B36F8`-`$8B37A6` wait for `FFFCEA` bit 0
 and place themselves on the partner: BOTANIC BASE 5's boss's claw, which
 takes the partner up to Eggman's robot before the fight starts (issue #160).
 With SOLO it waits for ever; ZONE TOUR's SOLO lends the partner there
-(GAMEPLAY > PARTNER SOLO is left as it was: CALL is its way past it). See
+(GAMEPLAY > PARTNER SOLO leaves it to CALL, and since issue #206 the
+program says so there; section 4). See
 docs/ZONE_TOUR.md, "Alone".
 
 AMAZING ARENA's weighted springs and floating platforms (levels 3-5) also wait
@@ -289,13 +290,40 @@ What the game needs the partner for:
   throws him up the shaft as it throws both (y 0xA2B at frame 1400; in 0.18.0
   he stood on it for ever, issue #206) and its floating platform carries him
   along its track (x 0xA30).
-
-![AMAZING ARENA 5's spring, PARTNER SOLO, before and after issue #206](images/issue-206-solo.png)
 - **Anything else** (a jump only the slingshot reaches, an object not found):
   holding CALL (A on its own) for half a second brings the partner back, free,
   the game's way (its return at the player's side), for the rest of that life:
   it is sent away again when the level starts again or the next scene does.
   Held, not tapped, so that a habit of tapping CALL does not end SOLO.
+- **BOTANIC BASE 5's boss** (section 3: its claw waits for the partner in
+  play), the one place found where the game stops for the partner: SOLO
+  leaves it to CALL, and says so (issue #206). While the arena is shut
+  (`FFC21C` bit 2), the fight has not started (`FFC21D` bit 4) and the
+  partner is away, the program shows a notice, PARTNER SOLO / "HOLD CALL (A)
+  / TO BRING YOUR PARTNER BACK" (6 s), 5 s (300 frames) after the arena
+  shuts and again every 15 s (900 frames) while it still waits. Not at once:
+  as the arena shuts the game itself takes the player's buttons away for a
+  while (walking in from x 0xCC0, the pad record `FFE04E` reads nothing from
+  65 to 283 frames after it shuts), and CALL held only then does nothing --
+  any button does nothing then, with a partner too. Held on through it, CALL
+  still brings the partner back once the buttons are the player's again.
+  Issue #208 ("sometimes the game freezes" there) was this wait: nothing
+  hangs. Tried with SOLO, in lockstep: CALL before the arena shuts, as it
+  shuts, in the lockout (ignored, as above), after it, and during the fight
+  (the partner held by the robot); the fight with jumps, which is won or ends
+  with a hit without rings sending the run back to WORLD ENTRANCE, as SOLO
+  does; and left waiting 10 minutes, when the game's time limit warps the
+  run back to WORLD ENTRANCE as it does anywhere. The frames go on in each.
+  A notice drawn by the program, not the game:
+  `tether::waiting_for_partner` and `tether::CallHint` only read the machine,
+  so nothing in the emulation changes. "A" is the game's name for CALL, which
+  the touch controls show on that button too; the program does not name a
+  controller's own buttons anywhere else, so neither does the notice. Not
+  with NORMAL, FOLLOW, or ZONE TOUR's SOLO, which lends the partner there.
+
+![AMAZING ARENA 5's spring, PARTNER SOLO, before and after issue #206](images/issue-206-solo.png)
+
+![BOTANIC BASE 5's shut arena, PARTNER SOLO: the notice to hold CALL](images/issue-206-solo-hint.png)
 - **Hits**: as the game has it without a partner in play, a hit without
   rings ends the run (back to WORLD ENTRANCE), like Sonic without rings. The
   partner, out of play, is kept invulnerable.

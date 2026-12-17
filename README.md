@@ -528,7 +528,8 @@ SOLO sends your partner away the way the game does when you are hit
 without rings, and keeps it away: no ring, the camera on you alone, and a
 hit without rings ends the run, as for Sonic. The lifts, springs and
 platforms that wait for both characters take you alone. If anything else needs two, hold CALL (A) for
-half a second: your partner comes back for the rest of that life.
+half a second: your partner comes back for the rest of that life. BOTANIC
+BASE 5's boss is one such place, and a notice there says to hold CALL.
 
 NONE as the partner on LEVEL SELECT or in the lobby shortcuts is the same
 SOLO. TIME ATTACK always plays the original tether, and achievements are not
