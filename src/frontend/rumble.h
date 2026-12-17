@@ -32,13 +32,33 @@
 //    the top of that range counts (kTetherBands), and only on the way up into
 //    a band: holding the ring taut is felt once, not all along. Walking with
 //    the partner a little behind stays below it.
+//  - Approach: a character sent out of play towards the screen: its state
+//    becomes 0x14 ("away", $88FECE) with a return to come (+32 neither 0 nor
+//    -1), as the other one is when one is hit without rings: it is drawn
+//    larger and larger as it falls towards the camera. The Combi Catcher's
+//    and SOLO's away for good (+32 = -1) is not felt, nor a jump into a giant
+//    ring (state 0x14 with +32 = 0; felt as a warp, below).
+//
+// The rest are told by the sound the game asks for and the code that asks
+// (issue #194's second list): every request goes through $8F6E76, and the
+// patch hook there notes the id with the call's return address and the
+// caller's a0 and a6 (Machine::sound_calls, only while rumble is on; read
+// only). kSites lists them: a spring, a monitor, a warp into a giant ring or
+// the bonus stage's ring, the partner thrown, a spin dash revved, a boss's
+// explosions, the Combi Catcher's capsule exploding (the lobby's, and the
+// INTRODUCTION's that lets Espio out), the special stage's bumpers, mines and
+// COURSE OUT, the bonus stage's bumpers, spikes and EXIT, the lobby's
+// selector bumper and its dash panel (held while it carries the two, then
+// the launch). docs/RUMBLE.md says how each was found.
 //
 // Nothing happens unless a level (or the INTRODUCTION) is being played: not in
 // the attract demo (mode 0x38, or FFFCEA bit 7, the demo's scripted buttons),
 // the title, the game's own menus, the selection screens, nor while the game
-// is paused (the sound driver's pause flag, Z80 RAM 1C10). After any of those,
-// or a new scene, the first frame only sets what the next is compared with, so
-// what changed meanwhile is never felt.
+// is paused (the sound driver's pause flag, Z80 RAM 1C10). The special and
+// bonus stages count as play in either game mode they run in (0x18 from a
+// level, 0x20 and 0x50 from the stage select), for their sounds. After any
+// of those, or a new scene, the first frame only sets what the next is
+// compared with, so what changed meanwhile is never felt.
 #pragma once
 #include <array>
 #include <cstddef>
@@ -59,8 +79,17 @@ inline constexpr const char* kLevelNames[] = {"OFF", "LIGHT", "STRONG"};
 Level parse_level(const char* text);
 const char* level_name(Level l);  // as the file keeps it: Off | Light | Strong
 
-enum class Event : uint8_t { Enemy, Hurt, Rings, Tether };
-const char* event_name(Event e);  // "enemy", "hurt", "rings", "tether"
+enum class Event : uint8_t {
+    Enemy, Hurt, Rings, Tether,
+    // Issue #194's second list (kSites, and Approach from the state).
+    Spring, Monitor, Warp, Throw, Spindash, Approach, Explosion, Capsule,
+    Bumper, Mine, Leave, Dash, Launch,
+};
+inline constexpr int kEventCount = int(Event::Launch) + 1;
+// "enemy", "hurt", "rings", "tether", "spring", "monitor", "warp", "throw",
+// "spindash", "approach", "explosion", "capsule", "bumper", "mine", "leave",
+// "dash", "launch"
+const char* event_name(Event e);
 
 // Whose character it happened to: the player's (player 1's) or the partner's
 // (player 2's when two play). Enemies and the tether are both of theirs.
@@ -70,8 +99,13 @@ struct Hit {
     Event event = Event::Enemy;
     Who who = Who::Both;
     // Enemy: how many (bosses count as kBossEnemies). Rings: how many were
-    // lost. Tether: the band, 1 (pulled hard) to 3 (past the limit). Hurt: 1.
+    // lost. Tether: the band, 1 (pulled hard) to 3 (past the limit). The
+    // rest: 1.
     int amount = 1;
+    // Felt only by the person who plays that character: in a one-player
+    // game the partner copies the player's buttons 16 frames late, and its
+    // spin dash or throw would be the player's felt a second time.
+    bool own_only = false;
 };
 
 // One SDL_RumbleGamepad call: the two motors (0-0xFFFF) and how long.
@@ -111,6 +145,86 @@ Pulse sample(Level level);
 // the pulse to itself. Player 2 never gets the device: it is player 1's.
 bool use_device_vibrator(int player, int pads_rumbled, bool device_vibrator);
 
+// One of the game's sound requests (Machine::SoundCall): the id, the 68K
+// address the call returns to, and the caller's a0 and a6 (work RAM offsets).
+struct SoundCall {
+    uint8_t id = 0;
+    uint32_t from = 0;
+    uint16_t a0 = 0, a6 = 0;
+};
+
+// Who a sound's event belongs to: everyone's, or the character object the
+// caller holds in a0 or a6 (Both when it is neither character).
+enum class SiteWho : uint8_t { Both, A0, A6 };
+struct Site {
+    uint32_t from;  // return address of the call to $8F6E76
+    uint8_t id;
+    Event event;
+    SiteWho who;
+};
+// Every request that is felt, by where it comes from. The special stage asks
+// for all of its sounds from one place ($885B9C, the SH-2's requests passed
+// on), so there the id tells them apart.
+inline constexpr Site kSites[] = {
+    // Springs: the sound, then the character in a0 launched ($88FB26).
+    {0x89AF4C, 0x2F, Event::Spring, SiteWho::A0},
+    {0x8A3A0E, 0x2F, Event::Spring, SiteWho::A0},
+    {0x8A4CD2, 0x2F, Event::Spring, SiteWho::A0},
+    // A monitor broken: its contents ($894B68-$894C84, one per kind); a0 is
+    // the character that broke it.
+    {0x894B72, 0x2E, Event::Monitor, SiteWho::A0}, {0x894B94, 0x2E, Event::Monitor, SiteWho::A0},
+    {0x894BB4, 0x2E, Event::Monitor, SiteWho::A0}, {0x894BD4, 0x2E, Event::Monitor, SiteWho::A0},
+    {0x894BF4, 0x2E, Event::Monitor, SiteWho::A0}, {0x894C14, 0x2E, Event::Monitor, SiteWho::A0},
+    {0x894C32, 0x2E, Event::Monitor, SiteWho::A0}, {0x894C52, 0x2E, Event::Monitor, SiteWho::A0},
+    {0x894C5E, 0x2E, Event::Monitor, SiteWho::A0}, {0x894C6A, 0x2E, Event::Monitor, SiteWho::A0},
+    {0x894C8A, 0x2E, Event::Monitor, SiteWho::A0},
+    // Into a giant ring: the character in a0 jumps into it ($8907F4; it is
+    // then out of play, state 0x14), and after the tally the warp to the
+    // special stage ($890DD2). The bonus stage's ring ($892968, then
+    // $8BCC9A) warps at once.
+    {0x8907FC, 0x33, Event::Warp, SiteWho::A0},
+    {0x890DD8, 0x6D, Event::Warp, SiteWho::Both},
+    {0x89296E, 0x46, Event::Warp, SiteWho::Both},
+    // The partner thrown ($88BD94: the held one is given the thrower's
+    // speed); a6 is the thrower.
+    {0x88BD9C, 0x43, Event::Throw, SiteWho::A6},
+    // A spin dash revved (the first rev, then each more); a6 the character.
+    {0x88A122, 0x6C, Event::Spindash, SiteWho::A6},
+    {0x88A918, 0x6C, Event::Spindash, SiteWho::A6},
+    // A boss's explosions: the explosion object's sound ($8BCBD6, BOTANIC
+    // BASE 5's boss, one every 8-16 frames for five seconds) and the final
+    // battle's ($894492, one every 32 frames).
+    {0x8BCBDA, 0x40, Event::Explosion, SiteWho::Both},
+    {0x894498, 0x41, Event::Explosion, SiteWho::Both},
+    // The Combi Catcher's capsule exploding before it lets its character out
+    // ($8A96DC, every 16 frames): the lobby's, and the INTRODUCTION's (Espio).
+    {0x8A96E2, 0x38, Event::Capsule, SiteWho::Both},
+    // Bumpers: the special stage's, the lobby's selector (the star the
+    // characters hit to spin the attraction screens, $8A7C1E) and the bonus
+    // stage's blocks that throw the character back.
+    {0x885BA2, 0x3A, Event::Bumper, SiteWho::Both},
+    {0x8A7C24, 0x3A, Event::Bumper, SiteWho::Both},
+    {0x8BDB44, 0x58, Event::Bumper, SiteWho::Both}, {0x8BDB8C, 0x58, Event::Bumper, SiteWho::Both},
+    {0x8BDC14, 0x58, Event::Bumper, SiteWho::Both}, {0x8BDC3C, 0x58, Event::Bumper, SiteWho::Both},
+    {0x8BDC60, 0x58, Event::Bumper, SiteWho::Both},
+    // Mines: the special stage's bombs (they explode, 0x2E) and spiked balls
+    // (0x2C), and the bonus stage's spikes (10 rings, $8BDA58).
+    {0x885BA2, 0x2E, Event::Mine, SiteWho::Both},
+    {0x885BA2, 0x2C, Event::Mine, SiteWho::Both},
+    {0x8BDA60, 0x2C, Event::Mine, SiteWho::Both},
+    // Leaving: the special stage's COURSE OUT, the bonus stage's EXIT.
+    {0x885BA2, 0x47, Event::Leave, SiteWho::Both},
+    {0x8BE0FA, 0x6D, Event::Leave, SiteWho::Both},
+    // The lobby's dash panel: it starts to carry the two ($8A8EB6) and,
+    // at the end of its run, throws them into the sky ($8A8F0E).
+    {0x8A8EBE, 0x4D, Event::Dash, SiteWho::Both},
+    {0x8A8F16, 0x3C, Event::Launch, SiteWho::Both},
+};
+// The bonus stage's score item adds 500 ($8BDAE6) right after this sound: a
+// rise of the score that is not an enemy.
+inline constexpr uint32_t kBonusScoreItem = 0x8BDADE;
+inline constexpr uint32_t kBonusScore = 500;
+
 // Work RAM (offsets in FF0000-FFFFFF) and the rest the detector reads.
 inline constexpr uint32_t kMode = 0xDFDE, kZone = 0xDFF2, kLevel = 0xDFF4;
 inline constexpr uint32_t kRings = 0xE008, kScore = 0xE00A;
@@ -120,8 +234,12 @@ inline constexpr uint32_t kGoal = 0xFDC5;         // 0xFF from the goal to the n
 inline constexpr uint32_t kCombiFlags = 0xFCEA;   // bit 0 both in play, bit 2 tether on, bit 7 demo
 inline constexpr uint32_t kTetherForce = 0xFCE2;  // 1..0x100, 0xFFFF past the limit
 inline constexpr uint32_t kZ80Paused = 0x1C10;    // Z80 RAM: the game is paused
-inline constexpr uint8_t kStateHurt = 0x12;
+inline constexpr uint8_t kStateHurt = 0x12, kStateAway = 0x14;
+inline constexpr uint32_t kAwayReturn = 0x32;  // object word: how fast it comes back; 0 or 0xFFFF never
 inline constexpr uint16_t kModeLevel = 0x18, kModeIntro = 0x58;
+// The special and bonus stages from the stage select (in play they keep the
+// level's 0x18).
+inline constexpr uint16_t kModeSpecial = 0x20, kModeBonus = 0x50;
 // The force from which each tether band starts (band 3 is past the limit).
 // 0xC1 is 48 px over the ring's rest length, 0xF1 60 px.
 inline constexpr uint16_t kTetherBands[] = {0xC1, 0xF1};
@@ -129,6 +247,16 @@ inline constexpr uint16_t kTetherBands[] = {0xC1, 0xF1};
 inline constexpr int kTetherCooldown = 20;
 // A boss counts as this many enemies (its 10000 points).
 inline constexpr int kBossEnemies = 8;
+// Frames after a pulse of an event before the same event, for the same
+// character, is felt again: a spring both characters land on together, a
+// boss's chain of explosions felt as a beat rather than one long buzz.
+int cooldown(Event e);
+// The dash panel: while it carries the two a Dash is felt every
+// kDashRefresh frames, each pulse long enough to reach the next, so the
+// rumble holds; it stops with the launch, a scene change, a pause, or after
+// kDashLongest frames whatever happens.
+inline constexpr int kDashRefresh = 4;
+inline constexpr int kDashLongest = 300;
 
 class Detector {
 public:
@@ -136,8 +264,9 @@ public:
     // For a save state loaded, a rewind, anything that jumps in time.
     void reset();
     // The events between the last frame seen and this one. `wram` is 68K work
-    // RAM (64 KB), `zram` Z80 RAM (8 KB).
-    std::vector<Hit> update(const uint8_t* wram, const uint8_t* zram);
+    // RAM (64 KB), `zram` Z80 RAM (8 KB), `calls` the sound requests the game
+    // made since (Machine::sound_calls, which the caller then clears).
+    std::vector<Hit> update(const uint8_t* wram, const uint8_t* zram, const std::vector<SoundCall>& calls = {});
     std::vector<Hit> update(const Machine& m);
     // Whether a second player has the partner (FFE05C = 0x10), as of the last
     // frame seen.
@@ -157,6 +286,10 @@ private:
     int tether_fired_ = 0;    // the band of the last pulse, while kTetherCooldown runs
     int tether_cooldown_ = 0;
     bool two_players_ = false;
+    // Frames left before each event, for each character (Who), may be felt
+    // again (cooldown).
+    uint8_t wait_[kEventCount][3] = {};
+    int dash_ = 0;  // frames the dash panel has carried the two; 0 not carrying
 };
 
 } // namespace rumble

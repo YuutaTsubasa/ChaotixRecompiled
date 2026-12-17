@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
 
 using namespace chaotix;
 using rumble::Event;
@@ -57,7 +58,194 @@ std::vector<rumble::Hit> run(rumble::Detector& d, const Machine& m, int frames) 
     return all;
 }
 
+// The sound request a kSites entry is told by, from the character `obj`.
+rumble::SoundCall call(uint32_t from, uint8_t id, uint16_t obj = 0) { return {id, from, obj, obj}; }
+
+std::vector<rumble::Hit> step(rumble::Detector& d, const Machine& m, std::vector<rumble::SoundCall> calls = {}) {
+    return d.update(m.wram, m.zram, calls);
+}
+
 } // namespace
+
+TEST(rumble, sounds_are_told_by_where_they_come_from) {
+    auto m = level();
+    rumble::Detector d;
+    step(d, *m);
+    // A spring under the partner, a monitor the player broke.
+    auto hits = step(d, *m, {call(0x89AF4C, 0x2F, kPartner), call(0x894B94, 0x2E, kPlayer)});
+    CHECK_EQ(hits.size(), size_t(2));
+    CHECK(hits[0].event == Event::Spring);
+    CHECK(hits[0].who == Who::Partner);
+    CHECK(hits[1].event == Event::Monitor);
+    CHECK(hits[1].who == Who::Player);
+    // The same sound from anywhere else is nothing: 0x2F is also a jump's
+    // sound, 0x2E the bonus stage's speed signs.
+    CHECK(step(d, *m, {call(0x88B884, 0x2F, kPlayer), call(0x8BDAFE, 0x2E, kPlayer)}).empty());
+    // Nor another id from the same place.
+    CHECK(step(d, *m, {call(0x89AF4C, 0x30, kPlayer)}).empty());
+    // A thrower in a6, everyone's warp.
+    hits = step(d, *m, {{0x43, 0x88BD9C, 0, uint16_t(kPlayer)}, call(0x890DD8, 0x6D)});
+    CHECK_EQ(hits.size(), size_t(2));
+    CHECK(hits[0].event == Event::Throw);
+    CHECK(hits[0].who == Who::Player);
+    CHECK(hits[0].own_only);
+    CHECK(hits[1].event == Event::Warp);
+    CHECK(hits[1].who == Who::Both);
+    // A character's event from an object neither character is: everyone's.
+    hits = step(d, *m, {call(0x8A3A0E, 0x2F, 0xB488)});
+    CHECK_EQ(hits.size(), size_t(1));
+    CHECK(hits[0].who == Who::Both);
+}
+
+TEST(rumble, the_first_frame_ignores_the_sounds_before_it) {
+    auto m = level();
+    rumble::Detector d;
+    CHECK(step(d, *m, {call(0x89AF4C, 0x2F, kPlayer)}).empty());
+    CHECK_EQ(step(d, *m, {call(0x89AF4C, 0x2F, kPlayer)}).size(), size_t(1));
+}
+
+TEST(rumble, the_computers_partner_copying_is_not_felt) {
+    // One player: the computer's partner revs a spin dash 16 frames after
+    // the player; only the player's own is felt. Two players: each their own.
+    const rumble::Hit mine{Event::Spindash, Who::Player, 1, true}, its{Event::Spindash, Who::Partner, 1, true};
+    const auto L = rumble::Level::Light;
+    auto r = rumble::route({its}, L, false);
+    CHECK(r[0].none());
+    CHECK(r[1].none());
+    r = rumble::route({mine}, L, false);
+    CHECK(!r[0].none());
+    r = rumble::route({its}, L, true);
+    CHECK(r[0].none());
+    CHECK(!r[1].none());
+    // A spring under the computer's partner is still felt (not own_only).
+    r = rumble::route({{Event::Spring, Who::Partner, 1}}, L, false);
+    CHECK(!r[0].none());
+}
+
+TEST(rumble, explosions_are_a_beat_not_a_buzz) {
+    // A boss's explosions, one every 8 frames: felt every 16 at most
+    // (cooldown 12), the same as one every 16.
+    auto m = level();
+    rumble::Detector d;
+    step(d, *m);
+    int felt = 0, last = -100, closest = 1000;
+    for (int f = 0; f < 160; ++f) {
+        std::vector<rumble::SoundCall> calls;
+        if (f % 8 == 0) calls.push_back(call(0x8BCBDA, 0x40));
+        if (count(step(d, *m, calls), Event::Explosion)) {
+            ++felt;
+            closest = std::min(closest, f - last);
+            last = f;
+        }
+    }
+    CHECK_EQ(felt, 10);
+    CHECK(closest >= rumble::cooldown(Event::Explosion));
+    // Two springs at once (both characters): one each, not one per call.
+    const auto hits = step(d, *m, {call(0x89AF4C, 0x2F, kPlayer), call(0x89AF4C, 0x2F, kPlayer),
+                                  call(0x89AF4C, 0x2F, kPartner)});
+    CHECK_EQ(count(hits, Event::Spring), 2);
+}
+
+TEST(rumble, the_dash_panel_holds_until_the_launch) {
+    auto m = level();
+    wr16(*m, rumble::kZone, 7);  // the lobby
+    wr16(*m, rumble::kLevel, 0);
+    rumble::Detector d;
+    step(d, *m);
+    auto hits = step(d, *m, {call(0x8A8EBE, 0x4D)});
+    CHECK_EQ(count(hits, Event::Dash), 1);
+    // Held: a pulse every kDashRefresh frames, each lasting past the next.
+    int pulses = 0;
+    for (int f = 0; f < 100; ++f) pulses += count(step(d, *m), Event::Dash);
+    CHECK_EQ(pulses, 100 / rumble::kDashRefresh);
+    CHECK(int(rumble::pulse({Event::Dash, Who::Both, 1}, rumble::Level::Light).ms) >
+          2 * rumble::kDashRefresh * 1000 / 60);
+    // The launch: one pulse, and the hold ends.
+    hits = step(d, *m, {call(0x8A8F16, 0x3C)});
+    CHECK_EQ(count(hits, Event::Launch), 1);
+    CHECK_EQ(count(hits, Event::Dash), 0);
+    CHECK(run(d, *m, 50).empty());
+}
+
+TEST(rumble, the_dash_panel_stops_on_a_pause_a_new_scene_or_in_time) {
+    for (const int how : {0, 1, 2, 3}) {
+        auto m = level();
+        rumble::Detector d;
+        step(d, *m);
+        step(d, *m, {call(0x8A8EBE, 0x4D)});
+        if (how == 0) m->zram[rumble::kZ80Paused] = 2;
+        if (how == 1) wr16(*m, rumble::kLevel, 2);
+        if (how == 2) d.reset();
+        int pulses = 0;
+        for (int f = 0; f < rumble::kDashLongest + 50; ++f) pulses += count(step(d, *m), Event::Dash);
+        if (how == 0) m->zram[rumble::kZ80Paused] = 0;
+        if (how == 3)
+            CHECK_EQ(pulses, rumble::kDashLongest / rumble::kDashRefresh - 1);  // after the first; then no more
+        else
+            CHECK_EQ(pulses, 0);
+        CHECK_EQ(count(run(d, *m, 50), Event::Dash), 0);
+    }
+}
+
+TEST(rumble, sent_towards_the_screen_is_felt_away_for_good_is_not) {
+    for (const uint16_t back : {uint16_t(0x0400), uint16_t(0xFFFF), uint16_t(0)}) {
+        auto m = level();
+        rumble::Detector d;
+        run(d, *m, 2);
+        m->wram[kPartner + 7] = rumble::kStateAway;
+        wr16(*m, kPartner + rumble::kAwayReturn, back);
+        const auto hits = d.update(*m);
+        // 0x400: thrown out by the player's hit, coming back; -1 the Combi
+        // Catcher's or SOLO's; 0 a jump into a giant ring (felt as a warp).
+        CHECK_EQ(count(hits, Event::Approach), back == 0x0400 ? 1 : 0);
+        if (back == 0x0400) CHECK(hits[0].who == Who::Partner);
+        CHECK(run(d, *m, 30).empty());  // away a while: once
+    }
+}
+
+TEST(rumble, the_special_and_bonus_stages_are_felt_from_any_mode) {
+    for (const uint16_t mode : {rumble::kModeLevel, rumble::kModeSpecial, rumble::kModeBonus}) {
+        auto m = level();
+        wr16(*m, rumble::kMode, mode);
+        rumble::Detector d;
+        step(d, *m);
+        const auto hits = step(d, *m, {call(0x885BA2, 0x3A), call(0x885BA2, 0x2C), call(0x8BDA60, 0x2C),
+                                       call(0x885BA2, 0x47)});
+        CHECK_EQ(count(hits, Event::Bumper), 1);
+        CHECK_EQ(count(hits, Event::Mine), 1);  // two mines at once, one pulse
+        CHECK_EQ(count(hits, Event::Leave), 1);
+        // The special stage's other sounds (rings, a jump) are not felt.
+        CHECK(step(d, *m, {call(0x885BA2, 0x2D), call(0x885BA2, 0x44)}).empty());
+    }
+    // Not in the demo, the menus, or paused.
+    for (const int how : {0, 1, 2, 3}) {
+        auto m = level();
+        if (how == 0) wr16(*m, rumble::kMode, 0x38);
+        if (how == 1) m->wram[rumble::kCombiFlags] |= 0x80;
+        if (how == 2) wr16(*m, rumble::kMode, 0x08);
+        if (how == 3) m->zram[rumble::kZ80Paused] = 2;
+        rumble::Detector d;
+        for (int f = 0; f < 5; ++f)
+            CHECK(step(d, *m, {call(0x89AF4C, 0x2F, kPlayer), call(0x885BA2, 0x3A), call(0x8BCBDA, 0x40),
+                               call(0x8A8EBE, 0x4D), call(0x8A96E2, 0x38)}).empty());
+    }
+}
+
+TEST(rumble, the_bonus_stages_points_are_not_an_enemy) {
+    auto m = level();
+    rumble::Detector d;
+    step(d, *m);
+    wr32(*m, rumble::kScore, rumble::kBonusScore);
+    CHECK(step(d, *m, {call(rumble::kBonusScoreItem, 0x2E)}).empty());
+    // An enemy in the same frame still is.
+    wr32(*m, rumble::kScore, 2 * rumble::kBonusScore + 100);
+    const auto hits = step(d, *m, {call(rumble::kBonusScoreItem, 0x2E)});
+    CHECK_EQ(count(hits, Event::Enemy), 1);
+}
+
+TEST(rumble, every_event_has_a_name) {
+    for (int i = 0; i < rumble::kEventCount; ++i) CHECK(std::string(rumble::event_name(Event(i))) != "?");
+}
 
 TEST(rumble, the_first_frame_only_looks) {
     // A level already under way (score, a character hurt, the ring taut) is
@@ -274,7 +462,8 @@ TEST(rumble, reset_forgets_the_last_frame) {
 }
 
 TEST(rumble, off_asks_nothing_strong_asks_more) {
-    for (const Event e : {Event::Enemy, Event::Hurt, Event::Rings, Event::Tether}) {
+    for (int i = 0; i < rumble::kEventCount; ++i) {
+        const Event e = Event(i);
         const rumble::Hit h{e, Who::Player, e == Event::Rings ? 20 : 1};
         CHECK(rumble::pulse(h, rumble::Level::Off).none());
         const rumble::Pulse light = rumble::pulse(h, rumble::Level::Light);

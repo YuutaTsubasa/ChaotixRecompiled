@@ -1056,6 +1056,7 @@ void rewind_step(App& app) {
     app.m->run_frame();
     app.m->audio_out.clear();
     app.m->music_events.clear();
+    app.m->sound_calls.clear();
 }
 
 // The music player's machine (issue #48), made when its page opens: by the
@@ -1553,6 +1554,7 @@ void netplay_begin(App& app, bool host) {
             app.m->audio_out.resize(std::min(app.m->audio_out.size(), app.net.first_sample));
             app.m->music_events.clear();
             app.m->pwm_events.clear();
+            app.m->sound_calls.clear();  // felt (or not) as first played
         } else {
             app.music.set_volume(audio::mixed_percent(app.cfg.mod_music_volume, app.cfg.music_volume));
             app.music.after_frame(*app.m, app.net.first_sample);
@@ -1843,6 +1845,14 @@ void send_pulse(App& app, int player, const rumble::Pulse& p) {
 void follow_rumble(App& app, int frames_run) {
     if (!frames_run) return;  // nothing new to see
     const rumble::Level level = rumble::Level(std::clamp(app.cfg.rumble, 0, rumble::kLevelCount - 1));
+    // The game's sound requests, with where they came from, are noted only
+    // while rumble is on (read only: the game runs the same either way), and
+    // what this pass noted is drained here whatever is done with it.
+    app.m->log_sound_calls = level != rumble::Level::Off;
+    struct Drain {
+        Machine& m;
+        ~Drain() { m.sound_calls.clear(); }
+    } drain{*app.m};
     if (level == rumble::Level::Off || !app.focused || app.menu.open() || app.jukebox_open || app.rewinding) {
         app.rumble.reset();
         // With the menu open a pulse may be the RUMBLE row's sample: let it

@@ -313,6 +313,20 @@ public:
     // is on (chaotix_headless --sound-log), for the host to drain.
     bool log_sounds = false;
     std::vector<uint8_t> sound_log;
+    // The game's sound requests with where each was made from (the return
+    // address of the call to $8F6E76), kept only when log_sound_calls is on,
+    // for the host to drain: the rumble detector (frontend/rumble.h) tells a
+    // spring from a bumper by the code that asked. At most kMaxSoundCalls
+    // between drains (a machine nobody drains stays small). Not in save
+    // states; nothing in the machine reads them.
+    struct SoundCall {
+        uint8_t id = 0;
+        uint32_t from = 0;  // 68K address the routine returns to
+        uint16_t a0 = 0, a6 = 0;  // the caller's object registers (work RAM offsets)
+    };
+    static constexpr size_t kMaxSoundCalls = 64;
+    bool log_sound_calls = false;
+    std::vector<SoundCall> sound_calls;
     // PWM samples replaced by files (audio/sample_mods.h): which samples the
     // host plays itself (the 32X is given the silent one instead), and the
     // notes the 68K has passed on since the host last took them, with when.

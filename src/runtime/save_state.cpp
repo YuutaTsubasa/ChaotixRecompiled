@@ -235,6 +235,7 @@ bool deserialize(Machine& m, const uint8_t* data, size_t n, unsigned flags, std:
     m.vdp.radial_lut = m.radial_lut;
     // The music requests drained after each frame belong to the old timeline.
     m.music_events.clear();
+    m.sound_calls.clear();  // and the sound requests noted for rumble
     // The buses follow the mapping registers just restored.
     m.remap_m68k();
     m.remap_sh2();

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace chaotix::rumble {
@@ -55,7 +56,31 @@ const char* event_name(Event e) {
     case Event::Enemy: return "enemy";
     case Event::Hurt: return "hurt";
     case Event::Rings: return "rings";
-    default: return "tether";
+    case Event::Tether: return "tether";
+    case Event::Spring: return "spring";
+    case Event::Monitor: return "monitor";
+    case Event::Warp: return "warp";
+    case Event::Throw: return "throw";
+    case Event::Spindash: return "spindash";
+    case Event::Approach: return "approach";
+    case Event::Explosion: return "explosion";
+    case Event::Capsule: return "capsule";
+    case Event::Bumper: return "bumper";
+    case Event::Mine: return "mine";
+    case Event::Leave: return "leave";
+    case Event::Dash: return "dash";
+    case Event::Launch: return "launch";
+    }
+    return "?";
+}
+
+int cooldown(Event e) {
+    switch (e) {
+    case Event::Spring: case Event::Bumper: case Event::Mine: case Event::Capsule: return 8;
+    case Event::Monitor: case Event::Spindash: return 4;
+    case Event::Explosion: return 12;
+    case Event::Warp: case Event::Leave: case Event::Approach: case Event::Launch: return 30;
+    default: return 0;  // the first four have rules of their own; Dash is held
     }
 }
 
@@ -83,6 +108,24 @@ Pulse pulse(const Hit& h, Level level) {
         else if (h.amount == 2) p = {0x2400, 0x1000, 70};
         else p = {0x1600, 0, 50};
         break;
+    // Issue #194's second list. Short knocks for what happens often (a
+    // spring, a monitor, a bumper, a spin dash rev), longer for what moves
+    // the whole picture (a warp, a character thrown towards the screen).
+    case Event::Spring: p = {0x2000, 0x5800, 80}; break;
+    case Event::Monitor: p = {0x2C00, 0x4000, 70}; break;
+    case Event::Warp: p = {0x5800, 0x3800, 420}; break;
+    case Event::Throw: p = {0x3400, 0x2000, 110}; break;
+    case Event::Spindash: p = {0x1000, 0x2400, 60}; break;
+    case Event::Approach: p = {0x5000, 0x2400, 400}; break;
+    case Event::Explosion: p = {0x6800, 0x7800, 130}; break;
+    case Event::Capsule: p = {0x4400, 0x5800, 110}; break;
+    case Event::Bumper: p = {0x2800, 0x6000, 90}; break;
+    case Event::Mine: p = {0x7000, 0x4800, 200}; break;
+    case Event::Leave: p = {0x4000, 0x2000, 350}; break;
+    // Held: each pulse outlasts the kDashRefresh frames (two a pass at
+    // most) to the next, so the rumble does not break up.
+    case Event::Dash: p = {0x1800, 0x0C00, 150}; break;
+    case Event::Launch: p = {0x6000, 0x5000, 300}; break;
     }
     p.low = scale(p.low, level);
     p.high = scale(p.high, level);
@@ -100,6 +143,8 @@ std::array<Pulse, 2> route(const std::vector<Hit>& hits, Level level, bool two_p
     std::array<Pulse, 2> out{};
     for (const Hit& h : hits) {
         const Pulse p = pulse(h, level);
+        // The computer's partner copying the player: not the player's own.
+        if (h.own_only && h.who == Who::Partner && !two_players && netplay_local < 0) continue;
         if (netplay_local >= 0) {
             // This machine's own pads are its player 1's.
             if (h.who == Who::Both || int(h.who) == netplay_local) out[0] = combine(out[0], p);
@@ -120,21 +165,43 @@ bool use_device_vibrator(int player, int pads_rumbled, bool device_vibrator) {
 void Detector::reset() {
     have_ = false;
     tether_felt_ = tether_fired_ = tether_cooldown_ = 0;
+    std::memset(wait_, 0, sizeof wait_);
+    dash_ = 0;
 }
 
-std::vector<Hit> Detector::update(const Machine& m) { return update(m.wram, m.zram); }
+std::vector<Hit> Detector::update(const Machine& m) {
+    std::vector<SoundCall> calls;
+    calls.reserve(m.sound_calls.size());
+    for (const Machine::SoundCall& c : m.sound_calls) calls.push_back({c.id, c.from, c.a0, c.a6});
+    return update(m.wram, m.zram, calls);
+}
 
-std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram) {
+std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, const std::vector<SoundCall>& calls) {
     std::vector<Hit> out;
     const uint16_t mode = rd16(wram, kMode), zone = rd16(wram, kZone), level = rd16(wram, kLevel);
     const uint8_t flags = wram[kCombiFlags];
     two_players_ = wram[kPartnerPad] == 0x10;
     // Being played: a level or the INTRODUCTION, not the demo, not paused.
-    const bool playing = (mode == kModeLevel || mode == kModeIntro) && !(flags & 0x80) && zram[kZ80Paused] == 0;
+    // The special and bonus stages from the stage select too, for their
+    // sounds (the RAM below is a level's).
+    const bool level_mode = mode == kModeLevel || mode == kModeIntro;
+    const bool stage_mode = mode == kModeSpecial || mode == kModeBonus;
+    const bool playing = (level_mode || stage_mode) && !(flags & 0x80) && zram[kZ80Paused] == 0;
     if (!playing) {
         reset();
         return out;
     }
+    for (auto& w : wait_)
+        for (uint8_t& n : w)
+            if (n) --n;
+    // An event felt, unless the same was felt for that character a moment
+    // ago (cooldown).
+    auto feel = [&](Event e, Who who, bool own_only = false) {
+        uint8_t& w = wait_[int(e)][int(who)];
+        if (w) return;
+        w = uint8_t(cooldown(e));
+        out.push_back({e, who, 1, own_only});
+    };
     const int16_t rings = int16_t(rd16(wram, kRings));
     const uint32_t score = rd32(wram, kScore);
     const bool goal = wram[kGoal] == 0xFF;
@@ -150,10 +217,53 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram) {
     const int band = (flags & 0x05) == 0x05 ? tether_band(force) : 0;
 
     const bool same_scene = have_ && mode == mode_ && zone == zone_ && level == level_;
+    // The sounds asked for since the last frame seen, by where they came
+    // from (kSites). Not on the first frame of a scene or after a pause:
+    // nothing is asked for then that is felt, and the first frame only looks.
+    uint32_t bonus_score = 0;
+    bool dash_started = false, launched = false;
+    if (!same_scene) dash_ = 0;  // a new scene: whatever carried the two is gone
+    for (const SoundCall& c : calls) {
+        if (c.from == kBonusScoreItem) bonus_score += kBonusScore;
+        if (!have_) continue;
+        for (const Site& site : kSites) {
+            if (site.from != c.from || site.id != c.id) continue;
+            Who who = Who::Both;
+            if (site.who != SiteWho::Both) {
+                const uint16_t obj = site.who == SiteWho::A0 ? c.a0 : c.a6;
+                if (obj == now[0].object) who = Who::Player;
+                else if (obj == now[1].object) who = Who::Partner;
+            }
+            if (site.event == Event::Dash) dash_started = true;
+            else if (site.event == Event::Launch) launched = true;
+            else feel(site.event, who, site.event == Event::Throw || site.event == Event::Spindash);
+            break;
+        }
+    }
+    // The dash panel: held from its start to its launch.
+    if (launched) {
+        dash_ = 0;
+        feel(Event::Launch, Who::Both);
+    } else if (dash_started && !dash_) {
+        dash_ = 1;
+        out.push_back({Event::Dash, Who::Both, 1});
+    } else if (dash_) {
+        if (++dash_ > kDashLongest) dash_ = 0;
+        else if (dash_ % kDashRefresh == 1) out.push_back({Event::Dash, Who::Both, 1});
+    }
+    // What follows reads a level's RAM.
+    if (!level_mode) {
+        have_ = true;
+        mode_ = mode;
+        zone_ = zone;
+        level_ = level;
+        return out;
+    }
     if (same_scene) {
-        // Enemies: the score's rise, before the goal and its tally.
-        if (!goal && score > score_) {
-            const uint32_t gained = score - score_;
+        // Enemies: the score's rise, before the goal and its tally; the bonus
+        // stage's 500 points are not one.
+        if (!goal && score > score_ + bonus_score) {
+            const uint32_t gained = score - score_ - bonus_score;
             if (gained >= 100 && gained < 1000000) {
                 const int enemies = gained >= 10000 ? kBossEnemies : int(std::min<uint32_t>(gained / 100, kBossEnemies - 1));
                 out.push_back({Event::Enemy, Who::Both, enemies});
@@ -166,6 +276,11 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram) {
             hurt[i] = now[i].state == kStateHurt;
             if (hurt[i] && now[i].object == chars_[i].object && chars_[i].state != kStateHurt)
                 out.push_back({Event::Hurt, Who(i), 1});
+            // Sent away towards the screen, to come back: approach.
+            if (now[i].state == kStateAway && now[i].object == chars_[i].object && chars_[i].state != kStateAway) {
+                const uint16_t back = rd16(wram, now[i].object + kAwayReturn);
+                if (back != 0 && back != 0xFFFF) feel(Event::Approach, Who(i));
+            }
         }
         // Rings lost to a hit.
         if (rings < rings_ && (hurt[0] || hurt[1]))

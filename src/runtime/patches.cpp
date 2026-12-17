@@ -109,6 +109,11 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
         m->level_scene = scene_key(*m);
         return;
     case kSoundRequest: {
+        // Who asked for what, for the rumble detector (read-only: d0 and the
+        // return address under the routine's saved register).
+        if (m->log_sound_calls && m->sound_calls.size() < Machine::kMaxSoundCalls)
+            m->sound_calls.push_back({uint8_t(c->d[0]), m68k::rd32(c, c->a[7] + 4) & 0xFFFFFF,
+                                     uint16_t(c->a[0]), uint16_t(c->a[6])});
         // Issue #146: an invincibility monitor taken in a Chaos Form asks
         // for no music (runtime/chaos_forms.h). The id becomes kQuietSound,
         // which the routine puts in a free slot as a sound effect and

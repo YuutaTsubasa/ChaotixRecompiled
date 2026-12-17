@@ -401,11 +401,25 @@ OPTIONS > INPUT > RUMBLE (OFF by default; `Rumble = Off | Light | Strong` in
 - a light tug when the ring tether is pulled hard, stronger the further it
   stretches, and strongest when it gives way and yanks one of you back.
   Walking with your partner a little behind is not felt, and a ring held taut
-  is felt once, not all the time.
+  is felt once, not all the time;
+- a bounce on a spring, a knock for a monitor broken, a buzz for each spin
+  dash rev, a push when you throw your partner;
+- a long rumble as you jump into a giant ring and warp to the special stage
+  (or into the bonus stage's ring), and when your partner is sent flying
+  towards the screen;
+- a boss's explosions as a beat, not one long buzz, and the Combi Catcher's
+  capsule exploding (in the lobby, and in the opening when Espio is let out);
+- in the special stage the bumpers, the bombs and spiked balls, and COURSE
+  OUT; in the bonus stage its blocks, spikes and EXIT;
+- in the lobby the star bumper that spins the attraction screens, and the
+  dash panel: a steady rumble while it carries you two, then a jolt as it
+  throws you into the sky.
 
 STRONG is the same, stronger and a little longer. With two players each
-controller feels its own character's hits, and both feel enemies and the
-tether; in netplay only your own controller, for your own character. Nothing
+controller feels its own character's hits, rings, springs, monitors, throws
+and spin dashes, and both feel enemies, the tether, explosions and
+everything in the special and bonus stages and the lobby; in netplay only
+your own controller, for your own character. Nothing
 rumbles in the attract demo, while the game is paused, in the menus, during
 rewind, or when the window is in the background. On Android with no
 controller the phone itself vibrates; on iPhone and iPad only controllers
