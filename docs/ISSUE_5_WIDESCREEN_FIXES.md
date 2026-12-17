@@ -1,4 +1,4 @@
-# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction, capsule flash, GROW holograms)
+# Issue #5: widescreen fixes (special stage, lobby entrance, arena clock, title cards, final boss, ending, introduction, capsule flash, GROW holograms, TECHNO TOWER 5's boss)
 
 A list of widescreen problems was reported on issue #5 (2026-11-24). All of
 them were reproduced on 0.15.24 with `chaotix_headless --wide 53` (16:9).
@@ -13,14 +13,16 @@ flash as Espio breaks out of his capsule there was 4:3 (11), fixed. Reported
 on 0.16.4: a thin pole in the lobby entrance's left margin while walking (2,
 issue #179), fixed. Reported on 0.17.1 (Android, 1920x1080): with GROW on,
 ISOLATED ISLAND's holograms grew and moved about (12): not a widescreen
-problem but SMOOTH START's, at 4:3 too; fixed.
+problem but SMOOTH START's, at 4:3 too; fixed. Reported on 0.18.1: at
+TECHNO TOWER 5's boss the boss and the HUD's words went missing past the
+4:3 picture, in one player and in VS RACE (13); fixed.
 
 In every case the game runs exactly as before: the 4:3 picture, the 68K work
 RAM and the timing are unchanged, and the interpreter and the recompiled code
 agree frame for frame. Only what the margins show changes.
 
 Screenshots: left or top before (0.15.24 for 1, 5, 6, 8; 0.15.25 for 2,
-4 and 9; 0.16.0 for 10; 0.16.1 for 11; 0.17.1 for 12), right or bottom after.
+4 and 9; 0.16.0 for 10; 0.16.1 for 11; 0.17.1 for 12; 0.18.2 for 13), right or bottom after.
 
 ## 1. Special stage: rings, spheres and stars stop at the 4:3 picture
 
@@ -656,6 +658,68 @@ character, while the game's object is not at the character's drawn place
 (the RAM can be a picture ahead), could still start one glide; none was
 seen.
 
+## 13. TECHNO TOWER 5's boss: the boss and the HUD's words stop at the 4:3 picture
+
+![TECHNO TOWER 5's boss](images/issue-5-tt5-boss.png)
+
+(`--wide 53 --hud-edges`, frames 2450, 2684 and 3100 of the test below.
+Top 0.18.2, bottom after.)
+
+Reported with screenshots in one player and in VS RACE: in the boss's arena
+the HUD showed only its numbers, without SCORE, TIME and RINGS, and the boss
+went missing once it was past the 4:3 picture.
+
+**Cause.** The game can set the 32X's rectangle itself: a command on the
+68K's 32X command list (handled by the master SH-2 at `$06000B2E`) gives a
+rectangle, which becomes the polygons' as it is and the blitters' clip
+(SDRAM `$06003834`) with its sides made even and kept in [0, 320] and its
+bottom at most 224 (`$06001EC0`). TECHNO TOWER 5's arena sends the whole screen,
+(0, 319, 0, 239), every frame. `begin_frame` widens the clip at the start of
+each frame, and the command put the native one back in the middle of it, so
+everything drawn after it stopped at the 4:3 edges:
+
+- the boss, wherever it was past them (frames 2450 and 3100: wholly or
+  half gone);
+- the HUD's SCORE, TIME and RINGS with the HUD at the picture's edge
+  (`WidescreenHud`, issue #28). They start at x 32 - 53 = -21, left of the
+  native clip, and the clipping blitter did not draw them at all; the
+  numbers, drawn by the HUD's own digit code, stayed.
+
+The arena's other polygons, the sparks off the boss, have the rectangle the
+game gives them, (0, 319, 0, 207), the floor their bottom. The host draws a
+level polygon's margin part (item 5) only with the screen's own rectangle,
+so the sparks stopped at the 4:3 edges too (frame 2684).
+
+The trigger was found in the level's object layout (ROM `$2EF07A`: object
+`0x274`, X `0xA80`, Y `0x290`, code `$8A6BD0`); putting both
+characters there flies them to the arena.
+
+**Fix.** A master SH-2 hook just before the command's handler stores the
+clip (`patches::kSh2ClipRect`, `$06001F04`, recognised by its code) widens
+it as `begin_frame` does: the sides when they are the screen's, 0 and 320;
+the bottom when it is the screen's, 223 or 224, and there are rows below
+the screen. A bound the game narrowed stays: a letterbox keeps its top and
+bottom, as AMAZING ARENA's does with `begin_frame` (issue #147). It changes the registers
+the handler stores, in the interpreter and the recompiled code alike.
+`level_polygon_margins` now takes any rectangle with the screen's sides and
+draws the margin part between its own top and bottom (the rows below the
+screen only when its bottom reaches the screen's).
+
+Only in a widened level; at 4:3 nothing runs, and a 4:3 run of the arena
+hashes the same as 0.18.2 every 10 frames to frame 3700. The 4:3 picture
+inside a widened run is unchanged too (the 32X layer of 0.18.2 and after
+differ only in the margins over frames 1700-3700).
+
+**Reproducing it.**
+
+    chaotix_headless --rom <rom> --frames 3101 --wide 53 --hud-edges         --level-select --stage 300:3:5:0:2:7:0         --poke 1000:AED0:0A --poke 1000:AED1:60 --poke 1000:AED4:02 --poke 1000:AED5:60         --poke 1000:AF90:0A --poke 1000:AF91:50 --poke 1000:AF94:02 --poke 1000:AF95:60         --shot 2450,2684,3100
+
+**Verification.** `widescreen_techno_tower_boss_and_hud_past_the_4_3_edges`
+(the three frames above; 0.18.2 gives other hashes),
+`lockstep_widescreen_techno_tower_boss` (3700 frames, with rows below the
+screen and the HUD at the edge) and the unit test
+`widescreen_render.the_games_rectangle_command_keeps_the_widened_clip`.
+
 ## Also
 
 - `chaotix_headless --compare-ram` (with `--compare-native`): the 68K work
@@ -679,3 +743,5 @@ Item 11: 190/190 and 33/33 bit-identical, 0 warnings.
 Issue #179 (item 2): 204/204 and 33/33 bit-identical, 0 warnings.
 
 Item 12 (GROW holograms): 227/227 and 33/33 bit-identical, 0 warnings.
+
+Item 13 (TECHNO TOWER 5's boss): 266/266 and 33/33 bit-identical, 0 warnings.

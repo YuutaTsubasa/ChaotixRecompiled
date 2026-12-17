@@ -144,6 +144,67 @@ TEST(widescreen_render, a_letterbox_the_game_sets_keeps_its_bounds) {
     CHECK_EQ(read32(clip + 8), 0x9Cu << 8);
 }
 
+TEST(widescreen_render, the_games_rectangle_command_keeps_the_widened_clip) {
+    // Issue #5: TECHNO TOWER 5's boss arena sends the whole screen as its
+    // rectangle every frame (the 68K's command, $06000B2E), and the handler
+    // stores the native clip mid-frame. The hook before that store widens the
+    // screen's own bounds as begin_frame does; bounds the game narrowed stay.
+    auto m = level_machine();
+    for (uint32_t i = 0; i < 6; ++i) {
+        m->sdram[patches::kClipRectCodeSdram + 2 * i] = uint8_t(patches::kClipRectCode[i] >> 8);
+        m->sdram[patches::kClipRectCodeSdram + 2 * i + 1] = uint8_t(patches::kClipRectCode[i]);
+    }
+    const uint32_t literal = 0x06000000u + patches::kClipRectSdram + 8;
+    for (uint32_t i = 0; i < 4; ++i) m->sdram[patches::kClipRectLiteralSdram + i] = uint8_t(literal >> (24 - 8 * i));
+    patches::begin_frame(*m);
+    CHECK(m->clip_overridden);
+    sh2::State c{};
+    auto command = [&](uint32_t l, uint32_t r, uint32_t t, uint32_t b) {
+        c.r[1] = l; c.r[2] = r; c.r[3] = t; c.r[4] = b;
+        patches::sh2_hook(*m, c, patches::kSh2ClipRect);
+    };
+    // The whole screen, as the arena sends it (bottom clamped to 224).
+    command(0, 320, 0, 224u << 8);
+    CHECK_EQ(int32_t(c.r[1]), -56);
+    CHECK_EQ(int32_t(c.r[2]), 376);
+    CHECK_EQ(c.r[3], 0u);
+    CHECK_EQ(c.r[4], 239u << 8);
+    command(0, 320, 0, 223u << 8);
+    CHECK_EQ(c.r[4], 239u << 8);
+    // AMAZING ARENA's letterbox: the sides widen, the top and bottom stay.
+    command(0, 320, 0x48u << 8, 0x97u << 8);
+    CHECK_EQ(int32_t(c.r[1]), -56);
+    CHECK_EQ(int32_t(c.r[2]), 376);
+    CHECK_EQ(c.r[3], 0x48u << 8);
+    CHECK_EQ(c.r[4], 0x97u << 8);
+    // Sides the game narrows stay.
+    command(32, 288, 0, 224u << 8);
+    CHECK_EQ(c.r[1], 32u);
+    CHECK_EQ(c.r[2], 288u);
+    CHECK_EQ(c.r[4], 239u << 8);
+    // No rows below the screen: the game's bottom stays.
+    m->wide_extra_bottom = 0;
+    patches::begin_frame(*m);
+    command(0, 320, 0, 224u << 8);
+    CHECK_EQ(int32_t(c.r[1]), -56);
+    CHECK_EQ(c.r[4], 224u << 8);
+    // Other code at that address, the slave, or no widened level: untouched.
+    m->sdram[patches::kClipRectCodeSdram] = 0;
+    command(0, 320, 0, 224u << 8);
+    CHECK_EQ(c.r[1], 0u);
+    m->sdram[patches::kClipRectCodeSdram] = uint8_t(patches::kClipRectCode[0] >> 8);
+    c.id = 1;
+    command(0, 320, 0, 224u << 8);
+    CHECK_EQ(c.r[1], 0u);
+    c.id = 0;
+    m->level_seen_frame = ~0ull;
+    patches::begin_frame(*m);
+    CHECK(!m->clip_overridden);
+    command(0, 320, 0, 224u << 8);
+    CHECK_EQ(c.r[1], 0u);
+    CHECK_EQ(c.r[2], 320u);
+}
+
 TEST(widescreen_render, extra_rows_display_shadow_sprites_including_centre) {
     auto m = level_machine();
     std::memset(m->fb_margin, 0, sizeof m->fb_margin);

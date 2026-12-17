@@ -188,6 +188,13 @@ constexpr bool is_m68k_hook(uint32_t pc) {
 enum : uint32_t {
     kSh2RecolourCopy = 0x06000810,  // r1 graphic, r2 scratch buffer, r3 colour offset
     kSh2Blit = 0x06001380,          // r1 X, r2 Y, r3 flags, r4 graphic
+    // The 68K's rectangle command (issue #5, see kClipRectCode below)
+    // about to store the blitters' clip: r1 left, r2 right, r3 top and
+    // r4 bottom (24.8). Not record-only: in a widened level it widens the
+    // screen's own bounds in r1, r2 and r4 (sh2_hook), the same way in the
+    // interpreter and the generated code, so lockstep holds. Mid-routine,
+    // after the handler's clamps.
+    kSh2ClipRect = 0x06001F04,
     kSh2BlitScaled = 0x06001F18,    // also r5 SX, r6 SY (8.8)
     kSh2BlitWarped = 0x060023EC,    // r1-r4, and r5 -> 16 bytes of stretch parameters
     // The polygon rasterizer (issue #5, see kSh2PolygonCode below): r1 -> a
@@ -196,7 +203,7 @@ enum : uint32_t {
     kSh2Polygon = 0x06004858,
 };
 // Sorted, like kM68kHooks.
-inline constexpr uint32_t kSh2Hooks[] = {kSh2RecolourCopy, kSh2Blit, kSh2BlitScaled, kSh2BlitWarped, kSh2Polygon};
+inline constexpr uint32_t kSh2Hooks[] = {kSh2RecolourCopy, kSh2Blit, kSh2ClipRect, kSh2BlitScaled, kSh2BlitWarped, kSh2Polygon};
 constexpr uint32_t kSh2HookCount = uint32_t(sizeof kSh2Hooks / sizeof kSh2Hooks[0]);
 
 constexpr bool sh2_hooks_sorted() {
@@ -231,6 +238,22 @@ constexpr uint32_t kClipRectSdram = 0x3834;
 constexpr uint32_t kFbLineBase = 0x200;
 constexpr uint32_t kFbLineStride = 0x200;
 constexpr uint32_t kClipRectRom = 0x77800 + kClipRectSdram;
+// The game can set that rectangle itself, mid-frame: a command on the 68K's
+// 32X command list (the master SH-2's handler at $06000B2E) gives a
+// rectangle, which becomes the polygons' (kSpecialRectSdram) as it is and
+// the blitters' clip with its sides made even and clamped to [0, 320] and
+// its bottom to 224 ($06001EC0). TECHNO TOWER 5's boss arena sends the
+// whole screen, (0, 319, 0, 239), every frame (issue #5). That put the native
+// clip back after begin_frame had widened it, so everything drawn after it
+// in the frame stopped at the 4:3 edges: the boss past them, and the HUD's
+// SCORE, TIME and RINGS at the picture's edge (WidescreenHud), which start
+// left of x = 0. A hook just before the handler stores the clip
+// (kSh2ClipRect) widens it as begin_frame does: the sides when they are
+// the screen's, the bottom when it is the screen's and there are rows
+// below it; bounds the game narrowed stay.
+constexpr uint32_t kClipRectCodeSdram = 0x1F04;
+constexpr uint16_t kClipRectCode[6] = {0xD002, 0x2042, 0x2036, 0x2025, 0x000B, 0x2015};
+constexpr uint32_t kClipRectLiteralSdram = 0x1F10;
 
 // Widest margin (px per side) the patches support: leaves the plane ring
 // (below) 16 px of slack on each side, one 16 px column step.
