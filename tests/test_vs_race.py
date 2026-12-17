@@ -14,8 +14,14 @@ the goal (chaotix_headless --vs-race, frontend/vs_race_headless.cpp):
  - online over the in-process network with latency, jitter and loss: the
    other player's start arrives, the ghost played from what the link carried
    is the other game, frame for frame, and the player who paused loses;
- - a player who leaves loses at once; one who goes silent is lost after the
-   timeout, and the other wins;
+ - a player who leaves loses at once, and the winner goes on to the goal so
+   the result has their time (issue #203: it was blank); one who goes silent
+   is lost after the timeout, and the other wins;
+ - a bonus ring (issue #203: it lost the race): player 1 is put into the
+   bonus stage near the end of the run and comes back to the level; the race
+   goes on, on one screen and online, the time is the level's own clock as
+   the HUD shows it, nothing is drawn for or over a player in the bonus
+   stage, and the ghost is the other game frame for frame through it;
  - over real UDP: two processes on this machine race to a result.
 
 usage: test_vs_race.py <chaotix_headless> <rom> <recordings dir>
@@ -111,6 +117,39 @@ def main():
         code, out = run(headless, rom, both + ["--vs-loopback", "40:10:2", "--vs-leave", "2:1000"])
         check(re.search(r"^vs: result: PLAYER 1 WINS - PLAYER 2 LEFT$", out, re.M) is not None,
               "a player who leaves loses", out)
+        check(re.search(r"^vs: player 1 \(.*\): goal at frame 2522, 0'34\"66$", out, re.M) is not None,
+              "the winner whose rival left goes on to the goal, and the result has their time", out)
+
+        # A bonus ring (object 0x30, as bonus_stage_from_a_level puts one, with
+        # 50 rings) put on player 1 at race frame 2400, where the run passes
+        # (FFAD50 is its X, 0x0C67 then). It comes back to the level at 4206
+        # and runs right to the goal; player 2 pauses for 2000 frames, so it
+        # comes by where player 1 is when it is back.
+        poke = []
+        for addr, value in (("8046", "00"), ("8047", "30"), ("8068", "00"), ("8048", "0C"), ("8049", "6F"),
+                            ("804C", "02"), ("804D", "11"), ("E008", "00"), ("E009", "32")):
+            poke += ["--vs-poke", "1:2400:%s:%s" % (addr, value)]
+        bonus = both + poke + ["--vs-press", "1:4330:right:3000", "--vs-pause", "2:800:2000", "--frames", "9000"]
+        for mode, extra in (("on one screen", []), ("online", ["--vs-loopback", "60:20:5"])):
+            code, out = run(headless, rom, bonus + extra)
+            check(re.search(r"^vs: player 1: into the bonus stage at race frame 2400$", out, re.M) is not None and
+                  re.search(r"^vs: player 1: back in the level from the bonus stage at race frame 4206$", out,
+                            re.M) is not None,
+                  "%s: player 1 goes into the bonus stage and comes back" % mode, out)
+            check(re.search(r"^vs: result: PLAYER 2 WINS$", out, re.M) is not None,
+                  "%s: the bonus stage is not leaving the race (player 2 wins at the goal)" % mode, out)
+            goals = re.findall(r"^vs: player (\d) \(.*\): goal at frame (\d+), (\S+)$", out, re.M)
+            check(goals == [("1", "4527", "0'48\"63"), ("2", "4516", "0'34\"60")],
+                  "%s: both reach the goal; player 1's time is the HUD's, the bonus stage counted" % mode, out)
+            trip = re.search(r"^vs: player 1: 1 trip\(s\) into the bonus stage, 1 back; drawn for the other while "
+                             r"there on (\d+) frames, the other drawn over it there on (\d+); the other drew it on "
+                             r"(\d+) frames after$", out, re.M)
+            check(trip is not None and trip.group(1) == "0" and trip.group(2) == "0" and int(trip.group(3)) > 50,
+                  "%s: nothing is drawn for or over the bonus stage; player 1 is drawn again once back" % mode, out)
+            if extra:
+                checked = re.findall(r"(\d+) frames checked against the other's game, (\d+) different", out)
+                check(len(checked) == 2 and all(int(c[0]) > 4000 and c[1] == "0" for c in checked),
+                      "online, the ghost is the other game frame for frame through the bonus stage", out)
 
         code, out = run(headless, rom, both + ["--vs-loopback", "40:10:2", "--vs-cut", "1:1000"])
         check(re.search(r"^vs: result: PLAYER 2 WINS - PLAYER 1 LEFT$", out, re.M) is not None and

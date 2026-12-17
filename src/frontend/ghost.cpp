@@ -527,6 +527,10 @@ bool Player::start_live(const Rom& rom, Ghost g, bool threaded, std::string* why
     if (!start(rom, std::move(g), threaded, why)) return false;
     std::lock_guard<std::mutex> lock(mu_);
     live_ = true;
+    // The other player's bonus ring takes their game, and so this one, into
+    // the bonus stage and back: the run goes on (time_attack::Run::
+    // through_bonus), and nothing is drawn while it is there.
+    run_.through_bonus = true;
     return true;
 }
 
@@ -674,6 +678,8 @@ void Player::run_one() {
         if (fed_lock.owns_lock()) fed_lock.unlock();
         m_->input.pad[0] = uint16_t(pads);
         m_->input.pad[1] = uint16_t(pads >> 16);
+        for (const Ghost::Poke& k : ghost_.pokes)
+            if (k.frame == i + 1) m_->wram[k.addr] = k.value;
         m_->run_frame();
         m_->audio_out.clear();
         m_->music_events.clear();
@@ -697,8 +703,9 @@ void Player::run_one() {
         held_ = Frame{};
         // Only while the clock runs: the title card before it draws the
         // characters' portraits from their banks, and the results screen
-        // after the goal draws their icons.
-        if (!st.ended && run_.have_start && !run_.finished) {
+        // after the goal draws their icons. Not in the bonus stage (live),
+        // which is not the level the picture shows.
+        if (!st.ended && run_.have_start && !run_.finished && !run_.away) {
             capture(*m_, held_);
             held_.cam_x = patches::camera_x(*m_);
             held_.cam_y = patches::camera_y(*m_);

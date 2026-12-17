@@ -26,6 +26,8 @@ void set_low_word(uint32_t& r, uint32_t v) { r = (r & 0xFFFF0000u) | (v & 0xFFFF
 
 constexpr uint16_t kModeLevel = 0x18;
 constexpr unsigned kAttractions = 5;  // BOTANIC BASE .. MARINA MADNESS
+constexpr uint16_t kBotanicBase = 0;    // zone
+constexpr uint16_t kBossLevel = 5;      // level (FFDFF4) of an attraction's boss
 
 // Object fields (docs/CHARACTERS.md section 3).
 constexpr uint32_t kObjPriority = 0x04;  // byte: draw priority
@@ -151,17 +153,20 @@ void on_both_object(Machine& m, m68k::State* c, uint32_t pc) {
     }
 }
 
-void on_tour_site(Machine& m, m68k::State* c, uint32_t pc) {
-    if (Partner(m.tether_partner) != Partner::Tour || !in_scope(m) || !cpu_partner(m)) return;
+void on_arena_site(Machine& m, m68k::State* c, uint32_t pc) {
+    if (!solo(m) || !in_scope(m) || !cpu_partner(m)) return;
     const uint32_t partner = rd16(m, kPartnerObj);
     if (!partner) return;
-    for (const BothObject& b : kTourBothObjects) {
+    // SOLO and ZONE TOUR's SOLO (issue #206; the tour's alone before it,
+    // issue #160).
+    for (const BothObject& b : kArenaBothObjects) {
         if (b.pc != pc) continue;
         if (m.wram[partner + kObjState] != kStateAway) return;
         uint8_t& count = m.wram[(c->a[6] + b.counter) & 0xFFFF];
         if (count == 1) count = 2;  // the player is on it: as if both were
         return;
     }
+    if (Partner(m.tether_partner) != Partner::Tour) return;
     // The claw waits from the start of the level; it only matters once the
     // player has walked into the boss's arena and it has shut (kArenaFlags
     // bit 2, set by the arena's trigger, $8A6CB8).
@@ -225,6 +230,14 @@ void on_chars_update(Machine& m) {
     // Only once it is in play: tangible (the level's opening drop and the
     // game's own flights set +5 bit 5) and in a state of its own.
     if (can_send_away(state) && !(m.wram[partner + kObjFlags] & 0x20)) send_away(m, partner, player);
+}
+
+bool waiting_for_partner(const Machine& m) {
+    if (Partner(m.tether_partner) != Partner::Solo || !in_scope(m) || !cpu_partner(m)) return false;
+    if (rd16(m, patches::kSceneZone) != kBotanicBase || rd16(m, patches::kSceneLevel) != kBossLevel) return false;
+    if (!(m.wram[kArenaFlags] & 0x04) || (m.wram[kArenaFlags + 1] & 0x10)) return false;
+    const uint32_t partner = rd16(m, kPartnerObj);
+    return partner && m.wram[partner + kObjState] == kStateAway;
 }
 
 void on_scene_change(Machine& m) {

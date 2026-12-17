@@ -9,7 +9,9 @@
 #include "runtime/system.h"
 #include "test_framework.h"
 
+#include <algorithm>
 #include <memory>
+#include <string>
 
 using namespace chaotix;
 
@@ -192,6 +194,104 @@ TEST(time_attack, the_tally_after_the_goal_is_not_the_players_time) {
     put_scene(m, stage_select::kLobbyPlace, 0);
     CHECK(run.update(m));
     CHECK_EQ(run.time, 500 + stage_select::kGoalSettle);
+}
+
+// The level engine's routine (FFC032): a level being played, or the bonus
+// stage from the moment its ring is touched until the player is back.
+void put_routine(Machine& m, uint32_t routine) { wr32(m, time_attack::kSceneRoutine, routine); }
+constexpr uint32_t kLevelRoutine = 0x884D58;
+// The HUD's clock (FFE010): minutes, seconds, frames.
+void put_hud(Machine& m, unsigned frames) {
+    wr16(m, time_attack::kHudClock, (frames / 3600) << 12 | (frames / 60 % 60) << 6 | frames % 60);
+}
+
+// A run through a level that the player leaves for the bonus stage (issue
+// #203) at counter 1600, HUD 596: the routine turns to the bonus stage's, the
+// stage loads as WORLD ENTRANCE 3 for a moment and then reads the level's
+// zone again, and the counter runs on (900 frames) while the HUD counts 400
+// (the stage runs at half rate, and its way in and out stands still). Back in
+// the level, FFE052 starts again from zero.
+void through_a_bonus_stage(Machine& m, time_attack::Run& run, bool& ended) {
+    stage_select::Request r = run.request;
+    m.stage_pending = false;
+    put_routine(m, kLevelRoutine);
+    put_scene(m, r.place, r.level);
+    put_clock(m, 1000, 1000, 0);
+    run.update(m);
+    settle_start(m, run, 1001, 1000, 0);
+    put_clock(m, 1600, 1000, 0);
+    put_hud(m, 596);
+    ended = run.update(m);
+    put_routine(m, time_attack::kBonusRoutine);
+    for (int i = 1; i <= 900 && !ended; ++i) {
+        put_clock(m, uint32_t(1600 + i), 1000, 0);
+        wr16(m, stage_select::kSinceStart, unsigned(i % 30));
+        put_hud(m, 596 + std::min(400u, unsigned(std::max(0, i - 50)) * 400 / 800));
+        put_scene(m, i >= 30 && i < 60 ? stage_select::kLobbyPlace : r.place, i >= 30 && i < 60 ? 3 : r.level);
+        ended = run.update(m);
+    }
+}
+
+TEST(time_attack, a_time_attack_run_still_ends_in_the_bonus_stage) {
+    // TIME ATTACK is as it was: the bonus stage's load ends the run.
+    auto mp = std::make_unique<Machine>();
+    Machine& m = *mp;
+    stage_select::Request r;
+    time_attack::Run run;
+    run.begin(r);
+    bool ended = false;
+    through_a_bonus_stage(m, run, ended);
+    CHECK(ended);
+    CHECK(!run.running);
+    CHECK(!run.finished);
+}
+
+TEST(time_attack, a_race_goes_on_through_the_bonus_stage_on_the_levels_own_clock) {
+    auto mp = std::make_unique<Machine>();
+    Machine& m = *mp;
+    stage_select::Request r;
+    time_attack::Run run;
+    run.begin(r, /*through_bonus=*/true);
+    bool ended = false;
+    through_a_bonus_stage(m, run, ended);
+    CHECK(!ended);
+    CHECK(run.running);
+    CHECK(run.away);          // still in the bonus stage
+    CHECK(run.been_away);
+    // Back in the level (the HUD stood still on the way back).
+    put_routine(m, kLevelRoutine);
+    put_scene(m, r.place, r.level);
+    for (int i = 1; i <= 300; ++i) {
+        put_clock(m, uint32_t(2500 + i), 1000, 0);
+        wr16(m, stage_select::kSinceStart, unsigned(i));   // from zero again: not the level's start
+        put_hud(m, 996 + unsigned(i));
+        CHECK(!run.update(m));
+    }
+    CHECK(!run.away);
+    CHECK_EQ(run.start_at, 1000u);
+    // The goal: the HUD stops there; the time is what it shows, 0'21"60
+    // (1296 frames), not the counter's 1800 (the bonus stage counted in full).
+    m.wram[stage_select::kReachedGoal] = 0xFF;
+    for (int i = 1; i <= stage_select::kGoalSettle + 10; ++i) {
+        put_clock(m, uint32_t(2800 + i), 1000, 0);
+        CHECK(!run.update(m));
+    }
+    CHECK(run.finished);
+    CHECK_STR(stage_select::format_time(run.time), std::string("0'21\"60"));
+    CHECK_EQ(run.time, 1296 + stage_select::kHudLag);
+    // The level over: the run ends as ever.
+    put_routine(m, kLevelRoutine);
+    put_scene(m, stage_select::kLobbyPlace, 0);
+    CHECK(run.update(m));
+}
+
+TEST(time_attack, the_huds_clock_is_minutes_seconds_and_frames) {
+    // 0'34"66 on the results screen of tests/recordings/finished_run.txt is
+    // FFE010 = $08A8: 34 seconds and 40 frames.
+    CHECK_EQ(time_attack::hud_frames(0x08A8), 34 * 60 + 40);
+    CHECK_STR(stage_select::format_time(time_attack::hud_frames(0x08A8) + stage_select::kHudLag),
+              std::string("0'34\"66"));
+    CHECK_EQ(time_attack::hud_frames(0x2000 | 59 << 6 | 59), 2 * 3600 + 59 * 60 + 59);
 }
 
 TEST(time_attack, a_goal_flag_left_set_by_whatever_came_before_is_ignored) {

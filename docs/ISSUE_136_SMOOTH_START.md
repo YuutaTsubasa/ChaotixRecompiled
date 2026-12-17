@@ -229,3 +229,79 @@ near the screen still scaled, and, where the game's object was at the
 character's place the picture before, that the object went with it. See
 [ISSUE_5_WIDESCREEN_FIXES.md](ISSUE_5_WIDESCREEN_FIXES.md), item 12.
 
+
+## The ball's sideways jump in widescreen (0.18.0)
+
+Reported on 0.18.0: in ISOLATED ISLAND the ball Knuckles falls in "makes
+sudden sideways jumps before returning to its original position", and
+"once it lands on the ground, its position suddenly snaps again". The
+videos are widened (about 61 px a side).
+
+![ISOLATED ISLAND from DATA LOAD, widened 61 px, frames 2442 to 2452, every second frame; the dotted line is X 160 of the 4:3 picture: 0.18.0 (top) and now (bottom)](images/issue-136-ball-jumps.png)
+
+### The sideways jump
+
+It is not SMOOTH START: it comes with SMOOTH START off, and only widened.
+It comes as a new game starts from DATA LOAD (title, DATA LOAD, an empty
+slot), not from ZONE TOUR, which loads the level a frame apart; the tests
+before only used ZONE TOUR.
+
+Measured with `--peek-every` (the camera at `$FFDFE8`, the player's object
+at `$FFAD88`: +8 its X, +$14 its screen X):
+
+- While the ball falls the camera is at X 0, the level's left edge. The ball
+  is fixed on the screen: its object's X is 160 and its screen X 160.
+- As the level loads (frame 2443) the camera clamp runs for the first time.
+  Widened, it keeps the camera E px inside the level's edges
+  (`kCamClampMin`, patches.h), so the camera goes from 0 to 61 in one frame.
+  The 32X never moves it there (its clamp's bound is 0).
+- The object follows the camera a frame later (frame 2444: X 160 + 61 =
+  221), but works its screen X out only every fourth frame. On frame 2444 it
+  did so before following: 160 - 61 = 99.
+- The next picture drew the ball at X 99, 61 px to the left, for four
+  frames, until the screen X was worked out again (frame 2448: 160).
+
+Whether the fourth frame falls there depends on the frame the level loads
+on, hence "occasionally".
+
+### The repair
+
+The jump is ours: the 32X's camera never makes it. The level puts its camera
+(and the camera's target, `$FFDFE8` and `$FFDFEC`) at its start X as it
+loads (ROM `0x8893BE`); here X 0. Widened, the clamp then holds it E px
+inside the level's edges, but it first runs when the level engine starts,
+about 120 frames later as a new game starts from DATA LOAD. The camera is now put
+inside those bounds where the level puts it (`kCamStart`, a hook at ROM
+`0x8893C8` in `runtime/patches.cpp`): the start X is clamped to the
+widened bounds the way `kCamClampMin`/`kCamClampMax` clamp it, so the clamp
+finds the camera where it holds it already and nothing jumps. The ball's
+object is fixed on the screen while it falls, so it stays at screen X 160
+throughout.
+
+- Only widened, and only where the clamp is (not WORLD ENTRANCE, the special
+  stages or anything else `wide_zone` leaves alone). At 4:3 the hook does
+  nothing and the machine is 0.18.0's, bit for bit.
+- As a new game starts from DATA LOAD, every picture is 0.18.0's except
+  frames 2446 to 2449 (`--hash-every 1`): the ball stays at X 160 + 61.
+- From ZONE TOUR, every stop (0 to 16), widened 61 px, puts the camera at
+  its place in the first frame of the level and moves it no more than 16 px
+  a frame for 900 frames after; where 4:3 starts at X 0 (or 48), widened
+  starts at 61.
+- The same jump came under the level's title card wherever a level starts
+  at its left edge: in MARINA MADNESS 1 widened 64 px the camera went from
+  0 to 64 at frame 544, as the card came in, and the card's pieces were
+  laid out 64 px to the left of where 4:3 has them. It is now laid out as
+  at 4:3 (`widescreen_title_card_leaves_the_margin_64`, new golden).
+- `--lockstep` from boot to frame 2700 (SMOOTH START on) is bit-identical.
+
+Tests: `widescreen_isolated_island_camera_starts_inside` (camera X 61 at
+frame 2442; 0.18.0: 0), `widescreen_isolated_island_ball_stays_put` (and
+`_smooth_start`; 0.18.0's frame 2446 is `865aa6b7d1bf0411`),
+`lockstep_widescreen_isolated_island_from_data_load`.
+
+### The snap after landing
+
+That one is the game's own. About half a second after Knuckles lands
+(frame 578 from ZONE TOUR), the 32X moves the camera 16 px right and down a
+little in one frame, and the level jumps under him; at 4:3 too (camera X 0
+to 16; widened 61 to 77). The port shows it as the 32X does.

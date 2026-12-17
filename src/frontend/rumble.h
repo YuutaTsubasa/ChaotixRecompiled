@@ -51,6 +51,13 @@
 // selector bumper and its dash panel (held while it carries the two, then
 // the launch). docs/RUMBLE.md says how each was found.
 //
+// TECHNO TOWER's driller (issue #194's third list): the drill car the two
+// ride through a wall in its level 5 (object 0x128, $8994CC). Held while it
+// drills the wall (its state, object word +$2A, is 0x10; read from the
+// object list at FFE02C, not from a sound: it asks for none while it
+// drills), and when it blows up afterwards (state 0x14) its first
+// explosion is one strong pulse, the rest a beat (Explosion).
+//
 // Nothing happens unless a level (or the INTRODUCTION) is being played: not in
 // the attract demo (mode 0x38, or FFFCEA bit 7, the demo's scripted buttons),
 // the title, the game's own menus, the selection screens, nor while the game
@@ -84,11 +91,13 @@ enum class Event : uint8_t {
     // Issue #194's second list (kSites, and Approach from the state).
     Spring, Monitor, Warp, Throw, Spindash, Approach, Explosion, Capsule,
     Bumper, Mine, Leave, Dash, Launch,
+    // TECHNO TOWER's driller: drilling a wall (held), and blowing up.
+    Drill, DrillBlast,
 };
-inline constexpr int kEventCount = int(Event::Launch) + 1;
+inline constexpr int kEventCount = int(Event::DrillBlast) + 1;
 // "enemy", "hurt", "rings", "tether", "spring", "monitor", "warp", "throw",
 // "spindash", "approach", "explosion", "capsule", "bumper", "mine", "leave",
-// "dash", "launch"
+// "dash", "launch", "drill", "drillblast"
 const char* event_name(Event e);
 
 // Whose character it happened to: the player's (player 1's) or the partner's
@@ -257,6 +266,25 @@ int cooldown(Event e);
 // kDashLongest frames whatever happens.
 inline constexpr int kDashRefresh = 4;
 inline constexpr int kDashLongest = 300;
+// TECHNO TOWER's driller (object 0x128, $8994CC), found in the list of the
+// level's objects that starts at FFE02C (next at +0, id at +6, both words;
+// $891D2A runs them). Its state, word +$2A: 0 waiting, 4 and 8 the two
+// climbing on, 0xC driving, 0x10 drilling the wall (from its sound 0x4F,
+// returning to $899724, until the wall's last block is gone, some 510
+// frames), 0x14 breaking down (sound 0x6A every frame; an explosion beside
+// it every 30 frames, 0x3B from the explosion object, $8BCBDA) for 180
+// frames, then 0x18 a wreck. While it drills a Drill is felt every
+// kDrillRefresh frames, each long enough to reach the next; it stops when
+// the state changes, a new scene, a pause, or after kDrillLongest frames
+// whatever happens.
+inline constexpr uint32_t kObjectList = 0xE02C;
+inline constexpr uint16_t kDrillObject = 0x0128;
+inline constexpr uint32_t kDrillState = 0x2A;
+inline constexpr uint16_t kDrillDrilling = 0x10, kDrillBreaking = 0x14;
+inline constexpr uint32_t kExplosionSite = 0x8BCBDA;
+inline constexpr uint8_t kDrillExplosion = 0x3B;
+inline constexpr int kDrillRefresh = 4;
+inline constexpr int kDrillLongest = 900;
 
 class Detector {
 public:
@@ -290,6 +318,9 @@ private:
     // again (cooldown).
     uint8_t wait_[kEventCount][3] = {};
     int dash_ = 0;  // frames the dash panel has carried the two; 0 not carrying
+    int drill_ = 0;  // frames the driller has drilled; 0 not drilling
+    int drill_was_ = -1;  // its state on the last frame seen; -1 none
+    bool drill_blasted_ = false;  // its first explosion felt (while it breaks down)
 };
 
 } // namespace rumble

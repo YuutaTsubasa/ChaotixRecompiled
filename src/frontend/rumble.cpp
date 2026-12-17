@@ -70,6 +70,8 @@ const char* event_name(Event e) {
     case Event::Leave: return "leave";
     case Event::Dash: return "dash";
     case Event::Launch: return "launch";
+    case Event::Drill: return "drill";
+    case Event::DrillBlast: return "drillblast";
     }
     return "?";
 }
@@ -79,8 +81,8 @@ int cooldown(Event e) {
     case Event::Spring: case Event::Bumper: case Event::Mine: case Event::Capsule: return 8;
     case Event::Monitor: case Event::Spindash: return 4;
     case Event::Explosion: return 12;
-    case Event::Warp: case Event::Leave: case Event::Approach: case Event::Launch: return 30;
-    default: return 0;  // the first four have rules of their own; Dash is held
+    case Event::Warp: case Event::Leave: case Event::Approach: case Event::Launch: case Event::DrillBlast: return 30;
+    default: return 0;  // the first four have rules of their own; Dash and Drill are held
     }
 }
 
@@ -126,6 +128,12 @@ Pulse pulse(const Hit& h, Level level) {
     // most) to the next, so the rumble does not break up.
     case Event::Dash: p = {0x1800, 0x0C00, 150}; break;
     case Event::Launch: p = {0x6000, 0x5000, 300}; break;
+    // The driller: a steady grind while it drills, held as the dash panel
+    // is (each pulse outlasts the kDrillRefresh frames to the next, and
+    // ends soon after the drilling does); its blowing up a heavy knock, as
+    // a boss beaten.
+    case Event::Drill: p = {0x2400, 0x3400, 150}; break;
+    case Event::DrillBlast: p = {0x9000, 0xA000, 400}; break;
     }
     p.low = scale(p.low, level);
     p.high = scale(p.high, level);
@@ -167,6 +175,9 @@ void Detector::reset() {
     tether_felt_ = tether_fired_ = tether_cooldown_ = 0;
     std::memset(wait_, 0, sizeof wait_);
     dash_ = 0;
+    drill_ = 0;
+    drill_was_ = -1;
+    drill_blasted_ = false;
 }
 
 std::vector<Hit> Detector::update(const Machine& m) {
@@ -175,6 +186,23 @@ std::vector<Hit> Detector::update(const Machine& m) {
     for (const Machine::SoundCall& c : m.sound_calls) calls.push_back({c.id, c.from, c.a0, c.a6});
     return update(m.wram, m.zram, calls);
 }
+
+namespace {
+
+// TECHNO TOWER's driller's state (kDrillState), or -1 when there is none
+// among the level's objects (the list at kObjectList).
+int drill_state(const uint8_t* wram) {
+    uint16_t obj = rd16(wram, kObjectList);
+    // Objects are in the upper half of work RAM; the list is never this
+    // long, so a broken one cannot hold the detector up.
+    for (int n = 0; n < 256 && obj >= 0x8000; ++n) {
+        if (rd16(wram, obj + 6u) == kDrillObject) return rd16(wram, obj + kDrillState);
+        obj = rd16(wram, obj);
+    }
+    return -1;
+}
+
+} // namespace
 
 std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, const std::vector<SoundCall>& calls) {
     std::vector<Hit> out;
@@ -222,10 +250,24 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
     // nothing is asked for then that is felt, and the first frame only looks.
     uint32_t bonus_score = 0;
     bool dash_started = false, launched = false;
-    if (!same_scene) dash_ = 0;  // a new scene: whatever carried the two is gone
+    if (!same_scene) {
+        // A new scene: whatever carried the two is gone.
+        dash_ = drill_ = 0;
+        drill_blasted_ = false;
+    }
+    // TECHNO TOWER's driller: drilling a wall, or breaking down after it.
+    const int drill = level_mode ? drill_state(wram) : -1;
+    // Its last explosion comes on the frame it turns into a wreck (0x18).
+    const bool breaking = drill == kDrillBreaking || (same_scene && drill_was_ == kDrillBreaking);
+    if (!breaking) drill_blasted_ = false;
+    bool drill_exploded = false;
     for (const SoundCall& c : calls) {
         if (c.from == kBonusScoreItem) bonus_score += kBonusScore;
         if (!have_) continue;
+        if (breaking && c.from == kExplosionSite && c.id == kDrillExplosion) {
+            drill_exploded = true;
+            continue;
+        }
         for (const Site& site : kSites) {
             if (site.from != c.from || site.id != c.id) continue;
             Who who = Who::Both;
@@ -251,6 +293,24 @@ std::vector<Hit> Detector::update(const uint8_t* wram, const uint8_t* zram, cons
         if (++dash_ > kDashLongest) dash_ = 0;
         else if (dash_ % kDashRefresh == 1) out.push_back({Event::Dash, Who::Both, 1});
     }
+    // The driller blowing up (both ride it): its first explosion a heavy
+    // knock, the rest a beat; two at once are one.
+    if (drill_exploded) {
+        if (drill_blasted_) {
+            feel(Event::Explosion, Who::Both);
+        } else {
+            drill_blasted_ = true;
+            feel(Event::DrillBlast, Who::Both);
+        }
+    }
+    // The driller: held while it drills. Not on the first frame of a scene;
+    // and after kDrillLongest frames no more until it has stopped drilling.
+    if (drill == kDrillDrilling && same_scene) {
+        if (drill_ <= kDrillLongest && ++drill_ % kDrillRefresh == 1) out.push_back({Event::Drill, Who::Both, 1});
+    } else {
+        drill_ = 0;
+    }
+    drill_was_ = drill;
     // What follows reads a level's RAM.
     if (!level_mode) {
         have_ = true;

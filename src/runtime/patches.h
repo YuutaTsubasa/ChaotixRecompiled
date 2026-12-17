@@ -81,6 +81,13 @@ enum : uint32_t {
     // Camera Y ($FFDFEA) is clamped to [plane.$E, plane.$C]; only the bottom
     // bound needs pulling in, because the extra rows are below the screen.
     kCamClampBottom = 0x889AC0,  // after d1 = bottom bound
+    // The level's camera put at its start (ROM 0x93BE, as a level loads):
+    // camera X and its target ($FFDFE8, $FFDFEC) = plane.x. Widened, the
+    // hook puts it inside the pulled-in bounds there already (issue #136):
+    // the clamp above first runs only when the level engine starts, which
+    // as ISOLATED ISLAND starts is many frames later, and the camera jumped
+    // from 0 to E then, under the ball Knuckles falls in.
+    kCamStart = 0x8893C8,        // after d0 = plane.x
     // Every sound request ($8F6E76, sound in d0) once it holds the Z80 bus,
     // before the id is queued for the Z80 driver at $A01C0A. Ids below $2A
     // are music; $8F6E72 is the same with the id kept at $FFFCFC as the
@@ -145,13 +152,14 @@ constexpr uint32_t kSceneLevel = 0xDFF4;
 
 // Sorted: the interpreter binary-searches this list.
 inline constexpr uint32_t kM68kHooks[] = {
-    kObjectScreenXY, kRingCullLo, kRingCullHi, kRingCullDone, kRingCullExit, kPiecesDone, kModeDispatch,
+    kObjectScreenXY, kRingCullLo, kRingCullHi, kRingCullDone, kRingCullExit, kPiecesDone, kModeDispatch, kCamStart,
     kFullRedrawA, kRowsA_X, kFullRedrawB, kRowsB_X, kPlaneUpdateA, kRowUpA_X, kRowDownA_X,
     kColLeftA_X, kColRightA_X, kPlaneUpdateB, kColLeftB_X, kColRightB_X, kRowUpB_X, kRowDownB_X,
     kCamClampMax, kCamClampMin, kCamClampBottom,
     // Ring tether options (runtime/tether.h): tether::kCharsUpdate, kForce,
     // kClampBefore, kClampAfter, kPartnerSide, the kBothObjects compares,
-    // and ZONE TOUR's kTourBothObjects and kLendSites (issue #160).
+    // AMAZING ARENA's kArenaBothObjects (issues #160, #206) and ZONE TOUR's
+    // kLendSites (issue #160).
     0x889C10, kShoesTempo, kShoesTempoDone, 0x89138E, 0x891392, 0x8913A2, 0x891494,
     0x896566, 0x898C48, 0x898E6C, 0x89A2C8, 0x89DBE2, 0x89DC46, 0x89DE66, 0x89E03A, 0x89FF7A, 0x8A3266,
     0x8B36F8, kFillSplitX, kSoundRequest, kSoundDone,

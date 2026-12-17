@@ -188,9 +188,9 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
     case tether::kBothObjects[3].pc: case tether::kBothObjects[4].pc: case tether::kBothObjects[5].pc:
         tether::on_both_object(*m, c, pc);
         return;
-    case tether::kTourBothObjects[0].pc: case tether::kTourBothObjects[1].pc:
-    case tether::kTourBothObjects[2].pc: case tether::kTourBothObjects[3].pc: case tether::kLendSites[0]:
-        tether::on_tour_site(*m, c, pc);
+    case tether::kArenaBothObjects[0].pc: case tether::kArenaBothObjects[1].pc:
+    case tether::kArenaBothObjects[2].pc: case tether::kArenaBothObjects[3].pc: case tether::kLendSites[0]:
+        tether::on_arena_site(*m, c, pc);
         return;
     case kObjectScreenXY: {
         if (!m->hud_shift) return;
@@ -226,6 +226,21 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
         int lo = left + e, hi = right - e;
         if (lo > hi) lo = hi = (left + right) / 2;  // room narrower than the view: centre it
         set_low_word(c->d[1], uint32_t(pc == kCamClampMax ? hi : lo));
+        return;
+    }
+    if (pc == kCamStart) {
+        // The camera put at the level's start (patches.h): inside the bounds
+        // the clamp above pulls in, as it will hold it, so it does not jump
+        // by E when the level engine first clamps it.
+        const int e = std::clamp(m->wide_extra, 0, kMaxWideExtra);
+        if (!e || !wide_zone(*m) || wram16(*m, kSceneZone) == kWorldEntrance) return;
+        const int right = int16_t(m68k::rd16(c, c->a[1] + 8));
+        const int left = int16_t(m68k::rd16(c, c->a[1] + 0xA));
+        if (left > right) return;
+        int lo = left + e, hi = right - e;
+        if (lo > hi) lo = hi = (left + right) / 2;
+        const int x = int16_t(c->d[0]);
+        set_low_word(c->d[0], uint32_t(std::clamp(x, lo, hi)));
         return;
     }
     if (pc == kCamClampBottom) {

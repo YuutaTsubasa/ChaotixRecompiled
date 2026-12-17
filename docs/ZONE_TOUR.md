@@ -59,9 +59,12 @@ PARTNER SOLO sends the partner away the game's own way and counts the player
 twice in the objects that wait for both characters (RING_TETHER.md, section
 3). A few places in levels 3-5 need more than that, and ZONE TOUR with PARTNER
 NONE plays a SOLO of its own (`tether::Partner::Tour`) that also handles them.
-Only the tour picks it (`tether::partner_in_force`); GAMEPLAY > PARTNER SOLO,
-LEVEL SELECT's NONE, the lobby shortcut's NONE and the original game are as
-they were.
+Only the tour picks it (`tether::partner_in_force`). AMAZING ARENA's springs
+and platforms, below, were first handled for the tour only; since issue #206
+GAMEPLAY > PARTNER SOLO, LEVEL SELECT's NONE and the lobby shortcut's NONE
+count the player twice there as well. The boss's claw is still the tour's
+only (with SOLO, CALL brings the partner back for it); the original game is
+as it was.
 
 - **BOTANIC BASE 5's boss.** Walking into its arena shuts it (`FFC21C` bit 2,
   $8A6CB8). A claw ($8B36F8, of the boss object at $8B4A68) then waits for
@@ -80,10 +83,13 @@ they were.
   then it throws both up ($88FB26 sets their velocity). The tour counts the
   player twice there, as SOLO does in the objects of section 3. The partner
   stays away: the velocity it is given changes nothing while it is.
+  GAMEPLAY > PARTNER SOLO (and the NONEs that play it) counts the player
+  twice here too since issue #206, where a SOLO player stood on a spring for
+  ever.
 - **AMAZING ARENA's floating platforms** (object 0x1C, $89DD98; 5-6 in each
   of levels 3-5) wait for both to stand on them before they carry them along
   their track ($89DE66), and again at the far end ($89E03A). Counted twice
-  the same way.
+  the same way, by SOLO too (issue #206).
 
 ![BOTANIC BASE 5's boss, alone](images/issue-160-solo-boss.png)
 ![AMAZING ARENA's weighted spring, alone](images/issue-160-solo-spring.png)
@@ -200,8 +206,8 @@ The others count as in story mode.
   outside a tour): BOTANIC BASE 5's boss starts with the partner lent, and is
   beaten (the robot put one hit from its end, then jumps), the level cleared
   with the partner away again; SOLO waits in the empty arena. AMAZING ARENA 5's
-  spring throws the player alone up its shaft and its platform carries him;
-  SOLO stands on the spring for ever and walks off the platform.
+  spring throws the player alone up its shaft and its platform carries him,
+  with TOUR and (since issue #206) SOLO alike.
   `zone_tour_partner_none_lends_the_partner`: the tour with NONE plays TOUR.
 - Only BOTANIC BASE 5's boss was fought this way; the other bosses were
   checked by reading their code, not beaten in a test.

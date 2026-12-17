@@ -254,6 +254,11 @@ struct App {
     uint64_t cli_vs_frame = 0;   // --vs-race: a VS RACE on one screen started at this frame
     stage_select::Request cli_stage{};
     std::function<void(const stage_select::Request&)> start_stage;
+    // --level-select: --stage starts it as LEVEL SELECT does instead (its
+    // tether options apply, as TIME ATTACK's do not), as chaotix_headless's
+    // --level-select does.
+    bool cli_level_select = false;
+    std::function<void(const stage_select::Request&, bool)> start_level;
     // --log-timing: a line a second with the frame rate and the slowest pass.
     bool log_timing = false;
     // A time attack run in progress. The game has no idea it is one: when the
@@ -373,6 +378,8 @@ struct App {
     std::vector<Toast> toasts;
     // Where RetroAchievements' pop-ups were drawn this frame, for tests.
     std::vector<toast_layout::Rect> ra_popup_rects;
+    // Plain SOLO at BOTANIC BASE 5's boss: when to say to hold CALL (issue #206).
+    tether::CallHint call_hint;
     // Issue #157, OPTIONS > SAVE DATA: the file dialog that is up, if any.
     // SDL may answer it on a thread of its own, so the answer waits here
     // for the main loop (poll_save_transfer).
@@ -457,7 +464,10 @@ struct App {
         bool other_started = false;
         // The end: when it was decided, and when the result was shown.
         uint64_t decided_ms = 0;
+        bool away[2] = {false, false};   // in the bonus stage, as last logged
         bool told = false;
+        // The last race's result, for the page's STATUS once it is over.
+        std::string last_result;
         vs_race::Race::End told_end = vs_race::Race::End::Racing;
     } vs;
     bool text_input_on = false;   // the system's text input, for a text row of the menu
@@ -1086,12 +1096,13 @@ void take_update_answer(App& app) {
     app.menu.front_changed();
 }
 
-void notice(App& app, const std::string& caption, const std::string& title, const std::string& note = "") {
+void notice(App& app, const std::string& caption, const std::string& title, const std::string& note = "",
+            uint64_t ms = 2500) {
     // One at a time: a row of SAVED from pressing it repeatedly is noise.
     app.toasts.erase(std::remove_if(app.toasts.begin(), app.toasts.end(),
                                     [&](const App::Toast& t) { return t.caption == caption; }),
                      app.toasts.end());
-    app.toasts.push_back({title, note, SDL_GetTicks() + 2500, caption});
+    app.toasts.push_back({title, note, SDL_GetTicks() + ms, caption});
 }
 
 void save_state(App& app, int slot) {
@@ -2180,6 +2191,7 @@ void vs_drop(App& app) {
         v.chars[p].reset();
     }
     v.decided_ms = 0;
+    v.away[0] = v.away[1] = false;
     v.told = false;
     if (app.recompiled) bind_recompiled_code(*app.m);
     // The awards start again from here rather than count the race's frames.
@@ -2286,7 +2298,9 @@ void vs_start_local(App& app) {
     v.online = false;
     v.on = true;
     v.decided_ms = 0;
+    v.away[0] = v.away[1] = false;
     v.told = false;
+    v.last_result.clear();
     vs_texture(app);
     app.menu.close();
     LOGI("vs", "local race: place %u level %u time %u, player 1 %s, player 2 %s", unsigned(st.place),
@@ -2334,7 +2348,9 @@ void vs_start_online(App& app, bool host) {
     v.on = true;
     v.race.begin();
     v.decided_ms = 0;
+    v.away[0] = v.away[1] = false;
     v.told = false;
+    v.last_result.clear();
     v.other_started = false;
     v.start.clear();
     stop_ghost(app);
@@ -2343,7 +2359,7 @@ void vs_start_online(App& app, bool host) {
 
 std::string vs_status(const App& app) {
     const App::Vs& v = app.vs;
-    if (!v.on) return "NO RACE";
+    if (!v.on) return v.last_result.empty() ? "NO RACE" : "LAST RACE: " + v.last_result;
     if (v.race.decided()) return vs_headline(app);
     if (!v.online) return v.follow[0].started() && v.follow[1].started() ? "RACING" : "STARTING";
     switch (v.link.phase()) {
@@ -2378,6 +2394,16 @@ void vs_before_frame(App& app) {
     }
 }
 
+// A player's trips into the bonus stage and back, for the log (the race goes
+// on through them).
+void vs_log_away(App& app, int p) {
+    App::Vs& v = app.vs;
+    if (v.follow[p].away() == v.away[p]) return;
+    v.away[p] = v.follow[p].away();
+    LOGI("vs", "player %d: %s at race frame %u", p + 1,
+         v.away[p] ? "into the bonus stage" : "back in the level from the bonus stage", v.follow[p].frames());
+}
+
 // After player 1's frame: the race watches it; LOCAL runs player 2's frame,
 // with player 2's pad, and mixes its sound effects in (its music is not
 // heard: two tunes at once are noise, and both play the same stage's).
@@ -2388,6 +2414,7 @@ void vs_after_frame(App& app, uint16_t pad2, size_t first_sample) {
         const bool before = v.follow[0].started();
         v.follow[0].after_frame(*app.m);
         v.chars[0].after_frame(*app.m, v.follow[0].in_play());
+        vs_log_away(app, 0);
         if (v.online && v.follow[0].started() && !before) {
             v.start = savestate::save(*app.m, {}, 0, 0);
             v.link.set_start(v.start);
@@ -2438,6 +2465,7 @@ void vs_after_frame(App& app, uint16_t pad2, size_t first_sample) {
     if (v.audio2.size() > kVsAudioSlack) v.audio2.clear();  // the two drifted apart (player 1's sound off, say)
     v.follow[1].after_frame(m2);
     v.chars[1].after_frame(m2, v.follow[1].in_play());
+    vs_log_away(app, 1);
 }
 
 // Online, after a pass: the link, the other player's ghost, what they said.
@@ -2524,7 +2552,9 @@ void vs_finish(App& app) {
     const std::string headline = vs_headline(app), times = vs_times(app);
     const bool before_start = app.vs.online && !app.vs.follow[0].started();
     const std::string link_end = app.vs.online ? app.vs.link.end_reason() : std::string();
+    if (!before_start) LOGI("vs", "result shown: %s (%s)", headline.c_str(), times.c_str());
     vs_drop(app);
+    app.vs.last_result = before_start ? std::string() : headline + " - " + times;
     if (app.handed_over) return_to_title(app);
     app.toasts.erase(std::remove_if(app.toasts.begin(), app.toasts.end(),
                                     [](const App::Toast& t) { return t.caption == "VS RACE"; }),
@@ -2568,11 +2598,22 @@ void vs_pass(App& app) {
         v.decided_ms = now;
         LOGI("vs", "decided: %s (%s)", vs_headline(app).c_str(), vs_times(app).c_str());
         app.toasts.push_back({vs_headline(app), vs_times(app), now + 6000u, "VS RACE"});
+    } else if (v.decided_ms) {
+        // The result as it fills in: a time settles a few frames after the
+        // goal (it read GOAL until then), the other's comes over the link.
+        const std::string headline = vs_headline(app), times = vs_times(app);
+        for (App::Toast& t : app.toasts)
+            if (t.caption == "VS RACE" && t.title == headline && t.description != times) {
+                t.description = times;
+                LOGI("vs", "result: %s (%s)", headline.c_str(), times.c_str());
+            }
     }
-    // Once both are done (or a while after it was decided, for the one still
-    // on the way), back to VS RACE with the result.
-    if (v.decided_ms && (v.race.over() || now - v.decided_ms > kVsAfterDecidedMs ||
-                         (app.autotest_frames && now - v.decided_ms > 1000)))
+    // Once both are done, or a while after it was decided for the one still
+    // on the way, back to VS RACE with the result. A winner still on the way
+    // (the other left, or ran out of level) is waited for, so the result has
+    // their time (issue #203).
+    if (v.decided_ms && (v.race.over() || (v.race.winner_done() && (now - v.decided_ms > kVsAfterDecidedMs ||
+                                                                    (app.autotest_frames && now - v.decided_ms > 1000)))))
         vs_finish(app);
 }
 
@@ -3990,6 +4031,7 @@ int main(int argc, char** argv) {
         else if (a == "--vs-host" && i + 1 < argc) app.cli_vs_host = std::atoi(argv[++i]);
         else if (a == "--vs-join" && i + 1 < argc) app.cli_vs_join = argv[++i];
         else if (a == "--show-achievements") menu_page = "awards";
+        else if (a == "--level-select") app.cli_level_select = true;
         else if (a == "--window-size" && i + 1 < argc) {
             int w = 0, h = 0;
             if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2) { app.cfg.raw["cli.w"] = std::to_string(w); app.cfg.raw["cli.h"] = std::to_string(h); }
@@ -4343,6 +4385,7 @@ int main(int argc, char** argv) {
         };
         hooks.music_replaced = [&app](uint8_t id) { return app.music.has(id); };
         app.start_stage = hooks.start_stage;
+        app.start_level = hooks.start_level;
         hooks.new_version = [&app] { return update_check::display_version(app.new_version); };
         hooks.open_new_version = [&app] {
             if (!app.new_version.empty()) SDL_OpenURL(update_check::release_page(app.new_version).c_str());
@@ -4742,7 +4785,10 @@ int main(int argc, char** argv) {
         if (app.cli_stage_frame && app.m->frame_count >= app.cli_stage_frame && app.start_stage) {
             app.cli_stage_frame = 0;
             app.menu.close();
-            app.start_stage(app.cli_stage);
+            if (app.cli_level_select && app.start_level)
+                app.start_level(app.cli_stage, false);
+            else
+                app.start_stage(app.cli_stage);
         }
         int steps = 0;
         // How many frames this pass: one per elapsed frame period (at most
@@ -4847,6 +4893,13 @@ int main(int argc, char** argv) {
             vs_before_frame(app);
             app.m->run_frame();
             app.ghost_rec.after_frame(*app.m);
+            if (app.call_hint.tick(*app.m)) {
+                // The arena stays shut until CALL brings the partner back
+                // (tether::waiting_for_partner): say so, once and then now
+                // and again while it waits.
+                LOGI("tether", "hint: %s %s", tether::kCallHintTitle, tether::kCallHintNote);
+                notice(app, "PARTNER SOLO", tether::kCallHintTitle, tether::kCallHintNote, 6000);
+            }
             app.ghost_live_camera.push(patches::camera_x(*app.m), patches::camera_y(*app.m));
             if (autotest && app.ghost.active()) {
                 // Autotests run frames in batches as fast as they go: the

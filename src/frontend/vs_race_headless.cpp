@@ -12,8 +12,16 @@
 //       FRAME counted from the player's start (the stage taken); added to
 //       the ghost's pads or played alone.
 //   --vs-fuzz P:SEED            pseudo-random play for player P from its start.
-//   --vs-delay P:N              player P's pads come N frames late: nothing
-//       for N frames, then the ghost's (or scripted) pads from the first.
+//   --vs-delay P:N[:FROM]       player P's pads come N frames late: nothing
+//       for N frames, then the ghost's (or scripted) pads from the first (or
+//       from pad FROM: a run played again from where its clock started,
+//       after a trip into the bonus stage, say).
+//   --vs-poke P:FRAME:ADDR:VALUE   a byte of player P's 68K work RAM (hex
+//       ADDR and VALUE) written before that frame of its race (counted from
+//       its start): a bonus ring put on the player, say (issue #203; as
+//       tests/CMakeLists.txt's bonus_stage_from_a_level does with --poke).
+//       Each player's trips into the bonus stage and back are printed, and
+//       how often anything was drawn for or over a player while it was there.
 //
 // Local (default): both games in this process, one frame each per frame,
 // as the app's split screen runs them (the recompiled code bound to each in
@@ -82,12 +90,19 @@ struct Press {
     uint16_t buttons = 0;
 };
 
+struct Poke {
+    uint32_t frame = 0;
+    uint16_t addr = 0;
+    uint8_t value = 0;
+};
+
 struct PlayerOptions {
     vs_race::Team team;
     std::string ghost_path;
     std::vector<Press> presses;
+    std::vector<Poke> pokes;
     uint32_t fuzz = 0;     // 0: none
-    uint32_t delay = 0;
+    uint32_t delay = 0, delay_from = 0;
     // --vs-pause P:FRAME:N: the game's own pause, Start at FRAME and again
     // N frames later, the pads after it the ones that would have come at
     // FRAME (the run goes on where it was, N frames later).
@@ -201,6 +216,15 @@ struct Side {
     uint64_t opp_checked = 0, opp_wrong = 0, opp_held = 0, opp_lag_max = 0;
     bool silent = false;
     bool told_goal = false, told_out = false;
+    // The bonus stage: trips into it, and anything drawn while there (its
+    // characters captured for the other player, or the other drawn over its
+    // picture), which must be nothing.
+    bool was_away = false;
+    uint32_t trips = 0, back = 0;
+    uint64_t away_captured = 0, away_drawn_over = 0;
+    // The other player drawn in this one's picture once the other was back
+    // from the bonus stage (the race went on for them, and so does the ghost).
+    uint64_t drawn_after_their_trip = 0;
 };
 
 bool make_machine(const Options& o, Side& s) {
@@ -258,7 +282,7 @@ uint16_t pads_for(Side& s) {
         f -= s.opt.pause_len;
     }
     if (f < s.opt.delay) return 0;
-    const uint32_t i = f - s.opt.delay;
+    const uint32_t i = f - s.opt.delay + s.opt.delay_from;
     uint16_t b = 0;
     if (s.from_ghost) {
         while (s.next_setting < s.g.settings.size() && s.g.settings[s.next_setting].frame <= i)
@@ -277,7 +301,12 @@ void run_frame(Side& s) {
     s.m->input.pad[0] = pad;
     s.m->input.pad[1] = 0;
     const bool started_before = s.follow.started();
-    if (started_before) s.link.push(pad, ghost::Settings::of(*s.m));
+    if (started_before) {
+        s.link.push(pad, ghost::Settings::of(*s.m));
+        // Before race frame frames() + 1 runs.
+        for (const Poke& k : s.opt.pokes)
+            if (k.frame == s.follow.frames() + 1) s.m->wram[k.addr] = k.value;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     s.m->run_frame();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -290,6 +319,16 @@ void run_frame(Side& s) {
     }
     s.follow.after_frame(*s.m);
     s.chars.after_frame(*s.m, s.follow.in_play());
+    // What a picture shows is the capture from the frame before: drawn for
+    // the other while there is a capture made in the bonus stage.
+    if (s.was_away && s.follow.away() && s.chars.shown().visible) ++s.away_captured;
+    if (s.follow.away() != s.was_away) {
+        s.was_away = s.follow.away();
+        if (s.was_away) ++s.trips;
+        else ++s.back;
+        std::printf("vs: %s: %s at race frame %u\n", s.name,
+                    s.was_away ? "into the bonus stage" : "back in the level from the bonus stage", s.follow.frames());
+    }
     if (s.follow.started() && !started_before) s.start = savestate::save(*s.m, {}, 0, 0);
     if (s.follow.started()) {
         if (s.looks.size() < size_t(s.follow.frames()) + 1) s.looks.resize(size_t(s.follow.frames()) + 1);
@@ -320,6 +359,15 @@ net::VsProgress progress_of(const Side& s) {
 }
 
 void report(const vs_race::Race& race, const Side* sides[2]) {
+    for (int p = 0; p < 2; ++p) {
+        const Side& s = *sides[p];
+        if (s.trips)
+            std::printf("vs: %s: %u trip(s) into the bonus stage, %u back; drawn for the other while there on %llu "
+                        "frames, the other drawn over it there on %llu; the other drew it on %llu frames after\n",
+                        s.name, s.trips, s.back, (unsigned long long)s.away_captured,
+                        (unsigned long long)s.away_drawn_over,
+                        (unsigned long long)sides[1 - p]->drawn_after_their_trip);
+    }
     for (int p = 0; p < 2; ++p) {
         const vs_race::Race::Player& pl = race.player(p);
         std::printf("vs: %s (%s): %s%s, %s\n", sides[p]->name,
@@ -393,7 +441,14 @@ int run_local(const Options& o, Side& a, Side& b) {
         for (int p = 0; p < 2; ++p) {
             Side& me = *sides[p];
             const Side& other = *sides[1 - p];
-            const ghost::Placed at = vs_race::compose(*me.m, me.chars, other.chars.shown(), me.pic);
+            // As the app: the other is drawn while this player's level is
+            // in play (vs_picture), not over the bonus stage.
+            const ghost::Placed at = me.follow.in_play() ? vs_race::compose(*me.m, me.chars, other.chars.shown(), me.pic)
+                                                         : ghost::Placed{};
+            if (!me.follow.in_play())
+                me.pic.assign(me.m->framebuffer, me.m->framebuffer + size_t(kScreenWidth) * size_t(kScreenHeight));
+            if (at.pixels && me.follow.away()) ++me.away_drawn_over;
+            if (at.pixels && other.back) ++me.drawn_after_their_trip;
             if (at.pixels) {
                 ++me.ghost_frames;
                 me.ghost_pixels += uint64_t(at.pixels);
@@ -416,7 +471,8 @@ int run_local(const Options& o, Side& a, Side& b) {
             decided_at = frame;
             std::printf("vs: decided at race frame %u: %s\n", rf, race.headline().c_str());
         }
-        if (race.over() || (decided_at && frame - decided_at >= o.after)) break;
+        // As the app: on after the result until the winner is done.
+        if (race.over() || (decided_at && race.winner_done() && frame - decided_at >= o.after)) break;
         if (rf >= o.frames && (a.follow.started() || frame > o.stage_frame + o.frames)) break;
     }
     const Side* cs[2] = {&a, &b};
@@ -458,6 +514,8 @@ void follow_link(const Options& o, Side& s, vs_race::Race& race) {
             g.start = s.link.their_start();
             g.request = vs_race::request(s.request, vs_race::Team{s.link.their_team().player, s.link.their_team().combi});
             g.settings.push_back({0, first});
+            // The other player's --vs-poke: their game is the one poked.
+            for (const Poke& k : o.p[them].pokes) g.pokes.push_back({k.frame, k.addr, k.value});
             std::string why;
             if (s.opp.start_live(s.m->rom, std::move(g), o.threaded, &why)) {
                 s.opp_started = true;
@@ -507,11 +565,14 @@ void check_ghost(Side& s, const Side* other, uint32_t now_frame) {
             ++s.opp_wrong;
         }
     }
-    if (f.visible) {
+    // As the app: drawn over this player's level while it is in play (not
+    // over the bonus stage).
+    if (f.visible && s.follow.in_play()) {
         const ghost::Placed at = vs_race::compose(*s.m, s.chars, f, s.pic);
         if (at.pixels) {
             ++s.ghost_frames;
             s.ghost_pixels += uint64_t(at.pixels);
+            if (other && other->back) ++s.drawn_after_their_trip;
         }
     }
 }
@@ -609,7 +670,7 @@ int run_loopback(const Options& o, Side& a, Side& b) {
             std::printf("vs: decided at %.1f s: %s\n", now / 1000.0, race.headline().c_str());
         }
         if (race.over() && a.link.phase() != net::VsLink::Phase::Connecting) break;
-        if (decided_at_ms && uint64_t(now) - decided_at_ms > uint64_t(o.after) * 1000 / 60) break;
+        if (decided_at_ms && race.winner_done() && uint64_t(now) - decided_at_ms > uint64_t(o.after) * 1000 / 60) break;
         if (std::min(a.follow.frames(), b.follow.frames()) >= o.frames && a.follow.started()) break;
         now += 1.0;
     }
@@ -676,7 +737,7 @@ int run_udp(const Options& o, Side& s) {
         if (s.link.phase() == net::VsLink::Phase::Ended && s.link.end() != net::VsLink::End::OtherLeft &&
             s.link.end() != net::VsLink::End::Lost)
             break;
-        if (decided_at && now - decided_at > o.after * 1000 / 60) break;
+        if (decided_at && race.winner_done() && now - decided_at > o.after * 1000 / 60) break;
         if (s.follow.frames() >= o.frames) break;
     }
     // Goodbye, then a moment to let it go out.
@@ -728,6 +789,15 @@ int vs_headless_main(int argc, char** argv) {
             for (const auto& btn : split(p[2], '+')) pr.buttons |= pad_button_from_name(btn.c_str());
             if (p.size() > 3) pr.duration = uint32_t(std::strtoul(p[3].c_str(), nullptr, 10));
             o.p[who].presses.push_back(pr);
+        } else if (a == "--vs-poke") {
+            const auto p = split(next(), ':');
+            int who = 0;
+            if (p.size() < 4 || !parse_player(p[0], who)) { std::fprintf(stderr, "bad --vs-poke\n"); return 2; }
+            Poke k;
+            k.frame = uint32_t(std::strtoul(p[1].c_str(), nullptr, 10));
+            k.addr = uint16_t(std::strtoul(p[2].c_str(), nullptr, 16));
+            k.value = uint8_t(std::strtoul(p[3].c_str(), nullptr, 16));
+            o.p[who].pokes.push_back(k);
         } else if (a == "--vs-pause") {
             const auto p = split(next(), ':');
             int who = 0;
@@ -740,7 +810,10 @@ int vs_headless_main(int argc, char** argv) {
             if (p.size() < 2 || !parse_player(p[0], who)) { std::fprintf(stderr, "bad %s\n", a.c_str()); return 2; }
             const long long v = std::atoll(p[1].c_str());
             if (a == "--vs-fuzz") o.p[who].fuzz = uint32_t(v);
-            else if (a == "--vs-delay") o.p[who].delay = uint32_t(v);
+            else if (a == "--vs-delay") {
+                o.p[who].delay = uint32_t(v);
+                if (p.size() > 2) o.p[who].delay_from = uint32_t(std::strtoul(p[2].c_str(), nullptr, 10));
+            }
             else if (a == "--vs-leave") o.p[who].leave_at = v;
             else o.p[who].cut_at = v;
         } else if (a == "--vs-layout") o.layout = vs_race::parse_layout(next(), vs_race::Layout::Stacked);

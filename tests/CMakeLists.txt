@@ -120,6 +120,13 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 PASS_REGULAR_EXPRESSION "save transfer: OK")
             # ZONE TOUR (issue #160): from the menu through a level's goal and
             # the route screen into the next.
+            # Issue #206: the real program shows SOLO's hint at BOTANIC BASE
+            # 5's boss (its log line), and not with NORMAL or FOLLOW.
+            add_test(NAME solo_call_hint_in_the_program
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_solo_call_hint.py"
+                        $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
+            set_tests_properties(solo_call_hint_in_the_program PROPERTIES TIMEOUT 900
+                PASS_REGULAR_EXPRESSION "solo call hint: OK")
             add_test(NAME zone_tour_goes_on_to_the_next_level
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_zone_tour.py"
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
@@ -752,7 +759,11 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # The host carries them on at their last step (runtime/card_exit.h) until
     # they are off the widened screen: at 2444 nothing is left (the hash is
     # 0.15.27's). MARINA MADNESS at 64 px: the box's strip at 799 and 801,
-    # gone at 803 (0.15.27: 31c68643ab368dd3, 3641e66ba341096e).
+    # gone at 803 (0.15.27: 31c68643ab368dd3, 3641e66ba341096e). Since issue
+    # #136 the level's camera starts inside the widened bounds instead of
+    # jumping from 0 to 64 at frame 544, under the card: the card is laid out
+    # as at 4:3 (on 0.18.0 its pieces were 64 px to the left), so the box's
+    # strip is at 799 (0.18.0: d07637f5793c4ac8) and gone from 801.
     add_test(NAME widescreen_title_card_leaves_the_margin
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2445 --wide 53
                 --stage 300:7:0:0:2:7:0 --press 600:right:2600
@@ -762,7 +773,7 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
     add_test(NAME widescreen_title_card_leaves_the_margin_64
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 804 --wide 64 --stage 300:4:1:0:2:7:0
-                --expect-hash 799:d07637f5793c4ac8 --expect-hash 801:47fddf2e6c110636
+                --expect-hash 799:4409d9ab07c9ea8c --expect-hash 801:47fddf2e6c110636
                 --expect-hash 803:3c1933ff7f3624c2)
     set_tests_properties(widescreen_title_card_leaves_the_margin_64 PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
@@ -999,6 +1010,39 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 600 --lockstep --start-glide --zone-tour 0)
     set_tests_properties(lockstep_smooth_start_isolated_island PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lockstep: 600 frames bit-identical.*start glide: 1 glide\\(s\\), 15 pictures composed")
+
+    # Issue #136 on 0.18.0: ISOLATED ISLAND as a new game from DATA LOAD
+    # (title, DATA LOAD, an empty slot), widened 61 px (the reporter's
+    # window). The level put its camera at X 0, the level's left edge, and the
+    # widened clamp (kCamClampMin), first run when the level engine starts
+    # (frame 2443), moved it to 61 in one frame. The ball's object followed it
+    # a frame later, and its screen X, worked out in between, put the ball
+    # 61 px to the left for four pictures (0.18.0: frame 2442 camera 0000,
+    # 2446 865aa6b7d1bf0411), with SMOOTH START on or off. The camera now
+    # starts inside the widened bounds (kCamStart, runtime/patches.h), so it
+    # never jumps. Against 0.18.0 only the pictures of frames 2446 to 2449
+    # differ. ZONE TOUR loads the level a frame apart and never had it.
+    set(_island_from_data_load --wide 61 --press 1750:start:5 --press 1950:start:5 --press 2300:start:5)
+    add_test(NAME widescreen_isolated_island_camera_starts_inside
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2443 ${_island_from_data_load}
+                --peek-every 2442:DFE8:2)
+    set_tests_properties(widescreen_isolated_island_camera_starts_inside PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 2442 DFE8 003D")
+    add_test(NAME widescreen_isolated_island_ball_stays_put
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2451 ${_island_from_data_load}
+                --expect-hash 2444:76cf0910d11a656f --expect-hash 2446:82a1a00b13136509
+                --expect-hash 2450:a74c2b33d7db4acd)
+    add_test(NAME widescreen_isolated_island_ball_stays_put_smooth_start
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2451 ${_island_from_data_load} --start-glide
+                --expect-hash 2444:76cf0910d11a656f --expect-hash 2446:82a1a00b13136509
+                --expect-hash 2450:a74c2b33d7db4acd)
+    set_tests_properties(widescreen_isolated_island_ball_stays_put
+        widescreen_isolated_island_ball_stays_put_smooth_start PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME lockstep_widescreen_isolated_island_from_data_load
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2700 --lockstep --start-glide ${_island_from_data_load})
+    set_tests_properties(lockstep_widescreen_isolated_island_from_data_load PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lockstep: 2700 frames bit-identical")
 
     # Issue #5 on 0.17.1: GROW near ISOLATED ISLAND's holograms. TRAINING 4
     # (Knuckles and Vector), random play, GROW put on at frame 1500: the
@@ -1710,6 +1754,50 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
     set_tests_properties(tether_solo_waits_for_ever_at_botanic_base_boss PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "peek 2100 AECF 14\npeek 2100 C21C 2E20\n.*lockstep: 2100 frames bit-identical")
+    # SOLO's hint there (issue #206): while the arena is shut (frame 1102 on)
+    # and the claw waits for the partner, the app says to hold CALL -- 5 s
+    # after it shuts (frame 1402: the game takes the player's buttons away
+    # from 1167 to 1385, issue #208) and every 15 s (900 frames) while it
+    # still waits. Not with NORMAL, FOLLOW or TOUR (the tour lends the
+    # partner), and not once CALL has brought the partner back (then the
+    # fight starts: FFC21D bit 4).
+    add_test(NAME tether_solo_hints_hold_call_at_botanic_base_boss
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 ${_bb5_arena} --tether-partner solo)
+    set_tests_properties(tether_solo_hints_hold_call_at_botanic_base_boss PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "tether: hint \"HOLD CALL [(]A[)] TO BRING YOUR PARTNER BACK\" at frame 1402\ntether: hint [^\n]* at frame 2302\n")
+    # Issue #208 ("sometimes the game freezes"): nothing hangs there with
+    # SOLO. While the game has the buttons (1167-1385) CALL does nothing, as
+    # any button does then (the pad record FFE04E stays 0); held on through
+    # that, it brings the partner back once they are the player's again, and
+    # the fight starts. Left waiting, the level runs on to its time limit and
+    # the game's own warp back to WORLD ENTRANCE (zone 7).
+    add_test(NAME tether_solo_call_in_the_arena_lockout_does_nothing
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 --lockstep ${_bb5_arena} --press 1200:a:100
+                --tether-partner solo --peek-every 1250:E04E:1 --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
+    set_tests_properties(tether_solo_call_in_the_arena_lockout_does_nothing PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1250 E04E 00\n.*peek 2100 AECF 14\npeek 2100 C21C 2E20\n.*lockstep: 2100 frames bit-identical")
+    add_test(NAME tether_solo_call_held_through_the_lockout_starts_the_fight
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 --lockstep ${_bb5_arena} --press 1120:a:400
+                --tether-partner solo --peek-every 2100:AECF:1 --peek-every 2100:C21C:2)
+    set_tests_properties(tether_solo_call_held_through_the_lockout_starts_the_fight PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 2100 AECF 0E\npeek 2100 C21C 2E30\n.*lockstep: 2100 frames bit-identical")
+    add_test(NAME tether_solo_left_waiting_at_botanic_base_boss_runs_to_time_over
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 38500 ${_bb5_arena} --tether-partner solo
+                --peek-every 36000:DFF2:2 --peek-every 38500:DFF2:2)
+    set_tests_properties(tether_solo_left_waiting_at_botanic_base_boss_runs_to_time_over PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "peek 36000 DFF2 0000\n.*peek 38500 DFF2 0007")
+    foreach(_p normal follow tour)
+        add_test(NAME tether_${_p}_gives_no_hint_at_botanic_base_boss
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2100 ${_bb5_arena} --tether-partner ${_p}
+                    --peek-every 2100:C21C:2)
+        set_tests_properties(tether_${_p}_gives_no_hint_at_botanic_base_boss PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 2100 C21C 2E30" FAIL_REGULAR_EXPRESSION "tether: hint")
+    endforeach()
+    add_test(NAME tether_solo_hint_stops_once_call_brings_the_partner
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 ${_bb5_arena} --press 1500:a:60 --tether-partner solo
+                --peek-every 3000:C21C:2)
+    set_tests_properties(tether_solo_hint_stops_once_call_brings_the_partner PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "at frame 1402\n.*peek 3000 C21C 2E30" FAIL_REGULAR_EXPRESSION "at frame 2302")
     # And the fight can be won: jumps from frame 2000 on, the robot one hit
     # from the end (FFB4BC), and it is beaten; the level is cleared (FFC21C
     # bit 0) with the partner sent away again (state $14).
@@ -1728,36 +1816,33 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(tether_tour_wins_botanic_base_boss PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "peek 5000 B4BC 00\npeek 5000 AECF 14\npeek 5000 C21C 2E31\n.*lockstep: 5000 frames bit-identical")
     # AMAZING ARENA 5, walked to the right from the start: a weighted spring
-    # that gives way under two. SOLO Knuckles stands on it for ever (y 0xB46,
-    # its count FFB2F5 at 1); TOUR counts him twice and it throws him up the
-    # shaft, as it throws both (y 0xA2B at frame 1400), the partner still away.
+    # that gives way under two, and throws both up the shaft. With the
+    # partner away, Knuckles alone would stand on it for ever (y 0xB46, its
+    # count FFB2F5 at 1): SOLO did, in 0.18.0 (issue #206). SOLO and TOUR
+    # count him twice and it throws him up, as it throws both (y 0xA2B at
+    # frame 1400), the partner still away.
     set(_aa5_walk --level-select --stage 300:2:5:0:2:7:0 --press 800:right:300)
-    add_test(NAME tether_tour_takes_amazing_arena_spring_meant_for_two
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner tour
-                --peek-every 1400:AD54:2 --peek-every 1400:AE0F:1)
-    set_tests_properties(tether_tour_takes_amazing_arena_spring_meant_for_two PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B\npeek 1400 AE0F 14\n.*lockstep: 1400 frames bit-identical")
-    add_test(NAME tether_solo_waits_on_amazing_arena_spring
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner solo
-                --peek-every 1400:AD54:2 --peek-every 1400:B2F5:1)
-    set_tests_properties(tether_solo_waits_on_amazing_arena_spring PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1400 AD54 0B46\npeek 1400 B2F5 01\n.*lockstep: 1400 frames bit-identical")
+    foreach(_p tour solo)
+        add_test(NAME tether_${_p}_takes_amazing_arena_spring_meant_for_two
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner ${_p}
+                    --peek-every 1400:AD54:2 --peek-every 1400:AE0F:1)
+        set_tests_properties(tether_${_p}_takes_amazing_arena_spring_meant_for_two PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B\npeek 1400 AE0F 14\n.*lockstep: 1400 frames bit-identical")
+    endforeach()
     # Its floating platform (x 0x530) waits for both to stand on it before it
-    # carries them along its track: TOUR, Knuckles alone rides it to x 0xA30
-    # as the pair does; SOLO it stays and he walks off it.
+    # carries them along its track: SOLO and TOUR, Knuckles alone rides it to
+    # x 0xA30 as the pair does (in 0.18.0 SOLO it stayed and he walked off it
+    # at x 0x6F2).
     set(_aa5_platform --level-select --stage 300:2:5:0:2:7:0
         --poke 900:AD50:04 --poke 900:AD51:80 --poke 900:AD54:0A --poke 900:AD55:E0
         --poke 900:AE10:04 --poke 900:AE11:70 --poke 900:AE14:0A --poke 900:AE15:E0 --press 1000:right:200)
-    add_test(NAME tether_tour_rides_amazing_arena_platform_meant_for_two
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner tour
-                --peek-every 1500:AD50:2 --peek-every 1500:AE0F:1)
-    set_tests_properties(tether_tour_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
-    add_test(NAME tether_solo_misses_amazing_arena_platform
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner solo
-                --peek-every 1500:AD50:2)
-    set_tests_properties(tether_solo_misses_amazing_arena_platform PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1500 AD50 06F2\n.*lockstep: 1500 frames bit-identical")
+    foreach(_p tour solo)
+        add_test(NAME tether_${_p}_rides_amazing_arena_platform_meant_for_two
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner ${_p}
+                    --peek-every 1500:AD50:2 --peek-every 1500:AE0F:1)
+        set_tests_properties(tether_${_p}_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
+    endforeach()
     # ZONE TOUR with PARTNER NONE plays as TOUR, not as SOLO.
     add_test(NAME zone_tour_partner_none_lends_the_partner
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep --zone-tour 3:0:2:7:0:none)
@@ -1981,11 +2066,45 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3800 --lockstep --rumble-log ${_intro_story})
     set_tests_properties(rumble_the_introductions_capsule_explodes PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "rumble 2981 spindash player 1 [^\n]*\nrumble 3648 capsule both 1 [^\n]*\nrumble 3664 capsule [^\n]*\nrumble 3680 capsule [^\n]*\nrumble 3696 capsule [^\n]*\nrumble 3712 capsule [^\n]*\n.*rumble: 6 pulse\\(s\\) at Light\n.*lockstep: 3800 frames bit-identical")
-    # Rumble on changes nothing in the lobby, the special stage or the
-    # INTRODUCTION either: the same frames (and save states) as with it off.
-    foreach(_case lobby special intro)
+    # TECHNO TOWER 5's driller (issue #194's third list): the two are put
+    # beside it (x 0x170, y 0xEC0) and jump on; it drives off, reaches the
+    # wall and drills it from 1602 to 2114 (a pulse every 4 frames, held),
+    # then breaks down: its first explosion (2145) a heavy knock, the next
+    # five every 30 frames a beat. Riding it to the wall is not felt; nothing
+    # else is (135 pulses: 129 drilling, 1 + 5 explosions). Lockstep holds.
+    set(_tt5_driller --stage 300:3:5:0:2:7:0
+        --poke 1000:AED0:01 --poke 1000:AED1:70 --poke 1000:AED4:0E --poke 1000:AED5:C0
+        --poke 1000:AF90:01 --poke 1000:AF91:60 --poke 1000:AF94:0E --poke 1000:AF95:C0
+        --press 1040:right:40 --press 1050:c:20)
+    add_test(NAME rumble_techno_towers_driller_drills_and_blows_up
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --lockstep --rumble-log ${_tt5_driller})
+    set_tests_properties(rumble_techno_towers_driller_drills_and_blows_up PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 1602 drill both 1 low 2400 high 3400 ms 150\nrumble 1606 drill [^\n]*\n.*rumble 2110 drill [^\n]*\nrumble 2114 drill [^\n]*\nrumble 2145 drillblast both 1 low 9000 high A000 ms 400\nrumble 2175 explosion both 1 [^\n]*\nrumble 2205 explosion [^\n]*\nrumble 2235 explosion [^\n]*\nrumble 2265 explosion [^\n]*\nrumble 2295 explosion [^\n]*\n.*rumble: 135 pulse\\(s\\) at Light\n.*lockstep: 2400 frames bit-identical")
+    # Not the driller: TECHNO TOWER 1's lift (its sound 0x66 every frame it
+    # climbs, 1290-1418) with Knuckles running into the walls beside it, and
+    # TECHNO TOWER 4's missile turret, whose explosions ask for the same
+    # sound (0x3B) from the same place ($8BCBDA) as the driller's: neither
+    # is felt as one.
+    add_test(NAME rumble_techno_towers_lift_is_not_a_driller
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 --rumble-log --stage 300:3:1:0:2:7:0
+                --press 850:right:2200)
+    set_tests_properties(rumble_techno_towers_lift_is_not_a_driller PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble: 0 pulse\\(s\\)" FAIL_REGULAR_EXPRESSION "rumble [0-9]+ drill")
+    add_test(NAME rumble_techno_towers_turret_explosions_are_not_a_driller
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1300 --rumble-log --sound-log --stage 300:3:4:0:2:7:0
+                --poke 1000:AD50:02 --poke 1000:AD51:40 --poke 1000:AD54:07 --poke 1000:AD55:B0
+                --poke 1000:AE10:02 --poke 1000:AE11:40 --poke 1000:AE14:07 --poke 1000:AE15:B0)
+    set_tests_properties(rumble_techno_towers_turret_explosions_are_not_a_driller PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1105 3B from 8BCBDA .*soundcall 1274 3B from 8BCBDA .*rumble: 2 pulse\\(s\\)"
+        FAIL_REGULAR_EXPRESSION "rumble [0-9]+ (drill|explosion)")
+    # Rumble on changes nothing in the lobby, the special stage, the
+    # INTRODUCTION or on the driller either: the same frames (and save
+    # states) as with it off.
+    foreach(_case lobby special intro driller)
         if(_case STREQUAL "lobby")
             set(_args --frames 1990 --stage 300:7:0:0:2:7:0 --press 600:right:2600)
+        elseif(_case STREQUAL "driller")
+            set(_args --frames 2400 ${_tt5_driller})
         elseif(_case STREQUAL "special")
             set(_args --frames 3200 --stage 300:10:0:0:3:0:0 --fuzz 1:700:3600)
         else()
