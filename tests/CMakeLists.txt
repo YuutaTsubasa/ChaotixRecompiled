@@ -1981,11 +1981,45 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3800 --lockstep --rumble-log ${_intro_story})
     set_tests_properties(rumble_the_introductions_capsule_explodes PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "rumble 2981 spindash player 1 [^\n]*\nrumble 3648 capsule both 1 [^\n]*\nrumble 3664 capsule [^\n]*\nrumble 3680 capsule [^\n]*\nrumble 3696 capsule [^\n]*\nrumble 3712 capsule [^\n]*\n.*rumble: 6 pulse\\(s\\) at Light\n.*lockstep: 3800 frames bit-identical")
-    # Rumble on changes nothing in the lobby, the special stage or the
-    # INTRODUCTION either: the same frames (and save states) as with it off.
-    foreach(_case lobby special intro)
+    # TECHNO TOWER 5's driller (issue #194's third list): the two are put
+    # beside it (x 0x170, y 0xEC0) and jump on; it drives off, reaches the
+    # wall and drills it from 1602 to 2114 (a pulse every 4 frames, held),
+    # then breaks down: its first explosion (2145) a heavy knock, the next
+    # five every 30 frames a beat. Riding it to the wall is not felt; nothing
+    # else is (135 pulses: 129 drilling, 1 + 5 explosions). Lockstep holds.
+    set(_tt5_driller --stage 300:3:5:0:2:7:0
+        --poke 1000:AED0:01 --poke 1000:AED1:70 --poke 1000:AED4:0E --poke 1000:AED5:C0
+        --poke 1000:AF90:01 --poke 1000:AF91:60 --poke 1000:AF94:0E --poke 1000:AF95:C0
+        --press 1040:right:40 --press 1050:c:20)
+    add_test(NAME rumble_techno_towers_driller_drills_and_blows_up
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --lockstep --rumble-log ${_tt5_driller})
+    set_tests_properties(rumble_techno_towers_driller_drills_and_blows_up PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 1602 drill both 1 low 2400 high 3400 ms 150\nrumble 1606 drill [^\n]*\n.*rumble 2110 drill [^\n]*\nrumble 2114 drill [^\n]*\nrumble 2145 drillblast both 1 low 9000 high A000 ms 400\nrumble 2175 explosion both 1 [^\n]*\nrumble 2205 explosion [^\n]*\nrumble 2235 explosion [^\n]*\nrumble 2265 explosion [^\n]*\nrumble 2295 explosion [^\n]*\n.*rumble: 135 pulse\\(s\\) at Light\n.*lockstep: 2400 frames bit-identical")
+    # Not the driller: TECHNO TOWER 1's lift (its sound 0x66 every frame it
+    # climbs, 1290-1418) with Knuckles running into the walls beside it, and
+    # TECHNO TOWER 4's missile turret, whose explosions ask for the same
+    # sound (0x3B) from the same place ($8BCBDA) as the driller's: neither
+    # is felt as one.
+    add_test(NAME rumble_techno_towers_lift_is_not_a_driller
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3000 --rumble-log --stage 300:3:1:0:2:7:0
+                --press 850:right:2200)
+    set_tests_properties(rumble_techno_towers_lift_is_not_a_driller PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble: 0 pulse\\(s\\)" FAIL_REGULAR_EXPRESSION "rumble [0-9]+ drill")
+    add_test(NAME rumble_techno_towers_turret_explosions_are_not_a_driller
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1300 --rumble-log --sound-log --stage 300:3:4:0:2:7:0
+                --poke 1000:AD50:02 --poke 1000:AD51:40 --poke 1000:AD54:07 --poke 1000:AD55:B0
+                --poke 1000:AE10:02 --poke 1000:AE11:40 --poke 1000:AE14:07 --poke 1000:AE15:B0)
+    set_tests_properties(rumble_techno_towers_turret_explosions_are_not_a_driller PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1105 3B from 8BCBDA .*soundcall 1274 3B from 8BCBDA .*rumble: 2 pulse\\(s\\)"
+        FAIL_REGULAR_EXPRESSION "rumble [0-9]+ (drill|explosion)")
+    # Rumble on changes nothing in the lobby, the special stage, the
+    # INTRODUCTION or on the driller either: the same frames (and save
+    # states) as with it off.
+    foreach(_case lobby special intro driller)
         if(_case STREQUAL "lobby")
             set(_args --frames 1990 --stage 300:7:0:0:2:7:0 --press 600:right:2600)
+        elseif(_case STREQUAL "driller")
+            set(_args --frames 2400 ${_tt5_driller})
         elseif(_case STREQUAL "special")
             set(_args --frames 3200 --stage 300:10:0:0:3:0:0 --fuzz 1:700:3600)
         else()
