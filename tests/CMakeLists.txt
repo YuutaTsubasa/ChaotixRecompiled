@@ -2184,10 +2184,54 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2300 --lockstep --rumble-log ${_bb1_hang})
     set_tests_properties(rumble_the_partner_bouncing_on_the_tether_below PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "rumble 1701 throw [^\n]*\nrumble 1879 bounce both 1 low 1C00 high 0800 ms 60\nrumble 1913 bounce [^\n]*\nrumble 1947 bounce [^\n]*\n.*rumble 2288 bounce [^\n]*\n.*rumble: 14 pulse\\(s\\) at Light\n.*lockstep: 2300 frames bit-identical")
+    # ISOLATED ISLAND 2's small bridge (object 0x9C at x 0x830, y 0x270):
+    # the two held beside it until it is loaded, then put on it curled up;
+    # it gives way at 1246 (sound 0x31 from $89AE06). The bonus stage's blue
+    # block asks for 0x31 too (seed 11, 1812, from $8BDB58): not felt.
+    set(_ii2_bridge --stage 300:6:2:0:2:7:0
+        --poke 1100:AD10:09 --poke 1100:AD11:00 --poke 1100:AD14:02 --poke 1100:AD15:50 --poke 1100:ADD0:08
+        --poke 1100:ADD1:E8 --poke 1100:ADD4:02 --poke 1100:ADD5:50 --poke 1110:AD10:09 --poke 1110:AD11:00
+        --poke 1110:AD14:02 --poke 1110:AD15:50 --poke 1110:ADD0:08 --poke 1110:ADD1:E8 --poke 1110:ADD4:02
+        --poke 1110:ADD5:50 --poke 1120:AD10:09 --poke 1120:AD11:00 --poke 1120:AD14:02 --poke 1120:AD15:50
+        --poke 1120:ADD0:08 --poke 1120:ADD1:E8 --poke 1120:ADD4:02 --poke 1120:ADD5:50 --poke 1130:AD10:09
+        --poke 1130:AD11:00 --poke 1130:AD14:02 --poke 1130:AD15:50 --poke 1130:ADD0:08 --poke 1130:ADD1:E8
+        --poke 1130:ADD4:02 --poke 1130:ADD5:50 --poke 1140:AD10:09 --poke 1140:AD11:00 --poke 1140:AD14:02
+        --poke 1140:AD15:50 --poke 1140:ADD0:08 --poke 1140:ADD1:E8 --poke 1140:ADD4:02 --poke 1140:ADD5:50
+        --poke 1150:AD10:09 --poke 1150:AD11:00 --poke 1150:AD14:02 --poke 1150:AD15:50 --poke 1150:ADD0:08
+        --poke 1150:ADD1:E8 --poke 1150:ADD4:02 --poke 1150:ADD5:50 --poke 1160:AD10:09 --poke 1160:AD11:00
+        --poke 1160:AD14:02 --poke 1160:AD15:50 --poke 1160:ADD0:08 --poke 1160:ADD1:E8 --poke 1160:ADD4:02
+        --poke 1160:ADD5:50 --poke 1170:AD10:09 --poke 1170:AD11:00 --poke 1170:AD14:02 --poke 1170:AD15:50
+        --poke 1170:ADD0:08 --poke 1170:ADD1:E8 --poke 1170:ADD4:02 --poke 1170:ADD5:50 --poke 1180:AD10:09
+        --poke 1180:AD11:00 --poke 1180:AD14:02 --poke 1180:AD15:50 --poke 1180:ADD0:08 --poke 1180:ADD1:E8
+        --poke 1180:ADD4:02 --poke 1180:ADD5:50 --poke 1190:AD10:09 --poke 1190:AD11:00 --poke 1190:AD14:02
+        --poke 1190:AD15:50 --poke 1190:ADD0:08 --poke 1190:ADD1:E8 --poke 1190:ADD4:02 --poke 1190:ADD5:50
+        --poke 1200:AD10:09 --poke 1200:AD11:00 --poke 1200:AD14:02 --poke 1200:AD15:50 --poke 1200:ADD0:08
+        --poke 1200:ADD1:E8 --poke 1200:ADD4:02 --poke 1200:ADD5:50 --poke 1210:AD10:09 --poke 1210:AD11:00
+        --poke 1210:AD14:02 --poke 1210:AD15:50 --poke 1210:ADD0:08 --poke 1210:ADD1:E8 --poke 1210:ADD4:02
+        --poke 1210:ADD5:50 --poke 1220:AD10:09 --poke 1220:AD11:00 --poke 1220:AD14:02 --poke 1220:AD15:50
+        --poke 1220:ADD0:08 --poke 1220:ADD1:E8 --poke 1220:ADD4:02 --poke 1220:ADD5:50 --poke 1230:AD10:09
+        --poke 1230:AD11:00 --poke 1230:AD14:02 --poke 1230:AD15:50 --poke 1230:ADD0:08 --poke 1230:ADD1:E8
+        --poke 1230:ADD4:02 --poke 1230:ADD5:50 --poke 1240:AD10:08 --poke 1240:AD11:34 --poke 1240:AD14:02
+        --poke 1240:AD15:50 --poke 1240:ADD0:08 --poke 1240:ADD1:28 --poke 1240:ADD4:02 --poke 1240:ADD5:50
+        --poke 1242:AD10:08 --poke 1242:AD11:34 --poke 1242:AD14:02 --poke 1242:AD15:50 --poke 1242:ADD0:08
+        --poke 1242:ADD1:28 --poke 1242:ADD4:02 --poke 1242:ADD5:50 --poke 1244:AD10:08 --poke 1244:AD11:34
+        --poke 1244:AD14:02 --poke 1244:AD15:50 --poke 1244:ADD0:08 --poke 1244:ADD1:28 --poke 1244:ADD4:02
+        --poke 1244:ADD5:50 --poke 1246:AD10:08 --poke 1246:AD11:34 --poke 1246:AD14:02 --poke 1246:AD15:50
+        --poke 1246:ADD0:08 --poke 1246:ADD1:28 --poke 1246:ADD4:02 --poke 1246:ADD5:50 --poke 1248:AD10:08
+        --poke 1248:AD11:34 --poke 1248:AD14:02 --poke 1248:AD15:50 --poke 1248:ADD0:08 --poke 1248:ADD1:28
+        --poke 1248:ADD4:02 --poke 1248:ADD5:50)
+    add_test(NAME rumble_isolated_islands_bridge_gives_way
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep --rumble-log --sound-log ${_ii2_bridge})
+    set_tests_properties(rumble_isolated_islands_bridge_gives_way PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1246 31 from 89AE06 [^\n]*\nrumble 1246 crumble both 1 low 2800 high 3800 ms 90\n.*rumble: 1 pulse\\(s\\) at Light\n.*lockstep: 1400 frames bit-identical")
+    add_test(NAME rumble_bonus_stage_blue_block_is_no_bridge
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1900 --rumble-log --sound-log --stage 300:9:0:0:3:0:0 --fuzz 11:500:3000)
+    set_tests_properties(rumble_bonus_stage_blue_block_is_no_bridge PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "soundcall 1812 31 from 8BDB58 " FAIL_REGULAR_EXPRESSION "rumble [0-9]+ crumble")
     # Rumble on changes nothing in the lobby, the special stage, the
     # INTRODUCTION, on the driller or the third list's machines, switches
     # and bounces either: the same frames (and save states) as with it off.
-    foreach(_case lobby special intro driller lift ships spring saucer switch bounce)
+    foreach(_case lobby special intro driller lift ships spring saucer switch bounce bridge)
         if(_case STREQUAL "lobby")
             set(_args --frames 1990 --stage 300:7:0:0:2:7:0 --press 600:right:2600)
         elseif(_case STREQUAL "driller")
@@ -2206,6 +2250,8 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
             set(_args --frames 1400 ${_aa1_switch})
         elseif(_case STREQUAL "bounce")
             set(_args --frames 2300 ${_bb1_hang})
+        elseif(_case STREQUAL "bridge")
+            set(_args --frames 1400 ${_ii2_bridge})
         else()
             set(_args --frames 3800 ${_intro_story})
         endif()

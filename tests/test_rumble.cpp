@@ -919,3 +919,20 @@ TEST(rumble, bouncing_on_the_tether_below_the_other) {
         CHECK_EQ(count(d.update(*m), Event::Bounce), 0);
     }
 }
+
+TEST(rumble, the_small_bridge_giving_way) {
+    auto m = level();
+    rumble::Detector d;
+    step(d, *m);
+    const auto hits = step(d, *m, {call(0x89AE06, 0x31)});
+    CHECK_EQ(hits.size(), size_t(1));
+    CHECK(hits[0].event == Event::Crumble);
+    CHECK(hits[0].who == Who::Both);
+    // 0x31 from the bonus stage's blue blocks, or the other breaking things: nothing.
+    run(d, *m, 10);
+    CHECK(step(d, *m, {call(0x8BDB58, 0x31), call(0x8985F4, 0x31), call(0x8984EC, 0x31)}).empty());
+    const rumble::Pulse crack = rumble::pulse({Event::Crumble, Who::Both, 1}, rumble::Level::Light);
+    const rumble::Pulse boss = rumble::pulse({Event::Enemy, Who::Both, rumble::kBossEnemies}, rumble::Level::Light);
+    CHECK(crack.low < boss.low);
+    CHECK(crack.ms < 100);
+}

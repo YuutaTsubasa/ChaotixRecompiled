@@ -78,13 +78,14 @@ const char* event_name(Event e) {
     case Event::Saucer: return "saucer";
     case Event::Switch: return "switch";
     case Event::Bounce: return "bounce";
+    case Event::Crumble: return "crumble";
     }
     return "?";
 }
 
 int cooldown(Event e) {
     switch (e) {
-    case Event::Spring: case Event::Bumper: case Event::Mine: case Event::Capsule: return 8;
+    case Event::Spring: case Event::Bumper: case Event::Mine: case Event::Capsule: case Event::Crumble: return 8;
     case Event::Monitor: case Event::Spindash: return 4;
     case Event::Explosion: return 12;
     case Event::Switch: return kSwitchGap;
@@ -153,6 +154,8 @@ Pulse pulse(const Hit& h, Level level) {
     case Event::Saucer: p = {0x1000, 0x0C00, 150}; break;
     case Event::Switch: p = {0x1800, 0x2800, 60}; break;
     case Event::Bounce: p = {0x1C00, 0x0800, 60}; break;
+    // A bridge giving way: a short crack, between a monitor and a bumper.
+    case Event::Crumble: p = {0x2800, 0x3800, 90}; break;
     }
     p.low = scale(p.low, level);
     p.high = scale(p.high, level);

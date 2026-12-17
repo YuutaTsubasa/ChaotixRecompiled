@@ -97,12 +97,14 @@ enum class Event : uint8_t {
     // (kHeldObjects), a switch pressed, one of the two bouncing on the
     // tether below the other.
     Lift, Ships, Press, Saucer, Switch, Bounce,
+    // ISOLATED ISLAND's small bridge that gives way.
+    Crumble,
 };
-inline constexpr int kEventCount = int(Event::Bounce) + 1;
+inline constexpr int kEventCount = int(Event::Crumble) + 1;
 // "enemy", "hurt", "rings", "tether", "spring", "monitor", "warp", "throw",
 // "spindash", "approach", "explosion", "capsule", "bumper", "mine", "leave",
 // "dash", "launch", "drill", "drillblast", "lift", "ships", "press",
-// "saucer", "switch", "bounce"
+// "saucer", "switch", "bounce", "crumble"
 const char* event_name(Event e);
 
 // Whose character it happened to: the player's (player 1's) or the partner's
@@ -257,6 +259,11 @@ inline constexpr Site kSites[] = {
     {0x89FB60, 0x4A, Event::Switch, SiteWho::Both}, {0x89FC34, 0x4A, Event::Switch, SiteWho::Both},
     {0x89FD08, 0x4A, Event::Switch, SiteWho::Both}, {0x89FDDC, 0x4A, Event::Switch, SiteWho::Both},
     {0x8A5870, 0x4A, Event::Switch, SiteWho::Both},
+    // The small bridge that gives way (object 0x9C, $89AD3C: ISOLATED
+    // ISLAND, TRAINING) under a character that lands on it curled up: it
+    // breaks into pieces with sound 0x31. Not 0x31 from elsewhere (the bonus
+    // stage's blue blocks, $8BDB58).
+    {0x89AE06, 0x31, Event::Crumble, SiteWho::Both},
 };
 // The bonus stage's score item adds 500 ($8BDAE6) right after this sound: a
 // rise of the score that is not an enemy.

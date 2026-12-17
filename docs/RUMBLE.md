@@ -55,6 +55,7 @@ were found.
 | AMAZING ARENA's weighted spring pressed (`press`, then `launch`) | its state (object 0x38, word `+2A`) is 4 with both on it (byte `+2D` = 2); sound 0x52 as it throws them | held: 0x1800, 0x2000; 150 ms every 4 frames. Launch: as the dash panel's |
 | AMAZING ARENA's saucer carrying the two (`saucer`) | its state (object 0x1C, word `+2A`) is 8 or 0x18 | held: 0x1000, 0x0C00; 150 ms every 4 frames |
 | A switch pressed (`switch`) | sound 0x4A from a switch | 0x1800, 0x2800; 60 ms, once a press |
+| A small bridge giving way (`crumble`) | sound 0x31 from the bridge (object 0x9C) as it breaks | 0x2800, 0x3800; 90 ms |
 | Bouncing on the tether below the other (`bounce`) | one of the two in the air below the other, who holds on, as the tether's force rises to 0x18 | 0x1C00, 0x0800; 60 ms |
 
 STRONG is 1.75 times as strong (up to the motors' maximum) and 1.25 times as
@@ -63,7 +64,7 @@ the longer of the two. No pulse is longer than 525 ms (a warp at STRONG).
 
 The same event for the same character is not felt again within a few frames
 (`rumble::cooldown`): 8 for springs, bumpers, mines and the capsule, 4 for
-monitors and spin dash revs, 16 for a bounce, 12 for explosions, 30 for warps, leaving, the
+monitors and spin dash revs, 8 for a bridge giving way, 16 for a bounce, 12 for explosions, 30 for warps, leaving, the
 launch, the driller blowing up and towards the screen. Two springs at once (both characters) are one
 pulse each, and a boss's chain of explosions, one every 8 frames, is a beat
 of one every 16 rather than a buzz.
@@ -273,6 +274,17 @@ weighted spring from 1061 to 1089 and its launch at 1093, the saucer from
 1106 to 1366, a light switch pushed for 40 frames (its sound 1301-1340)
 felt once at 1301.
 
+The small bridge that gives way (issue #194's third list, "the tutorial
+stage"): object 0x9C (`$89AD3C`), a short bridge between two rock walls in
+ISOLATED ISLAND (`--stage 300:6:2:...`, x 0x830, y 0x270; TRAINING has it
+too). While a character stands on it curled up (its status word `+24` bit 4)
+it breaks (state 4, `$89ADF6`): its picture goes, pieces fall, and it asks
+for sound 0x31, returning to `$89AE06`; that is felt as `crumble`, a short
+crack. 0x31 is also the bonus stage's blue blocks' sound (`$8BDB58`) and the
+falling platforms' elsewhere (objects 0x140, 0xB8, 0x144), which are not
+felt. With the two held beside it until it is loaded and then put on it
+curled up (`rumble_isolated_islands_bridge_gives_way`), it gives way at 1246.
+
 A bounce on the tether: when one of the two hangs below the other -- the
 partner below Knuckles climbing a wall, or below a character standing on a
 ledge -- it bobs on the ring, and the tether's force (`FFFCE2`) goes from 0
@@ -287,6 +299,7 @@ caught by the tether in the air below the other (pictures checked); the
 BOTANIC BASE 1 run with Knuckles climbing gives one every 34-40 frames for
 as long as Espio hangs (1879-2288).
 
+### Looked for and left out
 
 - The special stage's goal or a warp ring out of it: the stage is cleared
   when its LIMITS count reaches the target (SDRAM `0x7DF1`, `0x7DF2`), and no
@@ -295,14 +308,6 @@ as long as Espio hangs (1879-2288).
   (0x5C, 0x6D) after it, which are not play. Leaving it by COURSE OUT is felt.
   An unidentified 0x42 from `$885BA2` (stage 0 seed 3 at 1510, stage 1 at
   1302) is not felt.
-- TRAINING's small collapsing bridge (issue #194's third list, item 8):
-  not found. Random play and walking through TRAINING's levels 0-4 at each
-  time of day found no sound of anything breaking or falling (0x31 is the
-  game's crumble sound, from objects 0x140, 0xB8 and 0x144, none of them in
-  TRAINING, and from the breakable block 0x9C, no bridge), and none of TRAINING's objects (0x24, 0x74, 0x78, 0x98,
-  0x9C, 0xF4, 0xFC, 0x100, 0x10C, 0x164, 0x1C8, 0x1D4, 0x1D8, 0x1E0, 0x270,
-  0x274, 0x308, 0x314) falls apart: the ones near the screenshot's place are
-  the lessons that wait for both characters. Not felt until it is found.
 - The other bosses' explosions: BOTANIC BASE 5's and the final battle's are
   checked; the other attractions' bosses use the same explosion object
   (0x40 at `$8BCBDA`), so they should be felt the same, but were not played.
@@ -415,7 +420,8 @@ setting.
   what is no switch not; the bonus stage's springs and monitors, not its
   signs or blocks; a bounce on the tether felt each time it catches the one
   below (either of the two), not too soon after, and not side by side,
-  jumping, both in the air or without the tether.
+  jumping, both in the air or without the tether; the small bridge giving
+  way, and 0x31 from anything else not.
 - `tests/test_menu.cpp`: the RUMBLE row cycles OFF, LIGHT, STRONG; the setting
   is kept, and a file without it, or with a value it does not know, is OFF;
   LIGHT and STRONG picked send a sample, OFF none.
@@ -445,8 +451,10 @@ setting.
   once at 1301; the bonus stage's springs (1898, 2098), its picture (2590),
   ten rings (2904) and 500 points (830); Espio bouncing below Knuckles in
   BOTANIC BASE 1 from 1879 to 2288 (12 bounces), and in the tether test
-  two bounces around its pulls. `rumble_on_and_off_play_the_same_*` runs the
+  two bounces around its pulls; ISOLATED ISLAND's bridge giving way at 1246,
+  and the bonus stage's blue block (the same sound) not felt.
+  `rumble_on_and_off_play_the_same_*` runs the
   lobby, a special stage, the INTRODUCTION, the driller, the lift, the
-  ships, the weighted spring, the saucer, the light switch and the bounces
-  with rumble STRONG and with it off, and compares the whole machine's
+  ships, the weighted spring, the saucer, the light switch, the bounces and
+  the bridge with rumble STRONG and with it off, and compares the whole machine's
   fingerprint every 50 frames.
