@@ -356,7 +356,7 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "# The game's music and its sound effects, in percent of Volume\n");
     std::fprintf(f, "MusicVolume = %d\nEffectsVolume = %d\n\n", music_volume, effects_volume);
     std::fprintf(f, "[Cheats]\n# Built-in: rings, speed, chaosrings. Codes: Action Replay codes switched on, separated by\n");
-    std::fprintf(f, "# commas, e.g. FFE009:63, FFADFC:01+FFAEBC:01; CodesOff: those switched off. All of them are\n");
+    std::fprintf(f, "# commas, e.g. FFE009:63, FFE008:00+FFE009:63; CodesOff: those switched off. All of them are\n");
     std::fprintf(f, "# also in OPTIONS > EXTRAS > CHEATS (codes: CODES). Awards and time attack records are not\n");
     std::fprintf(f, "# earned with any cheat on.\n");
     std::string enabled, on_codes, off_codes;

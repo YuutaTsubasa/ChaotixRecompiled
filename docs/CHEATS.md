@@ -21,8 +21,25 @@ OPTIONS > EXTRAS > CHEATS switches the built-in ones on and off:
 | key | menu | effect | checked by |
 | --- | --- | --- | --- |
 | `rings` | 99 RINGS | the ring count stays at 99 (`FFE009:63`) | the HUD and RAM read 99 throughout a level |
-| `speed` | SPEED SHOES | both characters keep speed shoes (`FFADFC:01`, `FFAEBC:01`) | holding right in BOTANIC BASE 1 takes the camera over 100 px further than without |
+| `speed` | SPEED SHOES | both characters keep speed shoes (the timer at +$34 of each one's status object kept at `$0100` or more) | holding right in BOTANIC BASE 1 takes the camera over 100 px further than without; AMAZING ARENA 1 with PARTNER SOLO keeps running (issue #216) |
 | `chaosrings` | ALL CHAOS RINGS | you hold all six Chaos Rings (`FFE01B` raised to 6, never lowered) | with `ChaosForms` on, 50 rings and a jump in the air transform both characters |
+
+SPEED SHOES is not the community's code `FFADFC:01+FFAEBC:01` as it was up
+to 0.18.1 (issue #216). Those two bytes are the speed shoes timers only where
+the level puts the characters' status objects at `$FFADC8` and `$FFAE88`
+(BOTANIC BASE 1 and most first levels). Other levels put the objects
+elsewhere: in AMAZING ARENA 1 the partner's own object is at `$FFADC8`, and
+`FFADFC` is its +$34. With PARTNER SOLO the partner is kept away there, and
++$34 is how far its shrinking has got: held at `$01xx` it shrank on to
+nothing, and the game, dividing by that size ($928F40), stopped with a
+division by zero two seconds into the level. The built-in cheat now finds
+each character's status object (the word at +$3A of its object, the objects
+at `$FFE034` and `$FFE036`) every frame, in the attractions' levels and the
+final battle only, and only raises the timer's high byte to 1, so a monitor's
+longer time or a Chaos Form's is kept. The community's code can still be
+typed in CODES, as a cheat cartridge would take it.
+
+![AMAZING ARENA 1, PARTNER SOLO, SPEED SHOES and 99 RINGS: stopped at 0'02"10 in 0.18.1, running on now](images/issue-216-solo-speed-shoes.png)
 
 Any other codes go in CHEATS > CODES (issue #181):
 

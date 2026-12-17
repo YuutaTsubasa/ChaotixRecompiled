@@ -1843,6 +1843,20 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         set_tests_properties(tether_${_p}_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
             PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
     endforeach()
+    # Issue #216: AMAZING ARENA 1 with PARTNER SOLO and the SPEED SHOES
+    # cheat stopped 2 s in (the level clock FFE010 stuck at 0x86, the 68K in
+    # the game's exception loop at $880B2E): the cheat wrote FFADFC, which
+    # there is the partner's own object +$34, and held the partner's shrink
+    # going until its size was 0 and the game divided by it ($928F40). The
+    # cheat now writes each character's status object (+$3A) wherever it is:
+    # the clock runs on to 0x2EA, and Knuckles, holding right, is at x 0x6F2
+    # by frame 1000 (0x45E without speed shoes; 0x28D, stopped, on 0.18.1).
+    add_test(NAME cheat_speed_shoes_in_amazing_arena_1_with_solo_keeps_running
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep
+                --level-select --stage 300:2:1:0:2:7:0 --tether-partner solo --cheat speed --press 700:right:2000
+                --peek-every 500:AD10:2 --peek-every 500:E010:2)
+    set_tests_properties(cheat_speed_shoes_in_amazing_arena_1_with_solo_keeps_running PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 1000 AD10 06F2\npeek 1000 E010 00D6\npeek 1500 AD10 06F2\npeek 1500 E010 02EA\n.*lockstep: 1500 frames bit-identical")
     # ZONE TOUR with PARTNER NONE plays as TOUR, not as SOLO.
     add_test(NAME zone_tour_partner_none_lends_the_partner
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep --zone-tour 3:0:2:7:0:none)
