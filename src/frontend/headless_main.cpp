@@ -55,6 +55,7 @@
 #include "frontend/input_display.h"
 #include "frontend/livesplit.h"
 #include "frontend/netplay_headless.h"
+#include "frontend/vs_race_headless.h"
 #include "frontend/speedrun.h"
 #include "frontend/rumble.h"
 #include "renderer/game_font.h"
@@ -410,6 +411,8 @@ int main(int argc, char** argv) {
     // Netplay runs (issue #46, frontend/netplay_headless.cpp) are a mode of
     // their own: two peers, through the netplay session.
     if (is_netplay_headless(argc, argv)) return netplay_headless_main(argc, argv);
+    // VS RACE (issue #203, frontend/vs_race_headless.cpp): two games racing.
+    if (is_vs_headless(argc, argv)) return vs_headless_main(argc, argv);
     std::string rom_path, out_dir = ".";
     uint64_t frames = 600;
     std::set<uint64_t> shots;

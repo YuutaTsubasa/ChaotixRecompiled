@@ -99,6 +99,7 @@ add_library(chaotix_runtime STATIC
     src/frontend/backdrop.cpp
     src/frontend/portrait.cpp
     src/frontend/ghost.cpp
+    src/frontend/vs_race.cpp
     src/frontend/save_transfer.cpp
     src/frontend/rumble.cpp
     src/input/input.cpp
@@ -110,6 +111,7 @@ add_library(chaotix_runtime STATIC
     src/net/loopback.cpp
     src/net/udp_socket.cpp
     src/net/machine_game.cpp
+    src/net/vs_link.cpp
 )
 target_include_directories(chaotix_runtime PUBLIC src)
 # TIME ATTACK ghosts run their machine on a thread of their own (frontend/ghost.h).
@@ -175,7 +177,8 @@ if(CHAOTIX_GENERATED_SOURCES)
 endif()
 
 # Headless runner: deterministic frame execution, screenshots, validation.
-add_executable(chaotix_headless src/frontend/headless_main.cpp src/frontend/netplay_headless.cpp)
+add_executable(chaotix_headless src/frontend/headless_main.cpp src/frontend/netplay_headless.cpp
+    src/frontend/vs_race_headless.cpp)
 target_link_libraries(chaotix_headless PRIVATE chaotix_game)
 chaotix_set_warnings(chaotix_headless)
 

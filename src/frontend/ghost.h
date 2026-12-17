@@ -126,6 +126,10 @@ public:
     // The run is over with this time: the ghost, or false if nothing was
     // recorded. Disarms either way.
     bool finish(const Machine& m, int time, int64_t now_unix, Ghost& out);
+    // The run as recorded so far: the start state once the stage has been
+    // taken, the pads and the settings changes since (VS RACE online sends
+    // them to the other player as they come, frontend/vs_race.h).
+    const Ghost& recorded() const { return ghost_; }
 
 private:
     bool armed_ = false, recording_ = false;
@@ -208,6 +212,18 @@ public:
     // `rom` must be the live machine's (patches and all). False (and why) if
     // the ghost's start state does not load.
     bool start(const Rom& rom, Ghost g, bool threaded, std::string* why);
+    // VS RACE online (issue #203, frontend/vs_race.h): the other player's
+    // game, played as it comes over the network. It starts from their start
+    // state (`g` without inputs, its first settings at frame 0); feed() adds
+    // pads and settings changes as they arrive. advance() asks for a frame as
+    // ever, but a frame is only run once its pads are here: until then the
+    // ghost holds where it is, and catches up when they come. A live run has
+    // no recorded end, so it ends with its level and is never a desync.
+    bool start_live(const Rom& rom, Ghost g, bool threaded, std::string* why);
+    void feed(const std::vector<uint32_t>& pads, const std::vector<SettingsChange>& changes);
+    // Frames whose pads have been fed (live), and frames asked for.
+    uint64_t fed() const;
+    uint64_t asked() const;
     void stop();
     bool active() const { return started_; }
     const Ghost& ghost() const { return ghost_; }
@@ -227,13 +243,16 @@ public:
 private:
     void run_one();
     void worker();
+    // Live, run in step: the frames asked for whose pads are here.
+    void pump();
+    bool runnable() const;   // under mu_: a frame asked for can run now
 
     Ghost ghost_;
     std::unique_ptr<Machine> m_;
     time_attack::Run run_;
     Frame held_;   // captured at the end of the last frame, shown in the next
     size_t next_setting_ = 0;
-    bool started_ = false, threaded_ = false;
+    bool started_ = false, threaded_ = false, live_ = false;
 
     mutable std::mutex mu_;
     std::condition_variable cv_;      // the worker: more frames to run, or quit
