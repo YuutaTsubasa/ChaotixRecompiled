@@ -82,6 +82,17 @@ inline constexpr uint32_t kInvincibleMonitorReturn = 0x8901E8;
 // the driver's and patches::kSoundDone takes out before letting the bus go.
 inline constexpr uint8_t kQuietSound = 0x7F;
 
+// The status object of the player (0) or the partner (1): the word at +$3A
+// of the character's object, 0 if either is not a work RAM address. Where
+// the objects are differs from level to level (BOTANIC BASE 1 $FFAD48 and
+// $FFAE08, AMAZING ARENA 1 $FFAD08 and $FFADC8, ...), so it is always read.
+uint16_t status_of(const Machine& m, int who);
+// The speed shoes timer, a word in the status object.
+inline constexpr uint32_t kStatusShoes = 0x34;
+// Where the characters and their status objects are taken to be in play: the
+// attractions' levels and the final battle.
+bool in_level(const Machine& m);
+
 // Whether a form is on (the mod on, in a level): monitors are then quiet.
 bool quiet_monitors(const Machine& m);
 // Whether the request of `id` by the code returning to `ret` is the

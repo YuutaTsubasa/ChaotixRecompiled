@@ -26,6 +26,44 @@ TEST(cheats, chaos_rings_only_raises_the_count) {
     CHECK_EQ(int(m->wram[0xE01B]), 9);  // never lowered
 }
 
+TEST(cheats, speed_shoes_follow_the_status_objects) {
+    // Issue #216: AMAZING ARENA 1 puts Knuckles at $FFAD08 (status $FFAD88)
+    // and the partner at $FFADC8 (status $FFAE48). The shoes timers' high
+    // bytes are raised there, not at FFADFC (the partner's own +$34) and
+    // FFAEBC as the community's code has it.
+    const cheats::Cheat* speed = nullptr;
+    for (const auto& c : cheats::builtin())
+        if (std::string(c.key) == "speed") speed = &c;
+    CHECK(speed != nullptr);
+    if (!speed) return;
+    auto m = std::make_unique<Machine>();
+    auto w16 = [&](uint32_t a, uint16_t v) { m->wram[a] = uint8_t(v >> 8); m->wram[a + 1] = uint8_t(v); };
+    w16(0xDFDE, 0x18);  // a level
+    w16(0xDFF2, 2);     // AMAZING ARENA
+    w16(0xDFF4, 1);
+    w16(0xE034, 0xAD08);
+    w16(0xE036, 0xADC8);
+    w16(0xAD08 + 0x3A, 0xAD88);
+    w16(0xADC8 + 0x3A, 0xAE48);
+    w16(0xAE48 + 0x34, 0x0400);  // a monitor's longer time: kept
+    cheats::apply(*m, speed->writes);
+    CHECK_EQ(int(m->wram[0xAD88 + 0x34]), 0x01);
+    CHECK_EQ(int(m->wram[0xAE48 + 0x34]), 0x04);
+    CHECK_EQ(int(m->wram[0xADFC]), 0);
+    CHECK_EQ(int(m->wram[0xAEBC]), 0);
+    // Not in the lobby (zone 7, level 0): nothing is written.
+    m->wram[0xAD88 + 0x34] = 0;
+    w16(0xDFF2, 7);
+    w16(0xDFF4, 0);
+    cheats::apply(*m, speed->writes);
+    CHECK_EQ(int(m->wram[0xAD88 + 0x34]), 0);
+    // A character without a status object yet (+$3A not set): nothing.
+    w16(0xDFF2, 2);
+    w16(0xAD08 + 0x3A, 0);
+    cheats::apply(*m, speed->writes);
+    CHECK_EQ(int(m->wram[0xAD88 + 0x34]), 0);
+}
+
 TEST(cheats, parses_action_replay_codes) {
     std::vector<cheats::Write> w;
     CHECK(cheats::parse_codes("FFE009:63", w));

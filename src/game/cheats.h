@@ -18,6 +18,16 @@ class Machine;
 
 namespace chaotix::cheats {
 
+// What a Write's addr is counted from.
+enum class Base : uint8_t {
+    WorkRam,        // nothing: addr is the low word of the byte's address
+    // A character's status object (chaos_forms::status_of), wherever the
+    // level put it; nothing is written outside the attractions' levels and
+    // the final battle (chaos_forms::in_level) or while there is none.
+    PlayerStatus,
+    PartnerStatus,
+};
+
 // Byte of 68K work RAM ($FF0000-$FFFFFF), by the low word of its address.
 struct Write {
     uint16_t addr;
@@ -25,6 +35,7 @@ struct Write {
     // false: the byte is set to `value`. true: it is only raised to it, so a
     // count that is already higher (Chaos Rings go on to 11) is left alone.
     bool at_least = false;
+    Base base = Base::WorkRam;  // the codes the player types are always WorkRam
 };
 
 struct Cheat {

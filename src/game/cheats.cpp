@@ -1,5 +1,6 @@
 // See cheats.h.
 #include "game/cheats.h"
+#include "runtime/chaos_forms.h"
 #include "runtime/system.h"
 #include <algorithm>
 #include <cctype>
@@ -12,7 +13,17 @@ const std::vector<Cheat>& builtin() {
     // from the same list did nothing visible and are left to the config.
     static const std::vector<Cheat> kCheats = {
         {"rings", "99 RINGS", "the ring count stays at 99", {{0xE008, 0x00}, {0xE009, 0x63}}},
-        {"speed", "SPEED SHOES", "both characters keep speed shoes", {{0xADFC, 0x01}, {0xAEBC, 0x01}}},
+        // The speed shoes timer is a word in each character's status object
+        // (chaos_forms::kStatusShoes); its high byte kept at 1 or more keeps
+        // them on. The community's code, FFADFC:01+FFAEBC:01, is where those
+        // bytes are in BOTANIC BASE 1, but the objects are elsewhere in other
+        // levels: in AMAZING ARENA 1 FFADFC is the partner's own object, and
+        // with PARTNER SOLO that byte held the partner away until its size
+        // reached 0 and the game divided by it, which stopped it two seconds
+        // in (issue #216).
+        {"speed", "SPEED SHOES", "both characters keep speed shoes",
+         {{chaos_forms::kStatusShoes, 0x01, true, Base::PlayerStatus},
+          {chaos_forms::kStatusShoes, 0x01, true, Base::PartnerStatus}}},
         // The Chaos Rings held are the word at $FFE01A (special stages won, 6
         // is all of them); the high byte is left as the game has it.
         {"chaosrings", "ALL CHAOS RINGS", "you hold all six Chaos Rings",
@@ -154,8 +165,15 @@ std::vector<std::string> split_code_list(const std::string& line) {
 
 void apply(Machine& m, const std::vector<Write>& writes) {
     for (const Write& w : writes) {
-        if (w.at_least) m.wram[w.addr] = std::max(m.wram[w.addr], w.value);
-        else m.wram[w.addr] = w.value;
+        uint16_t addr = w.addr;
+        if (w.base != Base::WorkRam) {
+            if (!chaos_forms::in_level(m)) continue;
+            const uint16_t st = chaos_forms::status_of(m, w.base == Base::PartnerStatus ? 1 : 0);
+            if (!st) continue;
+            addr = uint16_t(st + w.addr);
+        }
+        if (w.at_least) m.wram[addr] = std::max(m.wram[addr], w.value);
+        else m.wram[addr] = w.value;
     }
 }
 

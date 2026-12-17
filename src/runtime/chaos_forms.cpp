@@ -31,7 +31,7 @@ constexpr uint32_t kLevelClock = 0xE010;
 constexpr uint32_t kPlayerChar = 0xE038, kPartnerChar = 0xE03A;  // id x 4
 constexpr uint32_t kPlayerObject = 0xE034, kPartnerObject = 0xE036;
 constexpr uint32_t kObjState = 0x07, kObjStatus = 0x3A;
-constexpr uint32_t kStatInvincible = 0x32, kStatShoes = 0x34;
+constexpr uint32_t kStatInvincible = 0x32, kStatShoes = kStatusShoes;
 constexpr uint16_t kModeLevel = 0x18;
 // Where a form is allowed: the attractions (zones 0-4), and WORLD ENTRANCE
 // (zone 7) level 2, the final battle, but not its lobby (levels 0 and 1), nor
@@ -181,7 +181,8 @@ void rise(Machine& m) {
     }
 }
 
-// The status object of the player (0) or the partner (1), 0 if none.
+} // namespace
+
 uint16_t status_of(const Machine& m, int who) {
     const uint16_t obj = rd16(m, who ? kPartnerObject : kPlayerObject);
     if (!valid_ptr(obj)) return 0;
@@ -195,6 +196,8 @@ bool in_level(const Machine& m) {
     if (zone <= kLastAttraction) return true;
     return zone == kWorldEntrance && rd16(m, kLevel) == kFinalBattle;
 }
+
+namespace {
 
 // The goal sign has been touched or the boss beaten: the level is ending.
 bool level_over(const Machine& m) {
