@@ -3486,3 +3486,73 @@ TEST(menu, retroachievements_pop_up_size_is_small_by_default_and_kept) {
     }
     std::filesystem::remove(path);
 }
+
+TEST(menu, retroachievements_pop_up_corner_is_top_right_by_default_and_kept) {
+    // Issue #207, again: POP-UP CORNER, TOP RIGHT (the default) or BOTTOM
+    // LEFT, on the RETROACHIEVEMENTS page under POP-UP SIZE, kept in
+    // chaotix.ini as PopupCorner.
+    Config cfg;
+    cfg.set_defaults();
+    CHECK(cfg.ra_popup_top_right);
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    h.ra_available = [] { return true; };
+    h.ra_status = [] { return std::string("NOT LOGGED IN"); };
+    m.set_hooks(h);
+    open_category(m, "EXTRAS");
+    CHECK(select_row(m, "RETROACHIEVEMENTS"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "retroachievements");
+    CHECK(select_row(m, "POP-UP CORNER"));
+    CHECK_STR(m.selected_value(), "TOP RIGHT");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK(!cfg.ra_popup_top_right);
+    CHECK_STR(m.selected_value(), "BOTTOM LEFT");
+    CHECK(cfg.ra_popup_small);  // only the corner changed
+    CHECK(!cfg.ra_enabled);
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK(cfg.ra_popup_top_right);
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK(!cfg.ra_popup_top_right);
+
+    const std::string path = (std::filesystem::temp_directory_path() / "chaotix_ra_corner_test.ini").string();
+    auto read_text = [&] {
+        std::string text;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            char buf[4096];
+            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+            std::fclose(f);
+        }
+        return text;
+    };
+    CHECK(cfg.save(path));
+    CHECK(read_text().find("PopupCorner = BottomLeft") != std::string::npos);
+    Config back;
+    CHECK(back.load(path));
+    CHECK(!back.ra_popup_top_right);
+    CHECK(back.ra_popup_small);
+    back.ra_popup_top_right = true;
+    CHECK(back.save(path));
+    CHECK(read_text().find("PopupCorner = TopRight") != std::string::npos);
+    Config again;
+    CHECK(again.load(path));
+    CHECK(again.ra_popup_top_right);
+
+    // A file from before it (no PopupCorner) or with a value it does not
+    // know: TOP RIGHT. The size is its own setting.
+    for (const char* body : {"[RetroAchievements]\nEnabled = true\nPopupSize = Normal\n",
+                             "[RetroAchievements]\nEnabled = true\nPopupSize = Normal\nPopupCorner = Middle\n"}) {
+        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fputs(body, f);
+            std::fclose(f);
+        }
+        Config old;
+        old.ra_popup_top_right = false;
+        CHECK(old.load(path));
+        CHECK(old.ra_enabled);
+        CHECK(old.ra_popup_top_right);
+        CHECK(!old.ra_popup_small);
+    }
+    std::filesystem::remove(path);
+}

@@ -453,9 +453,11 @@ takes no hardcore unlocks from them. Off by default; OPTIONS > EXTRAS >
 RETROACHIEVEMENTS switches it on and logs in with your RA account. The
 password is sent once and never stored: the device keeps only the token RA
 gives back, in `Config/retroachievements.ini` (LOG OUT removes it). RA's
-notices (logged in, the set loaded, unlocks) are small pop-ups in the lower
-left corner, about half the size of the awards' banners (issue #207);
-POP-UP SIZE on the same page makes them NORMAL, the awards' size. It pauses
+notices (logged in, the set loaded, unlocks) are small pop-ups in the top
+right corner, under the speedrun timer, SHOW FPS and the touch screen's
+award counter when those are up, about half the size of the awards' banners
+(issue #207); POP-UP SIZE on the same page makes them NORMAL, the awards'
+size, and POP-UP CORNER puts them in the lower left instead. It pauses
 while the game is not the original one: with cheats, ROM patches or the
 gameplay mods on, and in LEVEL SELECT, TIME ATTACK, ZONE TOUR and netplay.
 See [docs/RETROACHIEVEMENTS.md](docs/RETROACHIEVEMENTS.md).
