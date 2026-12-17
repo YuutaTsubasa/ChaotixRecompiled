@@ -1829,6 +1829,13 @@ void Menu::build_retro() {
         forget_password();
         if (hooks_.ra_logout) hooks_.ra_logout();
     }, "forget the account on this device"});
+    // Issue #207: RA's pop-ups, about half the size in the lower left corner
+    // (the default) or the size of the program's own notices.
+    items_.push_back({"POP-UP SIZE", [c] { return std::string(c->ra_popup_small ? "SMALL" : "NORMAL"); },
+                      [c](int s) {
+                          if (s) c->ra_popup_small = !c->ra_popup_small;
+                      },
+                      "RetroAchievements' notices on screen"});
     Item note{"PAUSED WITH CHEATS, LEVEL SELECT, TIME ATTACK", {}, {}};
     note.read_only = true;
     items_.push_back(std::move(note));
