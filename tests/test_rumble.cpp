@@ -187,6 +187,167 @@ TEST(rumble, the_dash_panel_stops_on_a_pause_a_new_scene_or_in_time) {
     }
 }
 
+namespace {
+
+// TECHNO TOWER 5 with its driller among the level's objects: the list at
+// FFE02C holds another object first, then the driller, in `state`.
+constexpr uint32_t kDriller = 0xAE88, kOther = 0xB3C8;
+
+std::unique_ptr<Machine> techno_tower(uint16_t state) {
+    auto m = level();
+    wr16(*m, rumble::kZone, 3);
+    wr16(*m, rumble::kLevel, 5);
+    wr16(*m, rumble::kObjectList, uint16_t(kOther));
+    wr16(*m, kOther + 6, 0x01D0);  // a block of the wall
+    wr16(*m, kOther, uint16_t(kDriller));
+    wr16(*m, kDriller + 6, rumble::kDrillObject);
+    wr16(*m, kDriller + rumble::kDrillState, state);
+    wr16(*m, kDriller, 0);
+    return m;
+}
+
+void drill_state(Machine& m, uint16_t state) { wr16(m, kDriller + rumble::kDrillState, state); }
+
+rumble::SoundCall drill_explosion() { return call(rumble::kExplosionSite, rumble::kDrillExplosion, 0xCBD0); }
+
+} // namespace
+
+TEST(rumble, the_driller_holds_while_it_drills) {
+    auto m = techno_tower(0x0C);  // driving towards the wall: nothing
+    rumble::Detector d;
+    CHECK(run(d, *m, 30).empty());
+    drill_state(*m, rumble::kDrillDrilling);
+    auto hits = step(d, *m);
+    CHECK_EQ(count(hits, Event::Drill), 1);
+    CHECK(hits[0].who == Who::Both);
+    // Held: a pulse every kDrillRefresh frames, each lasting past the next
+    // (a pass may run two frames), and not much longer.
+    int pulses = 0;
+    for (int f = 0; f < 100; ++f) pulses += count(step(d, *m), Event::Drill);
+    CHECK_EQ(pulses, 100 / rumble::kDrillRefresh);
+    const rumble::Pulse p = rumble::pulse({Event::Drill, Who::Both, 1}, rumble::Level::Light);
+    CHECK(int(p.ms) > 2 * rumble::kDrillRefresh * 1000 / 60);
+    CHECK(int(p.ms) <= 10 * 1000 / 60);
+    // Low to moderate: below a hit.
+    const rumble::Pulse hurt = rumble::pulse({Event::Hurt, Who::Player, 1}, rumble::Level::Light);
+    CHECK(p.low < hurt.low);
+    // The wall gone, it breaks down: no more at once.
+    drill_state(*m, rumble::kDrillBreaking);
+    CHECK_EQ(count(run(d, *m, 50), Event::Drill), 0);
+    drill_state(*m, 0x18);  // a wreck
+    CHECK(run(d, *m, 50).empty());
+}
+
+TEST(rumble, the_driller_stops_on_a_pause_a_new_scene_its_end_or_in_time) {
+    for (const int how : {0, 1, 2, 3, 4, 5}) {
+        auto m = techno_tower(0x0C);
+        rumble::Detector d;
+        run(d, *m, 2);
+        drill_state(*m, rumble::kDrillDrilling);
+        CHECK_EQ(count(step(d, *m), Event::Drill), 1);
+        if (how == 0) m->zram[rumble::kZ80Paused] = 2;
+        if (how == 1) wr16(*m, rumble::kLevel, 4);
+        if (how == 2) d.reset();
+        if (how == 3) wr16(*m, kOther, 0);           // gone from the list
+        if (how == 4) wr16(*m, kDriller + 6, 0x01D0);  // its slot now another object
+        int pulses = 0;
+        for (int f = 0; f < rumble::kDrillLongest + 50; ++f) pulses += count(step(d, *m), Event::Drill);
+        if (how == 0) {
+            // Paused: none; unpaused, it goes on (the first frame only looks).
+            CHECK_EQ(pulses, 0);
+            m->zram[rumble::kZ80Paused] = 0;
+            CHECK_EQ(count(run(d, *m, 2), Event::Drill), 1);
+        } else if (how == 1 || how == 2) {
+            // A new scene or a reset: the first frame only looks, then on
+            // (the state still says drilling), until its time is up.
+            CHECK_EQ(pulses, rumble::kDrillLongest / rumble::kDrillRefresh + 1);
+        } else if (how == 5) {
+            CHECK_EQ(pulses, rumble::kDrillLongest / rumble::kDrillRefresh);  // after the first; then no more
+        } else {
+            CHECK_EQ(pulses, 0);
+        }
+        if (how == 5) {
+            CHECK_EQ(count(run(d, *m, 200), Event::Drill), 0);  // never for ever
+            // Stopped and started again: held again.
+            drill_state(*m, 0x0C);
+            step(d, *m);
+            drill_state(*m, rumble::kDrillDrilling);
+            CHECK_EQ(count(step(d, *m), Event::Drill), 1);
+        }
+    }
+}
+
+TEST(rumble, the_driller_blows_up_once_then_a_beat) {
+    auto m = techno_tower(rumble::kDrillDrilling);
+    rumble::Detector d;
+    run(d, *m, 2);
+    drill_state(*m, rumble::kDrillBreaking);
+    step(d, *m);
+    // Its explosions, one every 30 frames: the first a heavy knock, the rest
+    // a boss's explosion's beat; each once, however many at once.
+    auto hits = step(d, *m, {drill_explosion(), drill_explosion()});
+    CHECK_EQ(hits.size(), size_t(1));
+    CHECK(hits[0].event == Event::DrillBlast);
+    CHECK(hits[0].who == Who::Both);
+    const rumble::Pulse blast = rumble::pulse(hits[0], rumble::Level::Light);
+    const rumble::Pulse beat = rumble::pulse({Event::Explosion, Who::Both, 1}, rumble::Level::Light);
+    CHECK(blast.low > beat.low);
+    CHECK(blast.ms > beat.ms);
+    for (int i = 0; i < 4; ++i) {
+        CHECK(run(d, *m, 29).empty());
+        hits = step(d, *m, {drill_explosion(), drill_explosion()});
+        CHECK_EQ(hits.size(), size_t(1));
+        CHECK(hits[0].event == Event::Explosion);
+    }
+    // The last comes as it turns into a wreck; after that the same sound
+    // (another explosion nearby) is not the driller's.
+    CHECK(run(d, *m, 29).empty());
+    drill_state(*m, 0x18);
+    CHECK_EQ(count(step(d, *m, {drill_explosion()}), Event::Explosion), 1);
+    for (int i = 0; i < 3; ++i) {
+        run(d, *m, 30);
+        CHECK(step(d, *m, {drill_explosion()}).empty());
+    }
+}
+
+TEST(rumble, explosions_are_not_a_driller_without_one) {
+    // TECHNO TOWER 4's missile turret: the same sound from the same place,
+    // with no driller, or one that is not breaking down.
+    for (const int how : {0, 1, 2}) {
+        auto m = how == 0 ? level() : techno_tower(how == 1 ? uint16_t(0) : rumble::kDrillDrilling);
+        rumble::Detector d;
+        run(d, *m, 2);
+        int felt = 0;
+        for (int f = 0; f < 120; ++f) {
+            const auto hits = step(d, *m, f % 10 == 0 ? std::vector<rumble::SoundCall>{drill_explosion()}
+                                                      : std::vector<rumble::SoundCall>{});
+            felt += count(hits, Event::DrillBlast) + count(hits, Event::Explosion);
+        }
+        CHECK_EQ(felt, 0);
+    }
+    // A broken list (one that loops) does not hold the detector up.
+    auto m = level();
+    wr16(*m, rumble::kObjectList, uint16_t(kOther));
+    wr16(*m, kOther, uint16_t(kOther));
+    rumble::Detector d;
+    CHECK(run(d, *m, 3).empty());
+}
+
+TEST(rumble, the_driller_is_felt_by_both_who_ride_it) {
+    // Both ride it: player 1 alone, both players with two, and each machine
+    // in netplay.
+    const std::vector<rumble::Hit> hits{{Event::Drill, Who::Both, 1}};
+    const auto L = rumble::Level::Light;
+    auto r = rumble::route(hits, L, false);
+    CHECK(!r[0].none());
+    CHECK(r[1].none());
+    r = rumble::route(hits, L, true);
+    CHECK(!r[0].none());
+    CHECK(!r[1].none());
+    for (const int side : {0, 1}) CHECK(!rumble::route(hits, L, false, side)[0].none());
+    CHECK(rumble::route({{Event::DrillBlast, Who::Both, 1}}, rumble::Level::Off, true)[0].none());
+}
+
 TEST(rumble, sent_towards_the_screen_is_felt_away_for_good_is_not) {
     for (const uint16_t back : {uint16_t(0x0400), uint16_t(0xFFFF), uint16_t(0)}) {
         auto m = level();

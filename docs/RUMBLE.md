@@ -48,6 +48,8 @@ were found.
 | A mine (`mine`) | sound 0x2E (bomb) or 0x2C (spiked ball) from the special stage, 0x2C from the bonus stage's spikes | 0x7000, 0x4800; 200 ms |
 | Leaving a stage (`leave`) | sound 0x47 (COURSE OUT) from the special stage, 0x6D from the bonus stage's EXIT | 0x4000, 0x2000; 350 ms |
 | The lobby's dash panel (`dash`, `launch`) | sound 0x4D as it starts to carry the two, 0x3C as it throws them | held: 0x1800, 0x0C00; 150 ms every 4 frames. Launch: 0x6000, 0x5000; 300 ms |
+| TECHNO TOWER's driller drilling a wall (`drill`) | the drill car's state (object word `+2A`) is 0x10 | held: 0x2400, 0x3400; 150 ms every 4 frames |
+| The driller blowing up (`drillblast`, then `explosion`) | sound 0x3B from the explosion object while the drill car breaks down (state 0x14) | the first: 0x9000, 0xA000; 400 ms. The rest as a boss's explosions |
 
 STRONG is 1.75 times as strong (up to the motors' maximum) and 1.25 times as
 long. A hit that also loses rings is one pulse, the stronger of each motor and
@@ -56,7 +58,7 @@ the longer of the two. No pulse is longer than 525 ms (a warp at STRONG).
 The same event for the same character is not felt again within a few frames
 (`rumble::cooldown`): 8 for springs, bumpers, mines and the capsule, 4 for
 monitors and spin dash revs, 12 for explosions, 30 for warps, leaving, the
-launch and towards the screen. Two springs at once (both characters) are one
+launch, the driller blowing up and towards the screen. Two springs at once (both characters) are one
 pulse each, and a boss's chain of explosions, one every 8 frames, is a beat
 of one every 16 rather than a buzz.
 
@@ -183,6 +185,47 @@ a one-player game the computer's partner copies the player's buttons 16
 frames late, and its spin dash would be the player's felt a second time
 (`Hit::own_only`).
 
+### TECHNO TOWER's driller
+
+Issue #194's third list: the drill car in TECHNO TOWER 5 (`--stage
+300:3:5:...`, inside the tower, at x 0x1B1, y 0xEE3 in its object layout),
+which the two climb on and ride through a wall of four blocks. It is object
+0x128 (`$8994CC`; the object table at `$891D72`, the level's objects in the
+list that starts at `FFE02C`, next at `+0`, id at `+6`, run by `$891D2A`).
+Its state is the word `+2A`:
+
+| State | What it does | Sound |
+| --- | --- | --- |
+| 0 | waits for the player to land on it | 0x4E at `$89958E` as they do |
+| 4, 8 | waits for the partner, then starts | |
+| 0xC | drives right (4 px a frame) | |
+| 0x10 | drills the wall: within 0x40 px of it, it stops, shakes and throws up debris until its four blocks are gone (some 510 frames) | 0x4F at `$899724` once as it starts; nothing more |
+| 0x14 | breaks down: the wall falls, it shakes and burns, an explosion beside it every 30 frames, for 180 frames | 0x6A at `$8997DA` every frame; 0x3B at `$8BCBDA` from each explosion |
+| 0x18 | a wreck, for good | |
+
+Drilling asks for no sound to go by, so it is read from the state: the
+detector looks for the object with id 0x128 in the list every frame (at most
+256 steps, objects only in the upper half of work RAM) and while its state is
+0x10 a `drill` pulse comes every 4 frames, each 150 ms, as the dash panel's.
+It stops as soon as the state changes (the pulse going ends within 150 ms),
+the drill car is gone from the list, a new scene, a pause and the rest above,
+or after 900 frames whatever happens; it is held again only once the drill
+car has stopped drilling and started again.
+
+Blowing up is told by the explosion object's sound 0x3B from `$8BCBDA` while
+the drill car is in state 0x14 (or was on the frame before: its last
+explosion comes as it turns into a wreck): the first is `drillblast`, the rest
+are `explosion` beats (12 frames apart at least, so two at once are one). The
+same sound from the same place without a drill car breaking down is not felt:
+TECHNO TOWER 4's missile turret (object 0x2B0, "LOCK ON") asks for it too.
+
+The two both ride it, so both feel it, in two-player games and netplay too
+(`Who::Both`, as the dash panel). Riding it to the wall is not felt. With the
+two put beside it at x 0x170, y 0xEC0 on frame 1000 and a jump onto it
+(`rumble_techno_towers_driller_drills_and_blows_up`): on at 1096, drilling
+from 1602 to 2114, breaking down from 2115, explosions at 2145 (felt as
+`drillblast`), 2175, 2205, 2235, 2265 and 2295, a wreck from 2295 (its last explosion on that frame).
+
 ### Looked for and left out
 
 - The special stage's goal or a warp ring out of it: the stage is cleared
@@ -227,8 +270,8 @@ number, or with AUTO every pad the other player has not claimed).
   or whose state changed); enemies, the tether, explosions, the capsule, the
   warp to the special stage, the bonus stage's ring and everything in the
   special and bonus stages and the lobby (bumpers, mines, leaving, the dash
-  panel) on both (the score and the ring are shared, and the stages and the
-  lobby move the two together).
+  panel), and TECHNO TOWER's driller, on both (the score and the ring are
+  shared, and the stages, the lobby and the driller move the two together).
 - Netplay: each machine rumbles only its own pads, for its own character
   (host: the player's, joiner: the partner's) and the shared events. The
   detector looks at the game after each pass of the session, which may still
@@ -289,7 +332,13 @@ setting.
   bands and cooldown; OFF asks for nothing and STRONG for more; which
   player's pads feel what, netplay included; the device's vibrator only for
   player 1 on Android when none of their pads took the pulse; the menu's
-  sample.
+  sample; the driller held while it drills (found wherever it is in the
+  object list) and stopped at once when it stops, when it leaves the list or
+  its slot is another object's, by a pause, a new scene, `reset` or its
+  time, and held again after; its first explosion a heavy knock, the rest a
+  beat, two at once one, the last as it turns into a wreck, and the same
+  sound without a driller breaking down nothing; a list that loops does not
+  hold the detector up; both who ride it feel it.
 - `tests/test_menu.cpp`: the RUMBLE row cycles OFF, LIGHT, STRONG; the setting
   is kept, and a file without it, or with a value it does not know, is OFF;
   LIGHT and STRONG picked send a sample, OFF none.
@@ -306,6 +355,11 @@ setting.
   explosions, the special stage's bomb, bumper, COURSE OUT and spiked ball,
   the bonus stage's ring, block, EXIT and spikes, the lobby's selector and
   dash panel (and nothing after the launch), the lobby's and the
-  INTRODUCTION's capsule; most with lockstep. `rumble_on_and_off_play_the_same_*`
-  runs the lobby, a special stage and the INTRODUCTION with rumble STRONG and
-  with it off, and compares the whole machine's fingerprint every 50 frames.
+  INTRODUCTION's capsule; most with lockstep. The third list: TECHNO TOWER
+  5's driller drilling from 1602 to 2114 and blowing up from 2145 (exactly
+  135 pulses, nothing while it is ridden to the wall; lockstep), and nothing
+  of it from TECHNO TOWER 1's lift with Knuckles running into its walls, nor
+  from TECHNO TOWER 4's missile turret's explosions (the same sound from the
+  same place). `rumble_on_and_off_play_the_same_*` runs the lobby, a special
+  stage, the INTRODUCTION and the driller with rumble STRONG and with it off,
+  and compares the whole machine's fingerprint every 50 frames.
