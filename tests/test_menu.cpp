@@ -1609,6 +1609,67 @@ TEST(menu, the_settings_panel_is_plain_and_fits_its_rows) {
 // Issue #46: the NETPLAY page, from the front end: HOST and JOIN ask the app,
 // the address is typed (keyboard text, or the arrows as a pad would), the
 // port and input delay step, and the status comes from the app.
+TEST(menu, vs_race_page_sets_up_a_race_on_one_screen_or_online) {
+    // Issue #203: VS RACE on the front menu, after NETPLAY; LOCAL picks the
+    // stage and both teams, ONLINE this side's team and HOST / JOIN.
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    int local = 0, hosted = 0, joined = 0, left = 0;
+    bool active = false;
+    h.vs_start_local = [&] { ++local; active = true; };
+    h.vs_host = [&] { ++hosted; };
+    h.vs_join = [&] { ++joined; };
+    h.vs_leave = [&] { ++left; active = false; };
+    h.vs_active = [&] { return active; };
+    h.vs_status = [&] { return std::string(active ? "RACING" : "NO RACE"); };
+    m.set_hooks(h);
+    m.open_front();
+    CHECK(select_row(m, "VS RACE"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "vsrace");
+    CHECK_STR(m.selected_label(), "MODE");
+    CHECK_STR(m.selected_value(), "LOCAL");
+    CHECK(select_row(m, "ZONE"));
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_place, 1);
+    CHECK(select_row(m, "2P PLAYER"));
+    const int before = cfg.vs_player[1];
+    m.on_key(SDLK_RIGHT);
+    CHECK(cfg.vs_player[1] != before);
+    CHECK(select_row(m, "SPLIT SCREEN"));
+    CHECK_STR(m.selected_value(), "AUTO");
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_layout, 1);
+    CHECK_STR(m.selected_value(), "TOP / BOTTOM");
+    CHECK(!select_row(m, "STATUS"));  // shown, not chosen
+    CHECK(select_row(m, "START RACE"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(local, 1);
+    // Online: one team (this side's), HOST / JOIN, netplay's address.
+    CHECK(select_row(m, "MODE"));
+    m.on_key(SDLK_RIGHT);
+    CHECK(cfg.vs_online);
+    CHECK(!select_row(m, "2P PLAYER"));
+    CHECK(select_row(m, "YOUR PLAYER"));
+    CHECK(select_row(m, "HOST A RACE"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(hosted, 1);
+    CHECK(select_row(m, "JOIN A RACE"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(joined, 1);
+    CHECK(select_row(m, "ADDRESS"));
+    CHECK(select_row(m, "LEAVE THE RACE"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(left, 1);
+    // Kept in the settings file.
+    CHECK(select_row(m, "BACK"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "front");
+}
+
 TEST(menu, netplay_page_hosts_joins_and_takes_an_address) {
     Config cfg;
     cfg.set_defaults();
@@ -2073,7 +2134,7 @@ TEST(front_end, the_selected_entry_covers_push_start) {
                         CHECK(before && after);
                         // ...and a phone has the room for all of them up to
                         // LARGE.
-                        if (win.w >= 1000 && z <= 1) CHECK_EQ(others, 9);
+                        if (win.w >= 1000 && z <= 1) CHECK_EQ(others, 10);  // eleven entries with VS RACE (issue #203)
                     }
                     m.on_key(SDLK_DOWN);
                 }

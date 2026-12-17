@@ -105,6 +105,7 @@ bool save_credentials(const std::string& path, const Credentials& c) {
 
 std::string pause_reason(const Situation& s) {
     if (s.netplay) return "NETPLAY";
+    if (s.vs_race) return "VS RACE";
     if (s.time_attack) return "TIME ATTACK";
     if (s.level_select) return "LEVEL SELECT";
     if (s.zone_tour) return "ZONE TOUR";

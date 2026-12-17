@@ -80,6 +80,7 @@ struct Situation {
     bool time_attack = false;     // a TIME ATTACK run
     bool zone_tour = false;       // a ZONE TOUR stop
     bool netplay = false;         // a netplay session
+    bool vs_race = false;         // a VS RACE (issue #203)
 };
 std::string pause_reason(const Situation& s);
 

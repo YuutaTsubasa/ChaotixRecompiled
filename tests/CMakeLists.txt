@@ -50,6 +50,7 @@ add_executable(chaotix_tests
     test_input.cpp
     test_save_transfer.cpp
     test_retro_achievements.cpp
+    test_vs_race.cpp
 )
 find_package(Threads REQUIRED)  # test_game_font plays beside a backdrop thread
 target_link_libraries(chaotix_tests PRIVATE chaotix_game chaotix_runtime chaotix_retro Threads::Threads)
@@ -146,6 +147,13 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_fps_counter.py"
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
             set_tests_properties(fps_counter_stays_in_its_box PROPERTIES TIMEOUT 1200)
+            # VS RACE on one screen (issue #203): the program starts the race
+            # with each player's team, the window split one over the other
+            # in 16:9 and side by side in 32:9.
+            add_test(NAME vs_race_split_screen
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_vs_race_app.py"
+                        $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
+            set_tests_properties(vs_race_split_screen PROPERTIES TIMEOUT 900)
             # Issue #3: the front end holds the title (no attract demo while
             # it is open, the demo as ever once closed), shows only its hint
             # before PUSH START, and a press there skips to the title.
@@ -241,6 +249,16 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_ghosts.py"
                     $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}" "${CMAKE_CURRENT_SOURCE_DIR}/recordings")
         set_tests_properties(time_attack_ghosts PROPERTIES TIMEOUT 900)  # fails by its exit code
+        # VS RACE (issue #203): a finished run's ghost played by both players
+        # of a race. On one screen the same run is a dead heat and each
+        # picture has the other drawn where it is; a pause loses; online
+        # (in-process network with lag and loss) each side's ghost of the
+        # other is that game frame for frame; leaving or going silent loses;
+        # and two processes race over real UDP.
+        add_test(NAME vs_race
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_vs_race.py"
+                    $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}" "${CMAKE_CURRENT_SOURCE_DIR}/recordings")
+        set_tests_properties(vs_race PROPERTIES TIMEOUT 1200 RUN_SERIAL TRUE)  # fails by its exit code
         # The music player (issue #48): the SOUND TEST's song list read from
         # the ROM, tracks rendered on the player's own machine (music, each
         # its own, the same on the interpreters), a music mod's file playing

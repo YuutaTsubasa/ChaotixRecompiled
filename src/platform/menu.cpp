@@ -1,4 +1,5 @@
 #include "platform/menu.h"
+#include "frontend/vs_race.h"
 #include "platform/award_art.h"
 #include "runtime/tether.h"
 #include "runtime/lobby.h"
@@ -65,7 +66,7 @@ bool Menu::is_list_page(Page p) {
            p == Page::Music || p == Page::Speedrun || p == Page::Netplay ||
            p == Page::Tether || p == Page::LevelSelect || p == Page::SaveData ||
            p == Page::Tour || p == Page::TourSlot || p == Page::Codes ||
-           p == Page::RetroAchievements;
+           p == Page::RetroAchievements || p == Page::VsRace;
 }
 
 // Where BACK and Escape go from a page below another one.
@@ -126,6 +127,7 @@ void Menu::set_page(Page p) {
     else if (p == Page::SaveData) build_save_data();
     else if (p == Page::Speedrun) build_speedrun();
     else if (p == Page::Netplay) build_netplay();
+    else if (p == Page::VsRace) build_vs_race();
     else if (p == Page::RetroAchievements) {
         ra_user_ = hooks_.ra_user ? hooks_.ra_user() : std::string();
         build_retro();
@@ -190,6 +192,7 @@ bool Menu::show_page(const std::string& name) {
     else if (name == "savedata") set_page(Page::SaveData);
     else if (name == "speedrun") set_page(Page::Speedrun);
     else if (name == "netplay") set_page(Page::Netplay);
+    else if (name == "vsrace") set_page(Page::VsRace);
     else if (name == "retroachievements") set_page(Page::RetroAchievements);
     else if (name == "controls") set_page(Page::Controls);
     else if (name == "keys1" || name == "keys2" || name == "pad1" || name == "pad2") {
@@ -238,6 +241,7 @@ std::string Menu::page_name() const {
     case Page::SaveData: return "savedata";
     case Page::Speedrun: return "speedrun";
     case Page::Netplay: return "netplay";
+    case Page::VsRace: return "vsrace";
     case Page::RetroAchievements: return "retroachievements";
     case Page::Mods: return "mods";
     case Page::ModInfo: return "modinfo";
@@ -294,6 +298,9 @@ void Menu::build_front() {
     // Issue #46: online two-player, hosted or joined from here. Near the end,
     // so the entries above keep their places.
     items_.push_back({"NETPLAY", {}, [this](int) { set_page(Page::Netplay); }});
+    // Issue #203: two players racing, on one screen or online. After
+    // NETPLAY for the same reason.
+    items_.push_back({"VS RACE", {}, [this](int) { set_page(Page::VsRace); }});
     items_.push_back({"QUIT", {}, [this](int) { if (hooks_.quit) hooks_.quit(); }});
 }
 
@@ -311,6 +318,9 @@ void Menu::build_main() {
     // Netplay (issue #46): to see how it goes, or to leave, in the middle of
     // a game.
     items_.push_back({"NETPLAY", {}, [this](int) { set_page(Page::Netplay); }});
+    // VS RACE (issue #203): while one is on, to see it or to leave it.
+    if (hooks_.vs_active && hooks_.vs_active())
+        items_.push_back({"VS RACE", {}, [this](int) { set_page(Page::VsRace); }});
     items_.push_back({"BACK TO TITLE", {}, [this](int) {
         close();
         if (hooks_.back_to_title) hooks_.back_to_title();
@@ -1644,6 +1654,125 @@ void Menu::build_netplay() {
     items_.push_back({"BACK", {}, [this](int) { back_out(); }});
 }
 
+// Issue #203 (frontend/vs_race.h, docs/VS_RACE.md): VS RACE. Two players race
+// through a level, each in a game of their own, each with the team they
+// pick, the other drawn as a ghost; the first to the goal wins. LOCAL is one
+// screen split in two (player 1 and player 2 as the controls have them);
+// ONLINE is netplay's link: one hosts (and picks the stage), the other joins.
+void Menu::build_vs_race() {
+    items_.clear();
+    Config* c = cfg_;
+    if (!c) return;
+    using namespace stage_select;
+    std::vector<std::string> names = characters_;
+    if (names.size() != size_t(kCharacterCount)) names.assign(std::begin(kCharacters), std::end(kCharacters));
+    auto name_of = [names](int who) {
+        return who >= 0 && who < kCharacterCount ? names[size_t(who)] : std::string();
+    };
+    auto step_character = [names](int& who, int s) {
+        for (int i = 0; i < kCharacterCount; ++i) {
+            who = (who + s + kCharacterCount) % kCharacterCount;
+            if (!is_placeholder_name(names[size_t(who)])) return;
+        }
+    };
+    // The places a race can be run in: TIME ATTACK's, but INTRODUCTION,
+    // which keeps no clock (vs_race::raceable).
+    static const int kRacePlaces[] = {0, 1, 2, 3, 4, 5};
+    constexpr int kRacePlaceCount = int(sizeof kRacePlaces / sizeof kRacePlaces[0]);
+    auto fix_level = [c] {
+        if (!has_level(c->vs_place, c->vs_level)) c->vs_level = first_level(c->vs_place);
+    };
+    if (c->vs_place < 0 || c->vs_place >= kRacePlaceCount) c->vs_place = 0;
+    fix_level();
+    const bool active = hooks_.vs_active && hooks_.vs_active();
+    items_.push_back({"MODE", [c] { return std::string(c->vs_online ? "ONLINE" : "LOCAL"); },
+                      [this, c](int s) {
+                          if (!s) return;
+                          c->vs_online = !c->vs_online;
+                          refresh();
+                      },
+                      "one screen, or over the Internet"});
+    items_.push_back({"ZONE", [c] { return std::string(kPlaces[c->vs_place].name); },
+                      [c, fix_level](int s) {
+                          if (!s) return;
+                          c->vs_place = (c->vs_place + s + kRacePlaceCount) % kRacePlaceCount;
+                          fix_level();
+                      },
+                      c->vs_online ? "the host's choice is raced" : ""});
+    items_.push_back({"ACT", [c] { return std::to_string(c->vs_level); },
+                      [c](int s) {
+                          if (!s) return;
+                          for (int i = 0; i < 8; ++i) {
+                              c->vs_level = (c->vs_level + s + 8) % 8;
+                              if (has_level(c->vs_place, c->vs_level)) return;
+                          }
+                      }});
+    items_.push_back({"TIME OF DAY", [c] { return std::string(kTimes[std::clamp(c->vs_time / 2, 0, kTimeCount - 1)]); },
+                      [c](int s) {
+                          if (s) c->vs_time = ((c->vs_time / 2 + s + kTimeCount) % kTimeCount) * 2;
+                      }});
+    const int teams = c->vs_online ? 1 : 2;
+    for (int p = 0; p < teams; ++p) {
+        const std::string who = c->vs_online ? "YOUR " : (p == 0 ? "1P " : "2P ");
+        int* player = &c->vs_player[p];
+        int* combi = &c->vs_combi[p];
+        items_.push_back({who + "PLAYER", [player, name_of] { return name_of(*player); },
+                          [player, step_character](int s) { if (s) step_character(*player, s); }});
+        items_.push_back({who + "PARTNER", [combi, name_of] { return name_of(*combi); },
+                          [combi, step_character](int s) { if (s) step_character(*combi, s); }});
+    }
+    if (!c->vs_online) {
+        items_.push_back({"SPLIT SCREEN",
+                          [c] { return std::string(vs_race::layout_name(vs_race::Layout(std::clamp(c->vs_layout, 0, 2)))); },
+                          [c](int s) { if (s) c->vs_layout = (std::clamp(c->vs_layout, 0, 2) + s + 3) % 3; },
+                          "auto: top / bottom, side by side on a tall screen"});
+        items_.push_back({"START RACE", {}, [this](int step) {
+            if (step == 0 && hooks_.vs_start_local) hooks_.vs_start_local();
+        }, "player 2 plays with the second controller"});
+    } else {
+        items_.push_back({"HOST A RACE", {}, [this](int step) {
+            if (step == 0 && hooks_.vs_host) hooks_.vs_host();
+        }, "you pick the zone; your friend joins you"});
+        items_.push_back({"JOIN A RACE", {}, [this](int step) {
+            if (step == 0 && hooks_.vs_join) hooks_.vs_join();
+        }, "at the address below"});
+        items_.push_back({"ADDRESS",
+                          [this, c] {
+                              if (editing_ == &c->netplay_address) return upper(c->netplay_address) + "_";
+                              return c->netplay_address.empty() ? std::string("TYPE ONE") : upper(c->netplay_address);
+                          },
+                          [this, c](int step) {
+                              if (step == 0)
+                                  begin_edit(&c->netplay_address, "0123456789.:abcdefghijklmnopqrstuvwxyz-[]", 63, {});
+                          },
+                          "the host's address:port", false, /*pressed=*/true});
+        items_.push_back({"PORT",
+                          [this, c] {
+                              if (editing_ == &port_text_) return port_text_ + "_";
+                              return std::to_string(c->netplay_port);
+                          },
+                          [this, c](int step) {
+                              if (step == 0) {
+                                  port_text_ = std::to_string(c->netplay_port);
+                                  begin_edit(&port_text_, "0123456789", 5, [this, c] {
+                                      const int p = std::atoi(port_text_.c_str());
+                                      if (p > 0 && p < 65536) c->netplay_port = p;
+                                  });
+                              } else {
+                                  c->netplay_port = std::clamp(c->netplay_port + step, 1, 65535);
+                              }
+                          },
+                          "the UDP port a host waits on", false, /*pressed=*/true});
+    }
+    items_.push_back({"STATUS", [this] { return hooks_.vs_status ? hooks_.vs_status() : std::string("NO RACE"); },
+                      [](int) {}, "", /*read_only=*/true});
+    if (active || c->vs_online)
+        items_.push_back({"LEAVE THE RACE", {}, [this](int step) {
+            if (step == 0 && hooks_.vs_leave) hooks_.vs_leave();
+        }});
+    items_.push_back({"BACK", {}, [this](int) { back_out(); }});
+}
+
 // Issue #167 (frontend/retro_achievements.h, docs/RETROACHIEVEMENTS.md):
 // RetroAchievements in casual mode. Off until switched on here; the login
 // asks for the account's name and password once, keeps only the token RA
@@ -1797,6 +1926,7 @@ void Menu::refresh() {
     info_lines_.clear();
     if (page_ == Page::Mods) build_mods();
     else if (page_ == Page::ModInfo) build_mod_info();
+    else if (page_ == Page::VsRace) build_vs_race();
     selected_ = items_.empty() ? 0 : std::clamp(keep, 0, int(items_.size()) - 1);
     scroll_ = top;
 }
@@ -2708,6 +2838,7 @@ void Menu::draw_options(ui::Ui& g) {
                         : page_ == Page::Mods ? "MODS"
                         : page_ == Page::Music ? "MUSIC PLAYER"
                         : page_ == Page::Netplay ? "NETPLAY"
+                        : page_ == Page::VsRace ? "VS RACE"
                         : page_ == Page::SaveData ? "SAVE DATA"
                         : "OPTIONS";
     std::string pack_heading = heading;
