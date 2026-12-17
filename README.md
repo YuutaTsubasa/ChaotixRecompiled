@@ -526,8 +526,8 @@ GAMEPLAY (also from the pause menu), in the five attractions' levels:
 
 SOLO sends your partner away the way the game does when you are hit
 without rings, and keeps it away: no ring, the camera on you alone, and a
-hit without rings ends the run, as for Sonic. The lifts that wait for both
-characters take you alone. If anything else needs two, hold CALL (A) for
+hit without rings ends the run, as for Sonic. The lifts, springs and
+platforms that wait for both characters take you alone. If anything else needs two, hold CALL (A) for
 half a second: your partner comes back for the rest of that life.
 
 NONE as the partner on LEVEL SELECT or in the lobby shortcuts is the same

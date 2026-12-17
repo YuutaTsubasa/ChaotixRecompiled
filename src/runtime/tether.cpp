@@ -151,17 +151,20 @@ void on_both_object(Machine& m, m68k::State* c, uint32_t pc) {
     }
 }
 
-void on_tour_site(Machine& m, m68k::State* c, uint32_t pc) {
-    if (Partner(m.tether_partner) != Partner::Tour || !in_scope(m) || !cpu_partner(m)) return;
+void on_arena_site(Machine& m, m68k::State* c, uint32_t pc) {
+    if (!solo(m) || !in_scope(m) || !cpu_partner(m)) return;
     const uint32_t partner = rd16(m, kPartnerObj);
     if (!partner) return;
-    for (const BothObject& b : kTourBothObjects) {
+    // SOLO and ZONE TOUR's SOLO (issue #206; the tour's alone before it,
+    // issue #160).
+    for (const BothObject& b : kArenaBothObjects) {
         if (b.pc != pc) continue;
         if (m.wram[partner + kObjState] != kStateAway) return;
         uint8_t& count = m.wram[(c->a[6] + b.counter) & 0xFFFF];
         if (count == 1) count = 2;  // the player is on it: as if both were
         return;
     }
+    if (Partner(m.tether_partner) != Partner::Tour) return;
     // The claw waits from the start of the level; it only matters once the
     // player has walked into the boss's arena and it has shut (kArenaFlags
     // bit 2, set by the arena's trigger, $8A6CB8).

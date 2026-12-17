@@ -220,11 +220,16 @@ and without the SOLO hook below he stands in it at 0xC4D for ever.
 Three routines of an object at `$8B36F8`-`$8B37A6` wait for `FFFCEA` bit 0
 and place themselves on the partner: BOTANIC BASE 5's boss's claw, which
 takes the partner up to Eggman's robot before the fight starts (issue #160).
-With SOLO it waits for ever; ZONE TOUR's SOLO lends the partner there, and
-counts the player twice on AMAZING ARENA's weighted springs and floating
-platforms, which the search above misses (their counts are read into `d0`
-before the compare). GAMEPLAY > PARTNER SOLO is left as it was: CALL is its way
-past them. See docs/ZONE_TOUR.md, "Alone".
+With SOLO it waits for ever; ZONE TOUR's SOLO lends the partner there
+(GAMEPLAY > PARTNER SOLO is left as it was: CALL is its way past it). See
+docs/ZONE_TOUR.md, "Alone".
+
+AMAZING ARENA's weighted springs and floating platforms (levels 3-5) also wait
+for both, but the search above misses them: their counts are read into `d0`
+before the compare (`tether::kArenaBothObjects`). Found for ZONE TOUR (issue
+#160), which counted the player twice there; SOLO did not, and a SOLO player
+stood on a spring for ever (issue #206). Both count the player twice there
+now, as at the compares above.
 
 ## 4. The options
 
@@ -280,7 +285,12 @@ What the game needs the partner for:
 - **The objects of section 3**: at their compare, with the partner away, a
   count of 1 (the player) becomes 2, and they take the player alone (their
   grab of the partner skips one that is away). Measured: the TECHNO TOWER 1
-  lift carries Knuckles up (y 0xB4C).
+  lift carries Knuckles up (y 0xB4C); AMAZING ARENA 5's first weighted spring
+  throws him up the shaft as it throws both (y 0xA2B at frame 1400; in 0.18.0
+  he stood on it for ever, issue #206) and its floating platform carries him
+  along its track (x 0xA30).
+
+![AMAZING ARENA 5's spring, PARTNER SOLO, before and after issue #206](images/issue-206-solo.png)
 - **Anything else** (a jump only the slingshot reaches, an object not found):
   holding CALL (A on its own) for half a second brings the partner back, free,
   the game's way (its return at the player's side), for the rest of that life:

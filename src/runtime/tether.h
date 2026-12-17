@@ -52,7 +52,7 @@
 //    game itself does it and kept away (state $14, +$32 = -1, as the Combi
 //    Catcher does): hidden, intangible, no tether, single camera. Objects
 //    that wait for both characters to stand in them count the player twice
-//    (kBothObjects). CALL held for half a second brings the partner back
+//    (kBothObjects, kArenaBothObjects). CALL held for half a second brings the partner back
 //    for the rest of that life (the game's own return), for anything else
 //    that needs two.
 //
@@ -77,7 +77,7 @@ namespace tether {
 enum class Strength : uint8_t { Normal = 0, Weak = 1, Strong = 2 };
 // Tour is SOLO as ZONE TOUR plays it with PARTNER NONE (issue #160): SOLO,
 // and the partner is lent back where the game cannot go on without one
-// (kLendSites, kTourBothObjects). Not a setting: only the front end picks it,
+// (kLendSites). Not a setting: only the front end picks it,
 // for a tour's levels (partner_in_force), so it is not among the
 // kPartnerCount that OPTIONS and chaotix.ini offer.
 enum class Partner : uint8_t { Normal = 0, Follow = 1, Solo = 2, Tour = 3 };
@@ -108,10 +108,11 @@ inline constexpr BothObject kBothObjects[] = {
     {0x89A2C8, 0x2C}, {0x89FF7A, 0x2C}, {0x8A3266, 0x2D},
 };
 
-// ZONE TOUR's SOLO only (Partner::Tour): the same count, of AMAZING
-// ARENA's objects found after kBothObjects (docs/ZONE_TOUR.md, "Alone").
-// Each reads its count into d0 just before the compare, so the hook is on
-// that read.
+// SOLO and ZONE TOUR's SOLO: the same count, of AMAZING ARENA's objects
+// found after kBothObjects (issue #160, docs/ZONE_TOUR.md, "Alone"; first
+// for the tour only, for SOLO too since issue #206, where a SOLO player stood
+// on a spring for ever). Each reads its count into d0 just before the
+// compare, so the hook is on that read.
 //  - The weighted spring (type 0x38, put up by 0x34): it counts the
 //    characters standing on it into +2D and only gives way under two
 //    ($89DBE2 waiting, $89DC46 pressed down); then it throws both up
@@ -119,7 +120,7 @@ inline constexpr BothObject kBothObjects[] = {
 //  - The floating platform (type 0x1C, $89DD98): it waits for both to
 //    stand on it before it carries them along its track ($89DE66), and
 //    again at its far end ($89E03A).
-inline constexpr BothObject kTourBothObjects[] = {
+inline constexpr BothObject kArenaBothObjects[] = {
     {0x89DBE2, 0x2D}, {0x89DC46, 0x2D}, {0x89DE66, 0x2C}, {0x89E03A, 0x2C},
 };
 
@@ -176,8 +177,9 @@ void on_partner_side(Machine& m, m68k::State* c);
 void on_clamp_before(Machine& m, m68k::State* c);
 void on_clamp_after(Machine& m, m68k::State* c);
 void on_both_object(Machine& m, m68k::State* c, uint32_t pc);
-// kTourBothObjects and kLendSites (ZONE TOUR's SOLO).
-void on_tour_site(Machine& m, m68k::State* c, uint32_t pc);
+// kArenaBothObjects (SOLO and ZONE TOUR's SOLO) and kLendSites (ZONE TOUR's
+// SOLO only).
+void on_arena_site(Machine& m, m68k::State* c, uint32_t pc);
 // SOLO or ZONE TOUR's SOLO.
 bool solo(const Machine& m);
 // The mode dispatcher: a new scene, so a partner called back in SOLO goes

@@ -1728,36 +1728,37 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(tether_tour_wins_botanic_base_boss PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION "peek 5000 B4BC 00\npeek 5000 AECF 14\npeek 5000 C21C 2E31\n.*lockstep: 5000 frames bit-identical")
     # AMAZING ARENA 5, walked to the right from the start: a weighted spring
-    # that gives way under two. SOLO Knuckles stands on it for ever (y 0xB46,
-    # its count FFB2F5 at 1); TOUR counts him twice and it throws him up the
-    # shaft, as it throws both (y 0xA2B at frame 1400), the partner still away.
+    # that gives way under two, and throws both up the shaft. With the
+    # partner away, Knuckles alone would stand on it for ever (y 0xB46, its
+    # count FFB2F5 at 1): SOLO did, in 0.18.0 (issue #206). SOLO and TOUR
+    # count him twice and it throws him up, as it throws both (y 0xA2B at
+    # frame 1400), the partner still away.
     set(_aa5_walk --level-select --stage 300:2:5:0:2:7:0 --press 800:right:300)
-    add_test(NAME tether_tour_takes_amazing_arena_spring_meant_for_two
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner tour
-                --peek-every 1400:AD54:2 --peek-every 1400:AE0F:1)
-    set_tests_properties(tether_tour_takes_amazing_arena_spring_meant_for_two PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B\npeek 1400 AE0F 14\n.*lockstep: 1400 frames bit-identical")
-    add_test(NAME tether_solo_waits_on_amazing_arena_spring
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner solo
-                --peek-every 1400:AD54:2 --peek-every 1400:B2F5:1)
-    set_tests_properties(tether_solo_waits_on_amazing_arena_spring PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1400 AD54 0B46\npeek 1400 B2F5 01\n.*lockstep: 1400 frames bit-identical")
+    foreach(_p tour solo)
+        add_test(NAME tether_${_p}_takes_amazing_arena_spring_meant_for_two
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1400 --lockstep ${_aa5_walk} --tether-partner ${_p}
+                    --peek-every 1400:AD54:2 --peek-every 1400:AE0F:1)
+        set_tests_properties(tether_${_p}_takes_amazing_arena_spring_meant_for_two PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 1400 AD54 0A2B
+peek 1400 AE0F 14
+.*lockstep: 1400 frames bit-identical")
+    endforeach()
     # Its floating platform (x 0x530) waits for both to stand on it before it
-    # carries them along its track: TOUR, Knuckles alone rides it to x 0xA30
-    # as the pair does; SOLO it stays and he walks off it.
+    # carries them along its track: SOLO and TOUR, Knuckles alone rides it to
+    # x 0xA30 as the pair does (in 0.18.0 SOLO it stayed and he walked off it
+    # at x 0x6F2).
     set(_aa5_platform --level-select --stage 300:2:5:0:2:7:0
         --poke 900:AD50:04 --poke 900:AD51:80 --poke 900:AD54:0A --poke 900:AD55:E0
         --poke 900:AE10:04 --poke 900:AE11:70 --poke 900:AE14:0A --poke 900:AE15:E0 --press 1000:right:200)
-    add_test(NAME tether_tour_rides_amazing_arena_platform_meant_for_two
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner tour
-                --peek-every 1500:AD50:2 --peek-every 1500:AE0F:1)
-    set_tests_properties(tether_tour_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30\npeek 1500 AE0F 14\n.*lockstep: 1500 frames bit-identical")
-    add_test(NAME tether_solo_misses_amazing_arena_platform
-        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner solo
-                --peek-every 1500:AD50:2)
-    set_tests_properties(tether_solo_misses_amazing_arena_platform PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "peek 1500 AD50 06F2\n.*lockstep: 1500 frames bit-identical")
+    foreach(_p tour solo)
+        add_test(NAME tether_${_p}_rides_amazing_arena_platform_meant_for_two
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep ${_aa5_platform} --tether-partner ${_p}
+                    --peek-every 1500:AD50:2 --peek-every 1500:AE0F:1)
+        set_tests_properties(tether_${_p}_rides_amazing_arena_platform_meant_for_two PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 1500 AD50 0A30
+peek 1500 AE0F 14
+.*lockstep: 1500 frames bit-identical")
+    endforeach()
     # ZONE TOUR with PARTNER NONE plays as TOUR, not as SOLO.
     add_test(NAME zone_tour_partner_none_lends_the_partner
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1500 --lockstep --zone-tour 3:0:2:7:0:none)
