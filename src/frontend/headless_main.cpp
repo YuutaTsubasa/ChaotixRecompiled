@@ -1585,6 +1585,7 @@ int main(int argc, char** argv) {
             if (!x) continue;
             x->chaos_sound = chaos_sound;
             x->log_sounds = sound_log && x == m.get();
+            x->log_sound_calls = (sound_log || rumble_log) && x == m.get();
             for (const auto& [at, id] : sound_requests)
                 if (at == f) patches::request_sound(*x, id);
         }
@@ -1910,8 +1911,18 @@ int main(int argc, char** argv) {
                 ++centre_ok_frames;
             }
         }
+        // With --sound-log, where each of the game's requests came from (the
+        // return address of the call, and the caller's a0 and a6), which is
+        // how the rumble detector tells its events apart.
+        if (sound_log)
+            for (const Machine::SoundCall& sc : m->sound_calls)
+                std::printf("soundcall %llu %02X from %06X a0 %04X a6 %04X\n", (unsigned long long)m->frame_count,
+                            unsigned(sc.id), unsigned(sc.from), unsigned(sc.a0), unsigned(sc.a6));
         if (rumble_log)
             for (const rumble::Hit& h : rumble_detector.update(*m)) {
+                // The computer's partner copying the player's spin dash or
+                // throw: rumble::route leaves it out.
+                if (h.own_only && h.who == rumble::Who::Partner && !rumble_detector.two_players()) continue;
                 static const char* const who[] = {"player", "partner", "both"};
                 const rumble::Pulse p = rumble::pulse(h, rumble_level);
                 std::printf("rumble %llu %s %s %d low %04X high %04X ms %u\n", (unsigned long long)m->frame_count,
@@ -2001,6 +2012,7 @@ int main(int argc, char** argv) {
                 }
         for (uint8_t id : m->sound_log) std::printf("sound %llu %02X\n", (unsigned long long)m->frame_count, unsigned(id));
         m->sound_log.clear();
+        m->sound_calls.clear();
     }
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("ran %llu frames in %.2fs (%.1f fps)\n", (unsigned long long)frames, secs, frames / secs);

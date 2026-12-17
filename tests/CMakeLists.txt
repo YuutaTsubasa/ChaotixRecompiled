@@ -1782,34 +1782,38 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
 
     # Controller rumble (issue #194, frontend/rumble.h, docs/RUMBLE.md).
     # --rumble-log prints what the front end would rumble for. The recorded
-    # run defeats three enemies in BOTANIC BASE 1 (the score goes up by 100
-    # each time); then, standing still with 40 rings in the next level, the
-    # characters are hit by an enemy and lose all 40, and later 6 more: a hit
-    # and its rings on the same frame, each felt once. Lockstep holds.
+    # run bounces on two springs (the player, then the partner a few frames
+    # later), breaks a monitor and defeats three enemies in BOTANIC BASE 1
+    # (the score goes up by 100 each time); then, standing still with 40
+    # rings in the next level, the characters are hit by an enemy and lose
+    # all 40, and later 6 more: a hit and its rings on the same frame, each
+    # felt once. Lockstep holds.
     add_test(NAME rumble_enemies_hits_and_rings_of_a_recorded_run
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 8600 --lockstep --rumble-log
                 --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
     set_tests_properties(rumble_enemies_hits_and_rings_of_a_recorded_run PROPERTIES TIMEOUT 900
         PASS_REGULAR_EXPRESSION
-        "rumble 2257 enemy both 1 low 2400 high 6000 ms 90\nrumble 2656 enemy both 1 [^\n]*\nrumble 2773 enemy both 1 [^\n]*\n.*rumble 7780 hurt player 1 low 7000 high 5000 ms 220\nrumble 7780 rings player 40 [^\n]*\n.*rumble 8504 hurt player 1 [^\n]*\nrumble 8504 rings player 6 [^\n]*\n.*rumble: 7 pulse\\(s\\) at Light\n.*lockstep: 8600 frames bit-identical")
+        "rumble 1704 spring player 1 low 2000 high 5800 ms 80\nrumble 1712 spring partner 1 [^\n]*\nrumble 2257 enemy both 1 low 2400 high 6000 ms 90\nrumble 2297 spring player 1 [^\n]*\nrumble 2301 spring partner 1 [^\n]*\nrumble 2643 monitor player 1 low 2C00 high 4000 ms 70\nrumble 2656 enemy both 1 [^\n]*\nrumble 2773 enemy both 1 [^\n]*\nrumble 7780 hurt player 1 low 7000 high 5000 ms 220\nrumble 7780 rings player 40 [^\n]*\nrumble 8504 hurt player 1 [^\n]*\nrumble 8504 rings player 6 [^\n]*\n.*rumble: 12 pulse\\(s\\) at Light\n.*lockstep: 8600 frames bit-identical")
     # STRONG asks for more of the same; OFF for nothing, though the events
     # are still seen.
     add_test(NAME rumble_strong_and_off
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2800 --rumble-log --rumble strong
                 --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
     set_tests_properties(rumble_strong_and_off PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "rumble 2257 enemy both 1 low 3F00 high A800 ms 112\n.*rumble: 3 pulse\\(s\\) at Strong")
+        PASS_REGULAR_EXPRESSION "rumble 2257 enemy both 1 low 3F00 high A800 ms 112\n.*rumble: 8 pulse\\(s\\) at Strong")
     add_test(NAME rumble_off_asks_for_nothing
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2800 --rumble-log --rumble off
                 --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
     set_tests_properties(rumble_off_asks_for_nothing PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "rumble 2257 enemy both 1 low 0000 high 0000 ms 0\n.*rumble: 0 pulse\\(s\\) at Off")
-    # Two players: the partner, player 2's, is hit (random play on pad 1).
+    # Two players: the partner, player 2's, is hit with no rings (random
+    # play on pad 1); the player's character, player 1's, is sent towards the
+    # screen by it, felt by player 1.
     add_test(NAME rumble_the_partners_hit_is_player_twos
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1700 --lockstep --rumble-log
                 --stage 300:0:1:0:2:7:1 --fuzz 2:700:6000)
     set_tests_properties(rumble_the_partners_hit_is_player_twos PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "rumble 1659 hurt partner 1 [^\n]*\n.*lockstep: 1700 frames bit-identical")
+        PASS_REGULAR_EXPRESSION "rumble 1659 approach player 1 [^\n]*\nrumble 1659 hurt partner 1 [^\n]*\n.*lockstep: 1700 frames bit-identical")
     # The ring tether: random play in BOTANIC BASE 1 pulls it hard and then
     # past its limit, three frames in a row (FFFCE2 0xD9, 0x100, -1): felt
     # rising, band by band. A moment later it is pulled again, to band 2.
@@ -1847,6 +1851,107 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --expect-hashes ${CMAKE_CURRENT_SOURCE_DIR}/golden/tether_off_bb1_fuzz_every50.txt)
     set_tests_properties(rumble_on_leaves_the_game_as_it_was PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "rumble 1450 enemy both 1 .*matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+
+    # Issue #194's second list: events told by the sound the game asks for
+    # and the code that asks (rumble::kSites), and a character sent towards
+    # the screen. Frames and pictures in docs/RUMBLE.md.
+    #
+    # Into the giant ring with 50 rings (FFE009 set at frame 3100): the
+    # player jumps in at the goal (3425), and after the tally the warp to the
+    # special stage (4048).
+    add_test(NAME rumble_into_the_giant_ring
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4200 --lockstep --rumble-log --poke 3100:E009:32
+                --replay-input ${CMAKE_CURRENT_SOURCE_DIR}/recordings/finished_run_giant_ring.txt)
+    set_tests_properties(rumble_into_the_giant_ring PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 2773 enemy [^\n]*\nrumble 3425 warp player 1 low 5800 high 3800 ms 420\nrumble 4048 warp both 1 [^\n]*\n.*rumble: 10 pulse\\(s\\) at Light\n.*lockstep: 4200 frames bit-identical")
+    # Random play in BOTANIC BASE 1: the player throws the partner (1142),
+    # revs a spin dash (2873; the computer's partner copying it is not felt),
+    # and is hit with no rings (3629): the partner is sent away towards the
+    # screen, drawn larger and larger, and comes back later.
+    add_test(NAME rumble_a_throw_a_spin_dash_and_the_partner_towards_the_screen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3700 --lockstep --rumble-log
+                --stage 300:0:1:0:2:7:0 --fuzz 3:700:5000)
+    set_tests_properties(rumble_a_throw_a_spin_dash_and_the_partner_towards_the_screen PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 1142 throw player 1 low 3400 high 2000 ms 110\nrumble 2038 enemy [^\n]*\nrumble 2873 spindash player 1 low 1000 high 2400 ms 60\n.*rumble 3629 hurt player 1 [^\n]*\nrumble 3629 approach partner 1 low 5000 high 2400 ms 400\n.*lockstep: 3700 frames bit-identical"
+        FAIL_REGULAR_EXPRESSION "spindash partner")
+    # BOTANIC BASE 5's boss beaten at 4403: its explosions, one every 16
+    # frames and then every 8, felt as a beat of one every 16 at most.
+    add_test(NAME rumble_a_bosss_explosions_are_a_beat
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4720 --rumble-log ${_bb5_arena} ${_bb5_fight}
+                --tether-partner tour)
+    set_tests_properties(rumble_a_bosss_explosions_are_a_beat PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 4405 explosion both 1 low 6800 high 7800 ms 130\nrumble 4424 explosion [^\n]*\nrumble 4440 explosion [^\n]*\n.*rumble 4680 explosion [^\n]*\nrumble 4696 explosion [^\n]*\n.*rumble: [0-9]+ pulse")
+    # The final battle's boss put in the state it ends in (FFB1EF): its
+    # explosions, one every 32 frames.
+    add_test(NAME rumble_the_final_bosss_explosions
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2700 --lockstep --rumble-log --zone-tour 16:0:2:7:6
+                --poke 2400:B1EF:28)
+    set_tests_properties(rumble_the_final_bosss_explosions PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 2432 explosion both 1 [^\n]*\nrumble 2464 explosion [^\n]*\nrumble 2496 explosion [^\n]*\n.*lockstep: 2700 frames bit-identical")
+    # Special stages from the stage select (game mode 0x20), random play: a
+    # bomb (2362), a bumper (2736) and COURSE OUT (3165); in another, a
+    # bumper (1192) and a spiked ball (1696). The rings and jumps are not felt.
+    add_test(NAME rumble_special_stage_bomb_bumper_and_course_out
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3200 --lockstep --rumble-log
+                --stage 300:10:0:0:3:0:0 --fuzz 1:700:3600)
+    set_tests_properties(rumble_special_stage_bomb_bumper_and_course_out PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 2362 mine both 1 low 7000 high 4800 ms 200\nrumble 2736 bumper both 1 low 2800 high 6000 ms 90\nrumble 3165 leave both 1 low 4000 high 2000 ms 350\n.*rumble: 3 pulse\\(s\\) at Light\n.*lockstep: 3200 frames bit-identical")
+    add_test(NAME rumble_special_stage_spiked_ball
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1700 --rumble-log
+                --stage 300:10:5:0:3:0:0 --fuzz 1:700:3600)
+    set_tests_properties(rumble_special_stage_spiked_ball PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 1192 bumper both 1 [^\n]*\nrumble 1696 mine both 1 [^\n]*\n.*rumble: 2 pulse\\(s\\)")
+    # The bonus stage from a level (its ring at 1001, as in
+    # bonus_stage_from_a_level_is_widescreen): a block that throws the
+    # character back (1517) and the EXIT (2153). From the stage select (game
+    # mode 0x50): a block (678) and spikes (796).
+    add_test(NAME rumble_bonus_stage_from_a_level
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2200 --lockstep --rumble-log ${BONUS_FROM_LEVEL}
+                --fuzz 3:1100:2200)
+    set_tests_properties(rumble_bonus_stage_from_a_level PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 1001 warp both 1 [^\n]*\n.*rumble 1517 bumper both 1 [^\n]*\nrumble 2153 leave both 1 [^\n]*\n.*rumble: 3 pulse\\(s\\) at Light\n.*lockstep: 2200 frames bit-identical")
+    add_test(NAME rumble_bonus_stage_spikes
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 820 --rumble-log --stage 300:9:0:0:3:0:0 --fuzz 1:500:3000)
+    set_tests_properties(rumble_bonus_stage_spikes PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 678 bumper both 1 [^\n]*\nrumble 796 mine both 1 low 7000 high 4800 ms 200\n.*rumble: 2 pulse\\(s\\)")
+    # The lobby, walking right: the selector's star bumper (1326), then the
+    # dash panel, held from when it starts to carry the two (1792) to the
+    # launch into the sky (1898), and nothing after.
+    add_test(NAME rumble_lobby_selector_and_dash_panel
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 1990 --lockstep --rumble-log
+                --stage 300:7:0:0:2:7:0 --press 600:right:2600)
+    set_tests_properties(rumble_lobby_selector_and_dash_panel PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 1326 bumper both 1 low 2800 high 6000 ms 90\nrumble 1792 dash both 1 low 1800 high 0C00 ms 150\nrumble 1796 dash [^\n]*\n.*rumble 1896 dash [^\n]*\nrumble 1898 launch both 1 low 6000 high 5000 ms 300\n.*rumble: 29 pulse\\(s\\) at Light\n.*lockstep: 1990 frames bit-identical")
+    # The lobby's Combi Catcher: the capsule explodes seven times, every 16
+    # frames, before it lets its character out.
+    add_test(NAME rumble_the_lobbys_capsule_explodes
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2900 --rumble-log --stage 300:7:0:0:2:7:0
+                --press 600:right:200 --press 1100:left:35 --press 1300:down:10)
+    set_tests_properties(rumble_the_lobbys_capsule_explodes PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "rumble 2711 capsule both 1 low 4400 high 5800 ms 110\nrumble 2727 capsule [^\n]*\nrumble 2743 capsule [^\n]*\nrumble 2759 capsule [^\n]*\nrumble 2775 capsule [^\n]*\nrumble 2791 capsule [^\n]*\nrumble 2807 capsule [^\n]*\n.*rumble: 7 pulse\\(s\\)")
+    # The INTRODUCTION (game mode 0x58): Knuckles' spin dash (2981), then the
+    # capsule holding Espio explodes five times (3648 to 3712) before he is
+    # let out.
+    add_test(NAME rumble_the_introductions_capsule_explodes
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3800 --lockstep --rumble-log ${_intro_story})
+    set_tests_properties(rumble_the_introductions_capsule_explodes PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "rumble 2981 spindash player 1 [^\n]*\nrumble 3648 capsule both 1 [^\n]*\nrumble 3664 capsule [^\n]*\nrumble 3680 capsule [^\n]*\nrumble 3696 capsule [^\n]*\nrumble 3712 capsule [^\n]*\n.*rumble: 6 pulse\\(s\\) at Light\n.*lockstep: 3800 frames bit-identical")
+    # Rumble on changes nothing in the lobby, the special stage or the
+    # INTRODUCTION either: the same frames (and save states) as with it off.
+    foreach(_case lobby special intro)
+        if(_case STREQUAL "lobby")
+            set(_args --frames 1990 --stage 300:7:0:0:2:7:0 --press 600:right:2600)
+        elseif(_case STREQUAL "special")
+            set(_args --frames 3200 --stage 300:10:0:0:3:0:0 --fuzz 1:700:3600)
+        else()
+            set(_args --frames 3800 ${_intro_story})
+        endif()
+        add_test(NAME rumble_on_and_off_play_the_same_${_case}
+            COMMAND ${CMAKE_COMMAND} -DHEADLESS=$<TARGET_FILE:chaotix_headless> -DROM=${CHAOTIX_ROM}
+                    "-DARGS=${_args}" -P ${CMAKE_CURRENT_SOURCE_DIR}/rumble_on_off_same.cmake)
+        set_tests_properties(rumble_on_and_off_play_the_same_${_case} PROPERTIES TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "same: [0-9]+ hashes")
+    endforeach()
 
     # Speedrun tools (issue #47, frontend/speedrun.h, docs/SPEEDRUN.md).
     # The recorded run finishes BOTANIC BASE 1 at the goal: the goal flag
