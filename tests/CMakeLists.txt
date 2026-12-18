@@ -622,6 +622,31 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                 --peek-every 3200:8064:2)
     set_tests_properties(widescreen_amazing_arena_boss_fights PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "peek 3200 8064 0210")
+    # Issue #5: TECHNO TOWER 5's boss. Both characters are put by the arena's
+    # trigger (object 0x274 at X 0xA80, Y 0x290 in the level's layout), which
+    # flies them to the arena. The arena sends the whole screen as its 32X
+    # rectangle every frame, which set the native clip back mid-frame: the
+    # boss stopped at the 4:3 edges, and with the HUD at the picture's edge
+    # SCORE, TIME and RINGS (from x -21) were not drawn at all. The boss's
+    # sparks are polygons clipped to the floor (row 207), not the screen's
+    # rectangle, and stopped at the 4:3 edges too. Frames 2450 (the boss
+    # wholly past the right edge), 2684 (a spark crossing the left one) and
+    # 3100 (the boss past the left edge); 0.18.2: 0b3756c9f571b6ed,
+    # 1627628b40a39e0b, fd3eabaa8dbef0ee. The 4:3 run is unchanged.
+    set(_tt5_boss --level-select --stage 300:3:5:0:2:7:0
+        --poke 1000:AED0:0A --poke 1000:AED1:60 --poke 1000:AED4:02 --poke 1000:AED5:60
+        --poke 1000:AF90:0A --poke 1000:AF91:50 --poke 1000:AF94:02 --poke 1000:AF95:60)
+    add_test(NAME widescreen_techno_tower_boss_and_hud_past_the_4_3_edges
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3101 --wide 53 --hud-edges ${_tt5_boss}
+                --expect-hash 2450:ae34b58fc3045421 --expect-hash 2684:3434666e25259639
+                --expect-hash 3100:8dfb756999c8514c)
+    set_tests_properties(widescreen_techno_tower_boss_and_hud_past_the_4_3_edges PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "frame 3100 image hash [0-9a-f]+ matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    add_test(NAME lockstep_widescreen_techno_tower_boss
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3700 --wide 53 --wide-bottom 16 --hud-edges
+                --lockstep ${_tt5_boss})
+    set_tests_properties(lockstep_widescreen_techno_tower_boss PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lockstep: 3700 frames bit-identical")
     # Issue #5: AMAZING ARENA's clock hands are polygons, clipped by the
     # SH-2's rasterizer to the 4:3 screen; a clock in the margins had none
     # (frame 1220, the clock wholly in the right margin; 0.15.24:

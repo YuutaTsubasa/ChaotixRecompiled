@@ -602,7 +602,14 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
     const int e = m.level_poly_margin;
     if (!(m.level_poly_on || m.attract_wide) || m.wide_special || c.id != 0 || sdram16(m, kSh2Polygon & 0x3FFFF) != kSh2PolygonCode) return;
     m.level_poly_valid = false;
-    if (!rect_is(m, kFullRect)) return;  // the game's own clip: it is the native one only at full screen
+    // The game's own rectangle. The margins carry on what it clips at the
+    // screen's sides, so those must be the screen's; its top and bottom are
+    // the game's (TECHNO TOWER 5's boss, issue #5: its sparks stop at the
+    // floor, row 207), and only a bottom at or past the screen's last line
+    // reaches the rows below.
+    const int rect_top = special_rect(m, 2), rect_bottom = special_rect(m, 3);
+    if (special_rect(m, 0) != kFullRect[0] || special_rect(m, 1) != kFullRect[1] || rect_top < 0 || rect_bottom < rect_top)
+        return;
     // The polygon, in SDRAM (cached or cache-through).
     const uint32_t a = c.r[1];
     if (((a >> 24) & 0xDF) != 0x06) return;
@@ -627,7 +634,7 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
     m.level_poly_y1 = ymax;
     // The attract (attract_wide.h) has no rows below the screen.
     const int eb = m.attract_wide ? 0 : std::clamp(m.wide_extra_bottom, 0, kMaxWideExtraBottom);
-    const int top = kFullRect[2], bottom = kFullRect[3] + eb;
+    const int top = rect_top, bottom = rect_bottom >= kFullRect[3] ? kFullRect[3] + eb : rect_bottom;
     // Wholly inside the native columns and rows: nothing for the margins.
     if (xmin >= 0 && xmax < kNativeWidth && ymax <= kFullRect[3] && !is_screen_flash(n, vx, vy)) return;
     if (xmax < -e || xmin >= kNativeWidth + e || ymax < top || ymin > bottom) return;
@@ -663,8 +670,54 @@ void level_polygon_margins(Machine& m, const sh2::State& c) {
     }
 }
 
+namespace {
+
+// A widened level's clip: the bounds begin_frame gives the screen's own.
+struct WideClip { int16_t left, right; uint32_t bottom; };
+WideClip wide_clip(const Machine& m) {
+    const int e = std::clamp(m.wide_extra, 0, kMaxWideExtra);
+    const int eb = std::clamp(m.wide_extra_bottom, 0, kMaxWideExtraBottom);
+    // The blitters write 16-bit words at clip-aligned addresses: an odd
+    // bound makes the SH-2 raise an address error (it crashed at E = 53).
+    // Draw a multiple of 8 columns; the shadow holds up to kMaxWideExtra.
+    const int ce = (e + 7) & ~7;
+    // A WORLD ENTRANCE room shows none of the game's own drawing in its
+    // margins (kRoomFloorY): drawing its sprites
+    // there anyway only costs the SH-2 time, and the Combi Catcher's TIME
+    // UP, scaled up past the screen, then flipped a frame or more late.
+    const int cl = in_lobby(m) ? (e - m.lobby_cut_left + 7) & ~7 : ce;
+    const int cr = in_lobby(m) ? (e - m.lobby_cut_right + 7) & ~7 : ce;
+    return {int16_t(-cl), int16_t(kNativeWidth + cr), uint32_t(kActiveLines - 1 + eb) << 8};
+}
+
+// The 68K's rectangle command about to store the blitters' clip (patches.h,
+// kSh2ClipRect): r1 left, r2 right, r3 top, r4 bottom, as the handler made
+// them (sides even, in [0, 320]; bottom at most 224 << 8). In a widened
+// level the screen's own bounds are widened as begin_frame widens them; a
+// bound the game narrowed (a letterbox) stays.
+void clip_rect_command(Machine& m, sh2::State& c) {
+    if (!m.clip_overridden || m.wide_special || c.id != 0) return;
+    for (uint32_t i = 0; i < 6; ++i)
+        if (sdram16(m, kClipRectCodeSdram + 2 * i) != kClipRectCode[i]) return;
+    if (((uint32_t(sdram16(m, kClipRectLiteralSdram)) << 16) | sdram16(m, kClipRectLiteralSdram + 2)) !=
+        0x06000000u + kClipRectSdram + 8)
+        return;
+    const WideClip w = wide_clip(m);
+    if (c.r[1] == 0 && c.r[2] == uint32_t(kNativeWidth)) {
+        c.r[1] = uint32_t(int32_t(w.left));
+        c.r[2] = uint32_t(int32_t(w.right));
+    }
+    // The screen's bottom: its last line, 223, or the handler's own limit,
+    // 224. Widened only with rows below the screen to draw on.
+    if ((c.r[4] == uint32_t(kActiveLines - 1) << 8 || c.r[4] == uint32_t(kActiveLines) << 8) && w.bottom > c.r[4])
+        c.r[4] = w.bottom;
+}
+
+} // namespace
+
 void sh2_hook(Machine& m, sh2::State& c, uint32_t pc) {
     if (pc == kSh2Polygon) { level_polygon_margins(m, c); return; }
+    if (pc == kSh2ClipRect) { clip_rect_command(m, c); return; }
     // The title card's sprites (card_exit.h).
     if (m.card_exit.running) card_exit::blit(m, c, pc);
     // Eggman in INTRODUCTION (intro_exit.h).
@@ -1086,18 +1139,9 @@ void begin_frame(Machine& m) {
                              now.bottom <= uint32_t(kActiveLines - 1 + kMaxWideExtraBottom) << 8 &&
                              (now.bottom & 0xFF) == 0;
     if (level) {
-        // The blitters write 16-bit words at clip-aligned addresses: an odd
-        // bound makes the SH-2 raise an address error (it crashed at E = 53).
-        // Draw a multiple of 8 columns; the shadow holds up to kMaxWideExtra.
-        const int ce = (e + 7) & ~7;
-        // A WORLD ENTRANCE room shows none of the game's own drawing in its
-        // margins (kRoomFloorY): drawing its sprites
-        // there anyway only costs the SH-2 time, and the Combi Catcher's TIME
-        // UP, scaled up past the screen, then flipped a frame or more late.
-        const int cl = in_lobby(m) ? (e - m.lobby_cut_left + 7) & ~7 : ce;
-        const int cr = in_lobby(m) ? (e - m.lobby_cut_right + 7) & ~7 : ce;
-        write_clip(m, ours_x ? int16_t(-cl) : now.left, ours_x ? int16_t(320 + cr) : now.right,
-                   ours_bottom ? uint32_t(kActiveLines - 1 + eb) << 8 : now.bottom);
+        const WideClip w = wide_clip(m);
+        write_clip(m, ours_x ? w.left : now.left, ours_x ? w.right : now.right,
+                   ours_bottom ? w.bottom : now.bottom);
         m.clip_overridden = true;
     } else if (m.clip_overridden) {
         // Put the native bounds back from the SDRAM image in the ROM, where
