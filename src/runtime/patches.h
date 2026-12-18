@@ -279,6 +279,9 @@ constexpr int plane_shift_for(int extra) { return extra > 0 ? 96 : 0; }
 // (reg 16 = 0x01), the 512 x 256 px ring described above. Scenes that set up
 // a different plane (menus and transitions use 64x64) are left alone.
 constexpr uint8_t kLevelPlaneSize = 0x01;
+// 64 columns x 64 rows: the title screen's, which the bonus stage keeps when
+// it is started from there (bonus_tunnel).
+constexpr uint8_t kTallPlaneSize = 0x11;
 
 // The special stage (handler $885850) is not a level-engine scene. The game
 // mode does not tell it apart: the stage select starts it as mode 0x20, but

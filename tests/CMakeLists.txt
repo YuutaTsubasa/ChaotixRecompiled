@@ -1266,6 +1266,27 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --wide 53 --compare-native
                 --min-centre-frames 1900 --stage 300:9:0:4:4:3:0)
     set_tests_properties(bonus_stage_at_sunset_centre_matches_4_3 PROPERTIES TIMEOUT 900)
+    # Issue #194: started from the title screen, as LEVEL SELECT starts it
+    # once the title is up, the bonus stage stayed 4:3. It keeps the title's
+    # 64x64 plane (register 16 = 0x11), which the tunnel check refused; the
+    # tests above start it at frame 300, before the title sets that. At NIGHT,
+    # as reported. Before the fix: 0 frames.
+    add_test(NAME bonus_stage_from_the_title_is_widescreen
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --wide 53 --trace-wide
+                --level-select --stage 600:9:0:6:2:7:0)
+    set_tests_properties(bonus_stage_from_the_title_is_widescreen PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "margins live from frame 8[0-2][0-9].*margins live for 15[0-9][0-9] frames in 1 stretches")
+    # Its centre matches a 4:3 machine's and the 68K work RAM is identical.
+    add_test(NAME bonus_stage_from_the_title_centre_matches_4_3
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 --wide 53 --compare-ram
+                --min-centre-frames 1500 --level-select --stage 600:9:0:6:2:7:0)
+    set_tests_properties(bonus_stage_from_the_title_centre_matches_4_3 PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "centre check: 15[0-9][0-9] widescreen frames with a 4:3 identical centre.*RAM check: work RAM identical to 4:3 on 2400 frames")
+    # Played, at MORNING, until the player leaves for the title (frame 1617).
+    add_test(NAME lockstep_bonus_stage_from_the_title
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2000 --wide 53 --lockstep
+                --stage 900:9:0:0:2:7:0 --fuzz 3:1000:2000)
+    set_tests_properties(lockstep_bonus_stage_from_the_title PROPERTIES TIMEOUT 900)
     # Issue #39: the results screen after a cleared special stage stayed 4:3.
     # The stage is cut short (its rings, at SDRAM 0x7DF0, run out) and the
     # result it would store on reaching the goal is put where the 68K reads

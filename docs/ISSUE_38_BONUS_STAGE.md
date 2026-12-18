@@ -257,3 +257,66 @@ identical until frame 3638.
   `bonus_stage_at_sunset_centre_matches_4_3` (new).
 - The full `ctest` suite passes and the 33-config lockstep sweep is
   bit-identical.
+
+## Issue #194: the bonus stage from LEVEL SELECT stayed 4:3
+
+A player's screenshot (2560x1440, so 53 px margins) showed the bonus stage at
+NIGHT, SCORE 0 and RINGS 189, as a 4:3 picture with black margins and the
+items cut at the 4:3 edges. About 200 rings and a score of 0 are what the
+stage is given when it is started on its own, so it came from **LEVEL SELECT
+> BONUS STAGE**.
+
+### Reproduced
+
+In the app, LEVEL SELECT > BONUS STAGE at NIGHT, played to the EXIT, then
+started again from the page that comes back: the first stage (asked for at
+frame 300, while the intro still ran) was widened, the second was 4:3 for all
+of it. Headless, the same with the stage asked for once the title screen is
+up:
+
+```
+chaotix_headless --level-select --stage 600:9:0:6:2:7:0 --wide 53 --trace-wide --frames 2400
+```
+
+0 widened frames, where `--stage 300:...` (every test above) widens it from
+frame 456. Entered from a level, at any time of day, in every level of the
+five zones, the bonus stage was widened.
+
+### Why it stayed 4:3
+
+The bonus stage sets up its own name tables but never writes VDP register 16,
+the plane size, so it keeps the size of the scene before it. From a level that
+is the level's 64x32 (`0x01`); from the title screen, where LEVEL SELECT (and
+the game's own stage select) starts it once the title is shown, it is the
+title's 64x64 (`0x11`). `bonus_tunnel` only accepted 64x32, so the picture was
+never measured. At frame 300 the intro is still on, with a 64x32 plane, which
+is why the tests passed. In the app every LEVEL SELECT start after the first
+begins from the title screen kept when the game was handed over, so it was
+4:3 every time.
+
+### The fix
+
+`bonus_tunnel` accepts both plane sizes (`kLevelPlaneSize`, `kTallPlaneSize`).
+Both are 64 cells wide, so the stage's 40 x 28 cells are at the same places,
+and `plane_a_pixel` wraps rows at the plane's own height. Nothing else in the
+widened bonus stage depends on the plane size: the rings in the margins come
+from the measured table, and plane B is left out there as before. 4:3 is
+untouched: the check runs only with margins.
+
+![Before and after: the bonus stage from LEVEL SELECT](images/issue-194-bonus-wide.png)
+
+### Validation
+
+- `bonus_stage_from_the_title_is_widescreen` (new): from LEVEL SELECT at frame
+  600, NIGHT: margins live from frame 813 for the rest of the run (1588
+  frames). Before the fix: 0 frames.
+- `bonus_stage_from_the_title_centre_matches_4_3` (new): the 4:3 centre
+  matches a 4:3 machine's on all 1588 widened frames, and the 68K work RAM is
+  identical on all 2400.
+- `lockstep_bonus_stage_from_the_title` (new, random input until the player
+  leaves the stage at frame 1617): bit-identical. The sprite recorder rebuilds
+  every picture of the same run (`--sprites-check`, 1569 pictures, 0
+  mismatches).
+- In the app, the reproduction above: the second bonus stage is widened too.
+- The full `ctest` suite passes and the 33-config lockstep sweep is
+  bit-identical.

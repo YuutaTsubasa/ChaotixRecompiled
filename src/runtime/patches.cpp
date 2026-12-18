@@ -441,9 +441,11 @@ bool results_code_loaded(const Machine& m) {
 }
 
 // Plane A's colour (palette line and index) at plane pixel (x, y).
+// The plane is 64 cells wide (bonus_tunnel), 32 or 64 rows tall.
 uint8_t plane_a_pixel(const Vdp& v, int x, int y) {
     const uint32_t base = uint32_t(v.reg[2] & 0x38) << 10;
-    const uint32_t cell = uint32_t((y >> 3) & 31) * 64 + uint32_t((x >> 3) & 63);
+    const uint32_t rows = v.reg[16] == kTallPlaneSize ? 63 : 31;
+    const uint32_t cell = (uint32_t(y >> 3) & rows) * 64 + uint32_t((x >> 3) & 63);
     const uint16_t e = uint16_t(v.vram[(base + 2 * cell) & 0xFFFF] << 8 | v.vram[(base + 2 * cell + 1) & 0xFFFF]);
     int tx = x & 7, ty = y & 7;
     if (e & 0x0800) tx = 7 - tx;
@@ -491,8 +493,12 @@ static_assert(sizeof(Machine::radial_lut) >= size_t(kRadialLen), "Machine::radia
 
 bool bonus_tunnel(const Machine& m, uint8_t* lut) {
     const Vdp& v = m.vdp;
-    // A 64x32-cell plane.
-    if (v.reg[16] != kLevelPlaneSize) return false;
+    // A plane 64 cells wide, the size the scene before left: the stage sets
+    // up its own name tables but never writes register 16. From a level it
+    // is the level's 64x32; from the title screen, where LEVEL SELECT and
+    // the game's own stage select start it, the title's 64x64 (issue #194).
+    // The picture's 28 rows are the same in both.
+    if (v.reg[16] != kLevelPlaneSize && v.reg[16] != kTallPlaneSize) return false;
     // A quarter of a picture, mirrored into the other three: a cheap first
     // look at the corners' cells before the whole picture is measured.
     const uint32_t base = uint32_t(v.reg[2] & 0x38) << 10;
