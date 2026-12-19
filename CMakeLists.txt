@@ -55,6 +55,7 @@ add_library(chaotix_runtime STATIC
     src/runtime/stage_select.cpp
     src/runtime/lobby.cpp
     src/runtime/tether.cpp
+    src/runtime/boss_skip.cpp
     src/runtime/chaos_forms.cpp
     src/runtime/title_hold.cpp
     src/runtime/md_bus.cpp

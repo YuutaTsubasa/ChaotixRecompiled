@@ -1,6 +1,7 @@
 // Runtime game patches (see patches.h).
 #include "runtime/patches.h"
 #include "runtime/attract_wide.h"
+#include "runtime/boss_skip.h"
 #include "runtime/card_exit.h"
 #include "runtime/intro_exit.h"
 #include "runtime/chaos_forms.h"
@@ -191,6 +192,21 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
     case tether::kArenaBothObjects[0].pc: case tether::kArenaBothObjects[1].pc:
     case tether::kArenaBothObjects[2].pc: case tether::kArenaBothObjects[3].pc: case tether::kLendSites[0]:
         tether::on_arena_site(*m, c, pc);
+        return;
+    // VS RACE's bosses off (runtime/boss_skip.h).
+    case boss_skip::kMakeSites[0]: case boss_skip::kMakeSites[1]: case boss_skip::kMakeSites[2]:
+    case boss_skip::kMakeSites[3]: case boss_skip::kMakeSites[4]:
+        boss_skip::on_make(*m, c);
+        return;
+    case boss_skip::kMadeSites[0]: case boss_skip::kMadeSites[1]: case boss_skip::kMadeSites[2]:
+    case boss_skip::kMadeSites[3]: case boss_skip::kMadeSites[4]:
+        boss_skip::on_made(*m, c);
+        return;
+    case boss_skip::kZoneRead: boss_skip::on_zone_read(*m, c); return;
+    case kCharacterHit:
+        // The player's own character, not the partner (FFE034 is its object).
+        if (!(c->d[0] & 8) && (c->a[0] & 0xFFFF) == uint32_t(m->wram[0xE034] << 8 | m->wram[0xE035]))
+            ++m->hits_without_rings;
         return;
     case kObjectScreenXY: {
         if (!m->hud_shift) return;

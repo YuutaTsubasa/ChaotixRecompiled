@@ -275,6 +275,13 @@ public:
     // compared in lockstep must have the same values.
     uint8_t tether_strength = 0;
     uint8_t tether_partner = 0;
+    // Bosses off (VS RACE's rule, issue #203, runtime/boss_skip.h): an
+    // attraction's level 5 ends where its boss would begin. Given before
+    // every frame like the tether's; false is the original game.
+    bool bosses_off = false;
+    // Times the player's character was hit with no rings (patches::kCharacterHit,
+    // VS RACE's rule): counted for the host, never read by the game.
+    uint32_t hits_without_rings = 0;
     // Latched by the SOLO partner's hook: CALL brought the partner back, so
     // it stays until the next scene. In save states.
     bool tether_called = false;

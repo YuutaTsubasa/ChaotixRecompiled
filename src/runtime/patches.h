@@ -102,6 +102,11 @@ enum : uint32_t {
     // the driver's music up with $B0 at Z80 $3F ($8901B8), then lets the bus
     // go ($8901C0). A form keeps the music as it was (runtime/chaos_forms.h).
     kShoesTempo = 0x8901B8,
+    // A character is hit and nothing protects it (68K 0x88FBB2: not while
+    // flashing or invincible, nor with a shield): a0 is its object, and d0
+    // has bit 3 set when there are rings to lose, about to pick what happens.
+    // Only watched (Machine::hits_without_rings, VS RACE's rule, issue #203).
+    kCharacterHit = 0x88FC32,
     kShoesTempoDone = 0x8901C0,
 };
 constexpr uint8_t kFirstSoundEffect = 0x2A;
@@ -152,7 +157,10 @@ constexpr uint32_t kSceneLevel = 0xDFF4;
 
 // Sorted: the interpreter binary-searches this list.
 inline constexpr uint32_t kM68kHooks[] = {
-    kObjectScreenXY, kRingCullLo, kRingCullHi, kRingCullDone, kRingCullExit, kPiecesDone, kModeDispatch, kCamStart,
+    kObjectScreenXY, kRingCullLo, kRingCullHi, kRingCullDone, kRingCullExit, kPiecesDone, kModeDispatch,
+    // VS RACE's bosses off (runtime/boss_skip.h): kMakeSites, kMadeSites.
+    0x8882BA, 0x8882DC, 0x8886D8, 0x8886FA, 0x88881C, 0x88883A, 0x88898C, 0x8889AE, 0x888C72, 0x888C94,
+    kCamStart,
     kFullRedrawA, kRowsA_X, kFullRedrawB, kRowsB_X, kPlaneUpdateA, kRowUpA_X, kRowDownA_X,
     kColLeftA_X, kColRightA_X, kPlaneUpdateB, kColLeftB_X, kColRightB_X, kRowUpB_X, kRowDownB_X,
     kCamClampMax, kCamClampMin, kCamClampBottom,
@@ -160,9 +168,9 @@ inline constexpr uint32_t kM68kHooks[] = {
     // kClampBefore, kClampAfter, kPartnerSide, the kBothObjects compares,
     // AMAZING ARENA's kArenaBothObjects (issues #160, #206) and ZONE TOUR's
     // kLendSites (issue #160).
-    0x889C10, kShoesTempo, kShoesTempoDone, 0x89138E, 0x891392, 0x8913A2, 0x891494,
+    0x889C10, kCharacterHit, kShoesTempo, kShoesTempoDone, 0x89138E, 0x891392, 0x8913A2, 0x891494,
     0x896566, 0x898C48, 0x898E6C, 0x89A2C8, 0x89DBE2, 0x89DC46, 0x89DE66, 0x89E03A, 0x89FF7A, 0x8A3266,
-    0x8B36F8, kFillSplitX, kSoundRequest, kSoundDone,
+    0x8B36F8, 0x8B4A6C /* boss_skip::kZoneRead */, kFillSplitX, kSoundRequest, kSoundDone,
 };
 
 constexpr bool hooks_sorted() {

@@ -53,6 +53,9 @@ struct Settings {
     bool wide_enabled = false, wide_everywhere = false, wide_hud_edges = false;
     bool six_button[2] = {true, false};
     uint64_t music_replaced = 0;   // bit N: music id N is played by the host
+    // VS RACE's bosses off (runtime/boss_skip.h). Not in the file: a TIME
+    // ATTACK run always has its bosses.
+    bool bosses_off = false;
     static Settings of(const Machine& m);
     void apply(Machine& m) const;
     bool operator==(const Settings& o) const;
@@ -156,6 +159,10 @@ struct Frame {
     // (ARGB; alpha 0 where no character is).
     int x = 0, y = 0, w = 0, h = 0;
     std::vector<uint32_t> px;
+    // The player's own character (not the partner), on the same screen: its
+    // middle, the line its head reaches standing up, and how far its feet are
+    // below that. For the name over it in a VS RACE (vs_race::draw_name).
+    int head_x = 0, head_y = 0, head_h = 0;
 };
 // The characters (32X banks 0-15) of the picture the machine shows. Needs a
 // sprite recorder on the machine.

@@ -9,6 +9,7 @@
 #include "runtime/system.h"
 
 #include <algorithm>
+#include <climits>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -101,6 +102,8 @@ uint32_t rgb555(uint16_t c) {
 // The characters' banks (docs/SPRITES_32X.md): 0-7 the eight characters,
 // 8-15 their second sets.
 constexpr int kCharacterBanks = 16;
+// A standing character's head and feet from its hotspot, in pixels.
+constexpr int kHeadAbove = 26, kFeetBelow = 20;
 
 } // namespace
 
@@ -144,6 +147,7 @@ Settings Settings::of(const Machine& m) {
     s.six_button[1] = m.input.six_button[1];
     for (size_t i = 0; i < m.music_replaced.size() && i < 64; ++i)
         if (m.music_replaced[i]) s.music_replaced |= uint64_t(1) << i;
+    s.bosses_off = m.bosses_off;
     return s;
 }
 
@@ -160,12 +164,14 @@ void Settings::apply(Machine& m) const {
     m.lobby_partner = m.lobby_time = -1;
     // Nor ring tether options (runtime/tether.h): TIME ATTACK plays the original.
     m.tether_strength = m.tether_partner = 0;
+    m.bosses_off = bosses_off;
 }
 
 bool Settings::operator==(const Settings& o) const {
     return wide_extra == o.wide_extra && wide_extra_bottom == o.wide_extra_bottom && wide_enabled == o.wide_enabled &&
            wide_everywhere == o.wide_everywhere && wide_hud_edges == o.wide_hud_edges &&
-           six_button[0] == o.six_button[0] && six_button[1] == o.six_button[1] && music_replaced == o.music_replaced;
+           six_button[0] == o.six_button[0] && six_button[1] == o.six_button[1] && music_replaced == o.music_replaced &&
+           bosses_off == o.bosses_off;
 }
 
 // ---- the file -----------------------------------------------------------
@@ -427,8 +433,21 @@ void capture(const Machine& gm, Frame& out) {
     if (!gm.sprites) return;
     const SpriteList& list = gm.sprites->displayed(gm);
     std::vector<Dot> dots;
+    // The player's object ($FFE034) keeps where it is on the screen at +14
+    // and +16; the draw nearest to it is the player's (both characters are
+    // character banks, and may even be the same one).
+    const uint32_t obj = uint32_t(gm.wram[0xE034]) << 8 | gm.wram[0xE035];
+    const int px = int16_t(gm.wram[(obj + 0x14) & 0xFFFF] << 8 | gm.wram[(obj + 0x15) & 0xFFFF]);
+    const int py = int16_t(gm.wram[(obj + 0x16) & 0xFFFF] << 8 | gm.wram[(obj + 0x17) & 0xFFFF]);
+    int nearest = INT_MAX;
     for (const SpriteDraw& d0 : list.draws) {
         if (d0.bank < 0 || d0.bank >= kCharacterBanks) continue;
+        if (const int away = std::abs(int(d0.x) - px) + std::abs(int(d0.y) - py); away < nearest) {
+            nearest = away;
+            out.head_x = int(d0.x);
+            out.head_y = int(d0.y) - kHeadAbove;
+            out.head_h = kHeadAbove + kFeetBelow;
+        }
         SpriteDraw d = d0;
         // The ghost's own screen edges clip nothing: the live view may be
         // wider than the ghost's was.
