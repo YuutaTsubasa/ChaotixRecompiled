@@ -266,6 +266,12 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_vs_race.py"
                     $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}" "${CMAKE_CURRENT_SOURCE_DIR}/recordings")
         set_tests_properties(vs_race PROPERTIES TIMEOUT 1200 RUN_SERIAL TRUE)  # fails by its exit code
+        # Its rules, pause, surrender, rematch and bosses off, on one screen,
+        # over the in-process network and over UDP.
+        add_test(NAME vs_race_features
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_vs_features.py"
+                    $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}" "${CMAKE_CURRENT_SOURCE_DIR}/recordings")
+        set_tests_properties(vs_race_features PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
         # The music player (issue #48): the SOUND TEST's song list read from
         # the ROM, tracks rendered on the player's own machine (music, each
         # its own, the same on the interpreters), a music mod's file playing
