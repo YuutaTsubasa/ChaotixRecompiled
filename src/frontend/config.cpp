@@ -279,6 +279,13 @@ bool Config::load(const std::string& path) {
             else if (k == "Player2") vs_player[1] = std::atoi(v.c_str());
             else if (k == "Partner2") vs_combi[1] = std::atoi(v.c_str());
             else if (k == "Layout") vs_layout = int(vs_race::parse_layout(v, vs_race::Layout(vs_layout)));
+            else if (k == "Pausing") vs_pause = parse_bool(v, vs_pause);
+            else if (k == "EndsWhen") vs_end = int(vs_race::parse_end_rule(v, vs_race::EndRule(vs_end)));
+            else if (k == "Bosses") vs_bosses = parse_bool(v, vs_bosses);
+            else if (k == "HitWithNoRingsLoses") vs_ringless = parse_bool(v, vs_ringless);
+            else if (k == "Name1") vs_name[0] = vs_race::clean_name(v);
+            else if (k == "Name2") vs_name[1] = vs_race::clean_name(v);
+            else if (k == "ShowNames") vs_show_names = parse_bool(v, vs_show_names);
         } else if (section == "TimeAttack") {
             if (k == "Place") ta_place = std::atoi(v.c_str());
             else if (k == "Level") ta_level = std::atoi(v.c_str());
@@ -459,6 +466,13 @@ bool Config::save(const std::string& path) const {
                  vs_online ? "true" : "false", vs_place, vs_level, vs_time, vs_player[0], vs_combi[0], vs_player[1],
                  vs_combi[1]);
     std::fprintf(f, "Layout = %s\n", vs_race::layout_key(vs_race::Layout(vs_layout)));
+    std::fprintf(f, "# The rules (online, the host's count): EndsWhen is AfterFirst (ten seconds after it is decided),\n");
+    std::fprintf(f, "# FirstFinishes or BothFinish. Names: up to 12 letters, digits and - . ! ? (online, Name1 is yours).\n");
+    std::fprintf(f, "Pausing = %s\nEndsWhen = %s\nBosses = %s\nHitWithNoRingsLoses = %s\n", vs_pause ? "true" : "false",
+                 vs_race::end_rule_key(vs_race::EndRule(vs_end)), vs_bosses ? "true" : "false",
+                 vs_ringless ? "true" : "false");
+    std::fprintf(f, "Name1 = %s\nName2 = %s\nShowNames = %s\n", vs_name[0].c_str(), vs_name[1].c_str(),
+                 vs_show_names ? "true" : "false");
     std::fprintf(f, "\n[TimeAttack]\n# The last run set up in the front end. Values are the game's own.\n");
     std::fprintf(f, "Place = %d\nLevel = %d\nTime = %d\nPlayer = %d\nCombi = %d\nTwoPlayers = %s\n",
                  ta_place, ta_level, ta_time, ta_player, ta_combi, ta_two_players ? "true" : "false");

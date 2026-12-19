@@ -10,22 +10,36 @@
 //
 // The connection is netplay's: the same UDP transport and ports, the same
 // check that both run the same game (net::Identity), the host waiting on a
-// port and the other joining its address. The host picks the stage; each
-// picks their own team.
+// port and the other joining its address. The host picks the stage and the
+// rules; each picks their own team and name.
 //
-//   client                          host
-//   HELLO (identity, team)  ->
-//                           <-      WELCOME (stage, host's team) or REJECT
-//   (both start their stage)
+//   client                                host
+//   HELLO (identity, team, name)  ->
+//                                 <-      WELCOME (stage, rules, host's team and name) or REJECT
+//   (both start their stage: race 1)
 //   RUN  <->  RUN: frames run, pads not yet acknowledged and the settings in
-//             force for them, the goal and the time, the start state's size
+//             force for them, the goal and the time, whether the sender holds
+//             the pause, gave up or was hit with no rings, the start state's size
 //   STATE_REQUEST (chunks)  <->  STATE_CHUNK (one chunk of the start state)
+//   (the race over on a side: that side is between races, still connected)
+//   LOBBY  <->  LOBBY: the host's stage and rules for the next race (its
+//             offer, numbered: a change is a new offer), each side's team and
+//             name, and whether it is ready for the offer it has seen
+//                                 <-      START (race n + 1), once both are ready
 //   BYE  <->  BYE
+//
+// Everything that matters is said again until it is answered, so a lost
+// datagram costs only time. RUN and the state's messages carry the race's
+// number: what is left on the way from the race before is not mixed into the
+// next. Everything from the network is checked before it is used: an
+// impossible stage, team, rule, time or margin is refused, names are cleaned
+// (vs_race::clean_name), and nothing is stored without a limit.
 //
 // Platform-independent like the netplay session: datagrams through a
 // Transport, time given by the caller in milliseconds.
 #pragma once
 #include "frontend/ghost.h"
+#include "frontend/vs_race.h"
 #include "net/protocol.h"
 #include "net/transport.h"
 #include "runtime/stage_select.h"
@@ -37,7 +51,10 @@
 
 namespace chaotix::net {
 
-constexpr uint16_t kVsProtocolVersion = 1;
+// 1: 0.18.0 to 0.18.3. 2: the rules, names, pausing, giving up, and further
+// races on the same connection. HELLO, REJECT and the start of WELCOME keep
+// version 1's layout, so the two versions can tell each other apart and say so.
+constexpr uint16_t kVsProtocolVersion = 2;
 // Pads in one RUN message at most (each 2 bytes), and settings changes.
 constexpr size_t kVsMaxPads = 240;
 constexpr size_t kVsMaxChanges = 8;
@@ -46,10 +63,14 @@ constexpr size_t kVsChunkSize = 1024;
 // 118 KB): a peer cannot make this side allocate more than this.
 constexpr uint32_t kVsMaxStateSize = 4u << 20;
 constexpr size_t kVsMaxWanted = 64;
+// The longest race taken from the other side: an hour of frames (a level has
+// a ten-minute limit, and a bonus ring adds a minute or so).
+constexpr uint32_t kVsMaxFrames = 60 * 60 * 60;
 
 struct VsTeam {
     uint16_t player = stage_select::kKnuckles;
     uint16_t combi = stage_select::kEspio;
+    bool operator==(const VsTeam& o) const { return player == o.player && combi == o.combi; }
 };
 
 // What a RUN message says about its sender.
@@ -61,16 +82,25 @@ struct VsProgress {
     bool timed = false;
     int32_t time = 0;
     bool out = false;           // its level ended without the goal
+    uint32_t out_frame = 0;
+    bool pausing = false;       // it holds the pause (vs_race::Pause)
+    vs_race::Race::Loss loss = vs_race::Race::Loss::None;   // gave up, or hit with no rings
+    uint32_t loss_frame = 0;
 };
 
 // The wire format, exposed for the tests.
-enum class VsMsg : uint8_t { Hello = 1, Welcome, Reject, Run, StateRequest, StateChunk, Bye };
+enum class VsMsg : uint8_t { Hello = 1, Welcome, Reject, Run, StateRequest, StateChunk, Bye, Lobby, Start };
 struct VsMessage {
     VsMsg type = VsMsg::Hello;
     uint32_t session = 0;
     Identity identity;                // HELLO, WELCOME
-    VsTeam team;                      // HELLO: the client's; WELCOME: the host's
-    stage_select::Request stage;      // WELCOME: place, level, time of day
+    VsTeam team;                      // HELLO, WELCOME, LOBBY, START: the sender's, ...
+    std::string name;                 // ... and their name
+    stage_select::Request stage;      // WELCOME, LOBBY and START, from the host: place, level, time of day, ...
+    vs_race::Rules rules;             // ... and the rules
+    uint16_t race = 1;                // RUN, STATE_*: the race meant; LOBBY: the last one; START: the next
+    uint16_t offer = 0;               // LOBBY: the host's offer; from the client, the one it has seen
+    bool ready = false;               // LOBBY: ready for that offer
     std::string reason;               // REJECT, BYE
     // RUN
     VsProgress progress;
@@ -87,10 +117,12 @@ struct VsMessage {
 };
 std::vector<uint8_t> encode(const VsMessage& m);
 bool decode(const uint8_t* data, size_t n, VsMessage& out);
+// Why two sides cannot race, in words for either; empty if they can.
+std::string vs_mismatch(const Identity& host, const Identity& client);
 
 class VsLink {
 public:
-    enum class Phase { Idle, Waiting, Connecting, Racing, Ended };
+    enum class Phase { Idle, Waiting, Connecting, Racing, Between, Ended };
     enum class End { None, Left, OtherLeft, Lost, Rejected, Error };
     struct Options {
         uint32_t timeout_ms = 5000;           // silence that ends a race
@@ -105,12 +137,13 @@ public:
     VsLink& operator=(VsLink&&) = default;
 
     // The host: waits on `transport` for a player; the race is on `stage`
-    // (place, level, time of day) with `team`.
+    // (place, level, time of day) with `team`, by `rules`.
     void host(std::unique_ptr<Transport> transport, const Identity& mine, const stage_select::Request& stage,
-              const VsTeam& team, const Options& o, uint32_t now_ms);
+              const VsTeam& team, const Options& o, uint32_t now_ms, const vs_race::Rules& rules = {},
+              const std::string& name = {});
     // The other player: joins the host at `host_at` with `team`.
     void join(std::unique_ptr<Transport> transport, const Endpoint& host_at, const Identity& mine, const VsTeam& team,
-              const Options& o, uint32_t now_ms);
+              const Options& o, uint32_t now_ms, const std::string& name = {});
     // Reads the network, answers, and sends this side's progress.
     void update(uint32_t now_ms);
     // Says goodbye and ends the link.
@@ -127,6 +160,29 @@ public:
     const stage_select::Request& stage() const { return stage_; }
     const VsTeam& team() const { return team_; }
     const VsTeam& their_team() const { return their_team_; }
+    // The race's rules (the host's choice), the other player's name ("" if
+    // they gave none), and which race this is (1 the first).
+    const vs_race::Rules& rules() const { return rules_; }
+    const std::string& their_name() const { return their_name_; }
+    uint16_t race() const { return race_; }
+
+    // This side's race is over (its result is shown): the link stays, between
+    // races, going on telling the other side how this one ended until theirs
+    // is over too.
+    void race_over();
+    // Between races. The host's stage and rules for the next one: a change is
+    // a new offer, which the other side has to be ready for again. Nothing
+    // happens for the client, nor for a stage that cannot be raced.
+    void offer(const stage_select::Request& stage, const vs_race::Rules& rules);
+    // This side is ready for the next race with `team` (or not after all).
+    // The client's is for the offer it has seen. Once both are, it starts:
+    // phase() is Racing again, with stage(), rules() and the teams of the new
+    // race, and nothing of the old one.
+    void ready(bool on, const VsTeam& team);
+    bool is_ready() const;
+    bool they_are_ready() const;
+    // The other side's race is over too.
+    bool they_are_between() const { return their_between_; }
 
     // This side, as its game goes: the start state once its stage is taken,
     // then a pad (and the settings in force) for every frame run, and how
@@ -154,6 +210,10 @@ private:
     void request_chunks(uint32_t now);
     void finish(End kind, const std::string& reason);
     void start_racing(uint32_t now);
+    void reset_race();
+    void send_lobby(uint32_t now, VsMsg type);
+    void reject(const Endpoint& to, const std::string& why);
+    void heard(uint32_t send_ms, uint32_t echo_ms, uint32_t now);
 
     std::unique_ptr<Transport> transport_;
     Options opts_;
@@ -167,6 +227,14 @@ private:
     std::string end_reason_, notice_;
     stage_select::Request stage_;
     VsTeam team_, their_team_;
+    vs_race::Rules rules_;
+    std::string name_, their_name_;
+    uint16_t race_ = 1;
+    // Between races: the host's offer (the client: the one last seen), each
+    // side's readiness and the offer it was for.
+    uint16_t offer_ = 1, ready_offer_ = 0, their_offer_ = 0;
+    bool ready_ = false, they_ready_ = false, their_between_ = false;
+    uint32_t last_lobby_ = 0;
     // This side.
     std::vector<uint8_t> start_;
     uint32_t start_crc_ = 0;

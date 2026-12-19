@@ -28,6 +28,8 @@ std::string end_name(Race::End e) {
     case Race::End::OtherLeft: return "other left";
     case Race::End::OtherOut: return "other out";
     case Race::End::NoWinner: return "no winner";
+    case Race::End::Surrender: return "surrender";
+    case Race::End::NoRings: return "no rings";
     }
     return "?";
 }
@@ -145,7 +147,7 @@ TEST(vs_race, at_the_goal_before_the_other_left) {
 TEST(vs_race, a_level_ended_without_the_goal_loses) {
     Race r;
     r.begin();
-    r.out(0);   // the ten-minute limit, say
+    r.out(0, 800);   // the ten-minute limit, say
     CHECK_STR(end_name(r.end()), std::string("other out"));
     CHECK_EQ(r.winner(), 1);
     CHECK_STR(r.headline(), std::string("PLAYER 2 WINS - PLAYER 1 DID NOT FINISH"));
@@ -155,7 +157,7 @@ TEST(vs_race, a_level_ended_without_the_goal_loses) {
 TEST(vs_race, both_gone_is_no_winner) {
     Race r;
     r.begin();
-    r.out(0);
+    r.out(0, 800);
     // Player 1 is out first: player 2 wins at once (they are still on).
     CHECK_EQ(r.winner(), 1);
     Race s;
@@ -170,8 +172,8 @@ TEST(vs_race, both_gone_is_no_winner) {
     t.begin();
     t.ran(0, 10);
     t.ran(1, 10);
-    t.out(0);
-    t.out(1);
+    t.out(0, 800);
+    t.out(1, 900);
     CHECK_EQ(t.winner(), 1);  // the first out lost
 }
 
@@ -285,6 +287,182 @@ TEST(vs_race, begin_starts_again) {
     r.begin();
     CHECK(!r.decided());
     CHECK(!r.player(0).goal);
+}
+
+TEST(vs_race, giving_up_gives_the_other_player_the_win) {
+    Race r;
+    r.begin();
+    r.ran(0, 900);
+    r.ran(1, 900);
+    r.lost(1, Race::Loss::Surrender, 880);
+    CHECK(r.decided());
+    CHECK_EQ(r.winner(), 0);
+    CHECK_STR(end_name(r.end()), std::string("surrender"));
+    CHECK_STR(r.headline(), std::string("PLAYER 1 WINS - PLAYER 2 SURRENDERED"));
+    CHECK_STR(r.time_text(1), std::string("SURRENDERED"));
+    // It ends for both, whatever the end rule, after a moment to read it.
+    vs_race::Rules rules;
+    rules.end = vs_race::EndRule::BothFinish;
+    CHECK(!r.finished(rules, 500));
+    CHECK(r.finished(rules, 4000));
+    // The one who gave up plays on to the goal: it no longer counts.
+    r.goal(1, 1000);
+    r.time(1, 900);
+    CHECK_EQ(r.winner(), 0);
+    CHECK_STR(r.time_text(1), std::string("SURRENDERED"));
+    // After their own goal there is nothing to give up.
+    Race g;
+    g.begin();
+    g.goal(0, 500);
+    g.ran(1, 600);
+    g.lost(0, Race::Loss::Surrender, 600);
+    CHECK_EQ(g.winner(), 0);
+    CHECK_STR(end_name(g.end()), std::string("goal"));
+}
+
+TEST(vs_race, both_losing_at_once_comes_out_the_same_on_both_sides) {
+    // Online each side hears of its own loss first: the earlier frame lost,
+    // whatever order it is heard in.
+    for (int order = 0; order < 2; ++order) {
+        Race r;
+        r.begin();
+        for (int i = 0; i < 2; ++i) {
+            if ((i == 0) == (order == 0)) r.lost(0, Race::Loss::NoRings, 902);
+            else r.lost(1, Race::Loss::Surrender, 900);
+        }
+        CHECK_EQ(r.winner(), 0);
+        CHECK_STR(end_name(r.end()), std::string("surrender"));
+    }
+    Race same;
+    same.begin();
+    same.lost(0, Race::Loss::NoRings, 700);
+    same.lost(1, Race::Loss::NoRings, 700);
+    CHECK_STR(end_name(same.end()), std::string("no winner"));
+}
+
+TEST(vs_race, both_out_of_level_comes_out_the_same_on_both_sides) {
+    // Both sides heard of their own first, and each saw the other win.
+    for (int order = 0; order < 2; ++order) {
+        Race r, same, mixed, won;
+        for (Race* x : {&r, &same, &mixed, &won}) x->begin();
+        for (int i = 0; i < 2; ++i) {
+            const int p = i ^ order;
+            r.out(p, p ? 2900 : 2921);
+            same.out(p, 2921);
+            if (p) mixed.lost(1, Race::Loss::Surrender, 900);
+            else mixed.out(0, 1000);
+        }
+        CHECK_EQ(r.winner(), 0);
+        CHECK_STR(end_name(r.end()), std::string("other out"));
+        CHECK_STR(end_name(same.end()), std::string("no winner"));
+        CHECK_EQ(mixed.winner(), 0);
+        CHECK_STR(end_name(mixed.end()), std::string("surrender"));
+        // At the goal before the other gave up: won at the goal.
+        if (order) won.goal(0, 700);
+        won.lost(1, Race::Loss::Surrender, 705);
+        if (!order) won.goal(0, 700);
+        CHECK_EQ(won.winner(), 0);
+        CHECK_STR(end_name(won.end()), std::string("goal"));
+    }
+}
+
+TEST(vs_race, the_end_rules) {
+    vs_race::Rules after, first, both;
+    first.end = vs_race::EndRule::FirstFinishes;
+    both.end = vs_race::EndRule::BothFinish;
+    Race r;
+    r.begin();
+    CHECK(!r.finished(first, 60000));   // not decided
+    r.goal(0, 2000);
+    r.time(0, 1900);
+    r.ran(1, 2100);
+    CHECK(r.decided());
+    CHECK(!r.finished(after, 9000));
+    CHECK(r.finished(after, 10500));
+    CHECK(r.finished(first, 0));
+    CHECK(!r.finished(both, 600000));
+    r.goal(1, 5000);
+    r.time(1, 4900);
+    CHECK(r.finished(both, 0));
+    CHECK(r.finished(after, 0));
+}
+
+TEST(vs_race, rule_names_round_trip) {
+    for (int i = 0; i < vs_race::kEndRules; ++i) {
+        const auto e = vs_race::EndRule(i);
+        CHECK(vs_race::parse_end_rule(vs_race::end_rule_key(e), vs_race::EndRule::AfterFirst) == e);
+    }
+    CHECK(vs_race::parse_end_rule("nonsense", vs_race::EndRule::BothFinish) == vs_race::EndRule::BothFinish);
+    vs_race::Rules r;
+    CHECK_STR(vs_race::rules_text(r), std::string("THE USUAL ONES"));
+    r.pause = false;
+    r.bosses = false;
+    CHECK_STR(vs_race::rules_text(r), std::string("NO PAUSING, NO BOSSES"));
+}
+
+TEST(vs_race, a_pause_holds_both_and_each_lets_go_of_their_own) {
+    vs_race::Rules r;
+    vs_race::Pause p;
+    p.begin();
+    CHECK(!p.frozen());
+    p.hold(1, true, r);
+    CHECK(p.frozen());
+    CHECK_EQ(p.by(), 1);
+    p.hold(0, true, r);
+    CHECK_EQ(p.by(), 1);
+    p.hold(1, false, r);
+    CHECK(p.frozen());
+    CHECK_EQ(p.by(), 0);
+    p.hold(0, false, r);
+    CHECK(!p.frozen());
+    CHECK_EQ(p.by(), -1);
+    r.pause = false;   // not allowed: nobody can
+    p.hold(0, true, r);
+    CHECK(!p.frozen());
+}
+
+TEST(vs_race, names_are_cleaned) {
+    CHECK_STR(vs_race::clean_name("Knux"), std::string("KNUX"));
+    CHECK_STR(vs_race::clean_name("  a   b  "), std::string("A B"));
+    CHECK_STR(vs_race::clean_name("RGX-203!"), std::string("RGX-203!"));
+    CHECK_STR(vs_race::clean_name(std::string("\0\n%s<b>\xff\xc3\xa9", 10)), std::string("SB"));
+    CHECK_EQ(vs_race::clean_name(std::string(5000, 'x')).size(), vs_race::kMaxName);
+    const std::string cut = vs_race::clean_name("ABCDEFGHIJK LM");
+    CHECK(cut.size() <= vs_race::kMaxName && cut.back() != ' ');
+    CHECK(vs_race::clean_name("").empty());
+}
+
+TEST(vs_race, only_the_players_own_hit_without_rings_counts_and_only_in_the_race) {
+    auto mp = std::make_unique<Machine>();
+    Machine& m = *mp;
+    stage_select::Request st;
+    st.place = 0;
+    st.level = 1;
+    vs_race::Follower f;
+    f.begin(st);
+    m.stage_pending = false;
+    m.hits_without_rings = 5;   // from before this race
+    wr16(m, 0xDFF2, 0);
+    wr16(m, 0xDFF4, 1);
+    wr32(m, time_attack::kSceneRoutine, 0x884D58);
+    uint32_t counter = 500;
+    auto frame = [&](unsigned since) {
+        wr32(m, stage_select::kFrameCounter, ++counter);
+        wr16(m, stage_select::kSinceStart, since);
+        f.after_frame(m);
+    };
+    f.after_frame(m);
+    for (unsigned i = 1; i <= 10; ++i) frame(i);
+    CHECK(!f.ringless());
+    ++m.hits_without_rings;
+    frame(11);
+    CHECK(f.ringless());
+    CHECK_EQ(f.ringless_frame(), 11u);
+    ++m.hits_without_rings;
+    frame(12);
+    CHECK_EQ(f.ringless_frame(), 11u);   // the first one
+    f.cancel();
+    CHECK(!f.started());   // the title is not a race standing still
 }
 
 TEST(vs_race, only_stages_with_a_clock_are_raced) {
@@ -550,6 +728,204 @@ TEST(vs_link, a_race_carries_the_start_and_every_pad_in_order) {
     CHECK_EQ(p.guest.their_progress().frames, 600u);
     CHECK(p.net.lost() > 0);  // it got there through the losses
     CHECK(p.host.ping_ms() >= 100 && p.host.ping_ms() < 250);
+}
+
+TEST(vs_link, rules_names_and_losses_round_trip_and_bad_ones_are_refused) {
+    net::VsMessage w;
+    w.type = net::VsMsg::Start;
+    w.stage.place = 4;
+    w.stage.level = 5;
+    w.stage.attime = 6;
+    w.team = net::VsTeam{0, 3};
+    w.name = "KNUX";
+    w.race = 2;
+    w.rules.pause = false;
+    w.rules.end = vs_race::EndRule::BothFinish;
+    w.rules.bosses = false;
+    w.rules.ringless_loses = true;
+    std::vector<uint8_t> b = net::encode(w);
+    net::VsMessage d;
+    CHECK(net::decode(b.data(), b.size(), d));
+    CHECK(d.rules == w.rules);
+    CHECK_STR(d.name, std::string("KNUX"));
+    CHECK_EQ(d.race, 2);
+    // No byte changed makes a message with something out of range.
+    for (size_t i = 0; i < b.size(); ++i)
+        for (int v : {0x7F, 0xFF}) {
+            std::vector<uint8_t> x = b;
+            x[i] = uint8_t(v);
+            net::VsMessage e;
+            if (!net::decode(x.data(), x.size(), e) || e.type != net::VsMsg::Start) continue;
+            // (The stage and the team are checked where they are used.)
+            CHECK(int(e.rules.end) >= 0 && int(e.rules.end) < vs_race::kEndRules);
+            CHECK_STR(e.name, vs_race::clean_name(e.name));
+        }
+    for (size_t n = 0; n < b.size(); ++n) CHECK(!net::decode(b.data(), n, d));
+    // A name as another program might send it.
+    w.name = "<script>%n%n a name that does not end";
+    b = net::encode(w);
+    if (net::decode(b.data(), b.size(), d)) CHECK_STR(d.name, vs_race::clean_name(d.name));
+
+    net::VsMessage r;
+    r.type = net::VsMsg::Run;
+    r.race = 3;
+    r.progress.started = true;
+    r.progress.frames = 500;
+    r.progress.pausing = true;
+    r.progress.loss = Race::Loss::NoRings;
+    r.progress.loss_frame = 480;
+    r.progress.out = true;
+    r.progress.out_frame = 470;
+    b = net::encode(r);
+    CHECK(net::decode(b.data(), b.size(), d));
+    CHECK(d.progress.pausing);
+    CHECK(d.progress.loss == Race::Loss::NoRings);
+    CHECK_EQ(d.progress.loss_frame, 480u);
+    CHECK(d.progress.out && d.progress.out_frame == 470u);
+    CHECK_EQ(d.race, 3);
+    r.progress.frames = net::kVsMaxFrames + 1;
+    b = net::encode(r);
+    CHECK(!net::decode(b.data(), b.size(), d));
+}
+
+TEST(vs_link, another_race_on_the_same_connection) {
+    net::LoopbackNetwork::Conditions c;
+    c.latency_ms = 60;
+    c.jitter_ms = 25;
+    c.loss = 0.1;
+    Pair p(c, 11);
+    using Phase = net::VsLink::Phase;
+    for (int i = 0; i < 200 && p.guest.phase() != Phase::Racing; ++i) p.step();
+    CHECK_EQ(p.guest.race(), 1);
+    net::VsProgress old;
+    old.started = true;
+    old.frames = 700;
+    old.loss = Race::Loss::Surrender;
+    old.loss_frame = 690;
+    p.guest.set_start(fake_state(5000, 1));
+    for (int i = 0; i < 100; ++i) {
+        p.guest.push(uint16_t(i), settings(53));
+        p.guest.set_progress(old);
+        p.step();
+    }
+    CHECK_EQ(p.host.their_progress().loss_frame, 690u);
+    p.host.race_over();
+    for (int i = 0; i < 30; ++i) p.step();
+    CHECK(p.host.phase() == Phase::Between);
+    CHECK(!p.host.they_are_between());
+    p.guest.race_over();
+    for (int i = 0; i < 60; ++i) p.step();
+    CHECK(p.host.they_are_between());
+    CHECK(p.guest.phase() == Phase::Between);
+
+    // Nothing starts on one side's word.
+    const net::VsTeam host_team{1, 7}, guest_team{3, 2};
+    p.guest.ready(true, guest_team);
+    for (int i = 0; i < 60; ++i) p.step();
+    CHECK(p.host.they_are_ready());
+    CHECK(p.host.phase() == Phase::Between);
+    // The host changes the race: the guest has to say so again.
+    stage_select::Request st;
+    st.place = 1;
+    st.level = 3;
+    st.attime = 4;
+    vs_race::Rules rules;
+    rules.bosses = false;
+    p.host.offer(st, rules);
+    for (int i = 0; i < 60; ++i) p.step();
+    CHECK(!p.guest.is_ready());
+    CHECK(!p.host.they_are_ready());
+    CHECK_EQ(p.guest.stage().place, 1);
+    CHECK(p.guest.rules() == rules);
+    stage_select::Request bad = st;
+    bad.place = 99;
+    p.host.offer(bad, rules);
+    CHECK_EQ(p.host.stage().place, 1);
+    p.host.ready(true, host_team);
+    for (int i = 0; i < 60; ++i) p.step();
+    CHECK(p.host.phase() == Phase::Between);
+    p.guest.ready(true, guest_team);
+    for (int i = 0; i < 200 && (p.host.phase() != Phase::Racing || p.guest.phase() != Phase::Racing); ++i) p.step();
+    CHECK(p.host.phase() == Phase::Racing);
+    CHECK(p.guest.phase() == Phase::Racing);
+    CHECK_EQ(p.host.race(), 2);
+    CHECK_EQ(p.guest.race(), 2);
+    CHECK(p.host.their_team() == guest_team);
+    CHECK(p.guest.their_team() == host_team);
+    CHECK_EQ(p.guest.stage().level, 3);
+    // Nothing of the first race: not its start, its pads, nor its surrender.
+    for (int i = 0; i < 60; ++i) p.step();
+    CHECK(!p.host.their_start_ready());
+    CHECK(p.host.their_progress().loss == Race::Loss::None);
+    CHECK_EQ(p.host.their_frames_received(), 0u);
+
+    // Between races, leaving and going silent are noticed as ever.
+    p.host.race_over();
+    p.guest.race_over();
+    for (int i = 0; i < 60; ++i) p.step();
+    p.guest.leave(p.now);
+    for (int i = 0; i < 30; ++i) p.step();
+    CHECK(p.host.phase() == Phase::Ended);
+    CHECK(p.host.end() == net::VsLink::End::OtherLeft);
+}
+
+TEST(vs_link, silence_between_races_ends_the_connection) {
+    net::LoopbackNetwork::Conditions c;
+    c.latency_ms = 20;
+    Pair p(c, 5);
+    for (int i = 0; i < 100 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
+    p.host.race_over();
+    p.guest.race_over();
+    for (int i = 0; i < 1000; ++i) p.step();   // 16 s of waiting is not silence
+    CHECK(p.host.phase() == net::VsLink::Phase::Between);
+    CHECK(p.guest.phase() == net::VsLink::Phase::Between);
+    for (int i = 0; i < 400; ++i) {
+        p.now += 16;
+        p.net.set_now(double(p.now));
+        p.host.update(p.now);
+    }
+    CHECK(p.host.phase() == net::VsLink::Phase::Ended);
+    CHECK(p.host.end() == net::VsLink::End::Lost);
+}
+
+TEST(vs_link, two_versions_say_which_they_are) {
+    net::Identity older = identity();
+    older.protocol = 1;
+    older.game_version = "0.18.3";
+    const std::string why = net::vs_mismatch(identity(), older);
+    CHECK(why.find("different versions") != std::string::npos);
+    CHECK(why.find("0.18.3") != std::string::npos);
+    CHECK(net::vs_mismatch(identity(), identity()).empty());
+    // Over the network: a HELLO as version 1 sends it (the protocol is the
+    // first thing after the header) is answered with those words, in a REJECT
+    // version 1 can read, and the host waits on.
+    net::LoopbackNetwork::Conditions c;
+    net::LoopbackNetwork net(c, 1);
+    net::VsLink host;
+    stage_select::Request st;
+    st.level = 1;
+    host.host(net.make(0), identity(), st, net::VsTeam{}, net::VsLink::Options{}, 1);
+    net::VsMessage hello;
+    hello.type = net::VsMsg::Hello;
+    hello.identity = older;
+    std::vector<uint8_t> b = net::encode(hello);
+    const size_t at = 4 + 1 + 4;   // magic, type, session
+    CHECK_EQ(int(b[at]) + int(b[at + 1]), int(net::kVsProtocolVersion));
+    (b[at] ? b[at] : b[at + 1]) = 1;
+    std::unique_ptr<net::Transport> guest = net.make(1);
+    guest->send(net::LoopbackNetwork::endpoint(0), b.data(), b.size());
+    std::string answer;
+    for (uint32_t now = 1; now < 1000; now += 16) {
+        net.set_now(double(now));
+        host.update(now);
+        net::Endpoint from;
+        std::vector<uint8_t> got;
+        net::VsMessage d;
+        if (guest->receive(from, got) && net::decode(got.data(), got.size(), d) && d.type == net::VsMsg::Reject)
+            answer = d.reason;
+    }
+    CHECK_STR(answer, why);
+    CHECK(host.phase() == net::VsLink::Phase::Waiting);
 }
 
 TEST(vs_link, a_start_larger_than_any_save_state_is_not_taken) {

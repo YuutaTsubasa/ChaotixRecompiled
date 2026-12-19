@@ -144,6 +144,27 @@ public:
         std::function<void()> vs_leave;
         std::function<std::string()> vs_status;
         std::function<bool()> vs_active;
+        // Once its game is on: the race's own pause page stands in for the
+        // pause menu. `vs_racing` says so; `vs_pause_note` who paused, or that
+        // the race goes on behind the page; `vs_side` a player as the page
+        // names them ("" online for the other side, who is not asked);
+        // `vs_surrender` gives up for a player (0 or 1).
+        std::function<bool()> vs_racing;
+        std::function<std::string()> vs_pause_note;
+        std::function<std::string(int)> vs_side;
+        std::function<void(int)> vs_surrender;
+        // Between two races online: still connected. `vs_between` says so,
+        // `vs_hosting` whether this side picks the stage and the rules,
+        // `vs_offer` the next race in words (the client's page shows it),
+        // `vs_ready` / `vs_set_ready` this side's readiness for it.
+        // `vs_again`: a race has been run on one screen: START RACE is a
+        // rematch.
+        std::function<bool()> vs_between;
+        std::function<bool()> vs_hosting;
+        std::function<std::vector<std::string>()> vs_offer;
+        std::function<bool()> vs_ready;
+        std::function<void(bool)> vs_set_ready;
+        std::function<bool()> vs_again;
         // TIME ATTACK and LEVEL SELECT's zone showcase (issue #53): a picture
         // of the stage asked for at its time of day (only the place, level
         // and AT-TIME count; platform/backdrops.h makes it on demand), with
@@ -201,6 +222,8 @@ public:
     bool shown_stage(stage_select::Request* r) const;
     // For screenshots and tests: "main", "options" or "awards".
     bool show_page(const std::string& name);
+    // Chooses the row with this label on the open page, if it has one.
+    void select_row(const std::string& label);
     std::string page_name() const;
     // The highlighted entry's label, empty when the page has no entries.
     std::string selected_label() const;
@@ -279,7 +302,7 @@ private:
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
                       Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
-                      SaveData, Tour, TourSlot, TourRoute, Codes, RetroAchievements, VsRace };
+                      SaveData, Tour, TourSlot, TourRoute, Codes, RetroAchievements, VsRace, VsRules, VsPause };
 
     struct Item {
         std::string label;
@@ -388,12 +411,19 @@ private:
     // VS RACE (issue #203): LOCAL or ONLINE, the stage, the teams, and
     // START (local) or HOST / JOIN (online).
     void build_vs_race();
+    // Its RULES AND NAMES page, and the page a race is paused on: RESUME,
+    // SURRENDER (pressed twice) and LEAVE THE RACE.
+    void build_vs_rules();
+    void build_vs_pause();
+    void add_vs_name_row(const std::string& label, std::string* name);
     void build_retro();
     // Text rows: start typing into `target` (only `allowed` characters, at
     // most `max_len`); `done` runs when the text is kept. Letters are made
     // lower case unless `keep_case` (a RetroAchievements password).
     void begin_edit(std::string* target, const char* allowed, size_t max_len, std::function<void()> done,
                     bool keep_case = false);
+    std::string name_text_;         // a VS RACE name while it is typed
+    int confirm_surrender_ = -1;    // the player whose SURRENDER was pressed once
     void end_edit(bool keep);
     bool edit_key(int key);  // 0 keep, 1 cancel, 2 delete, 3 next char, 4 previous char, 5 add
     // Leaving the MODS pages after a change: the app applies it.

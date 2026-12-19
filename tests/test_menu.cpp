@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "frontend/config.h"
 #include "frontend/level_select.h"
 #include "frontend/portrait.h"
+#include "frontend/vs_race.h"
 #include "game/achievements.h"
 #include "game/cheats.h"
 #include "platform/backdrops.h"
@@ -1668,6 +1670,144 @@ TEST(menu, vs_race_page_sets_up_a_race_on_one_screen_or_online) {
     CHECK(select_row(m, "BACK"));
     m.on_key(SDLK_RETURN);
     CHECK_STR(m.page_name(), "front");
+}
+
+TEST(menu, vs_rules_and_names_page_and_its_settings) {
+    Config cfg;
+    cfg.set_defaults();
+    // As 0.18.3 raced, but for the pause.
+    CHECK(cfg.vs_pause && cfg.vs_end == 0 && cfg.vs_bosses && !cfg.vs_ringless && cfg.vs_show_names);
+    CHECK(cfg.vs_name[0].empty() && cfg.vs_name[1].empty());
+    Menu m;
+    m.bind(cfg);
+    m.set_hooks({});
+    m.open_front();
+    m.show_page("vsrace");
+    CHECK(select_row(m, "RULES AND NAMES"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "vsrules");
+    for (const char* row : {"PAUSING", "BOSSES", "HIT WITH NO RINGS", "SHOW NAMES"}) {
+        CHECK(select_row(m, row));
+        m.on_key(SDLK_RIGHT);
+    }
+    CHECK(select_row(m, "RACE ENDS"));
+    m.on_key(SDLK_RIGHT);
+    m.on_key(SDLK_RIGHT);
+    CHECK_STR(m.selected_value(), "BOTH FINISH");
+    CHECK(select_row(m, "1P NAME"));
+    CHECK_STR(m.selected_value(), "TYPE ONE");
+    m.on_key(SDLK_RETURN);
+    CHECK(m.editing_text());
+    m.on_text("rgx-203 and more of it");
+    CHECK_STR(m.selected_value(), "RGX-203 AND _");
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(cfg.vs_name[0], "RGX-203 AND");
+    CHECK(select_row(m, "2P NAME"));
+    m.on_key(SDLK_RETURN);
+    m.on_text("junk");
+    m.on_key(SDLK_ESCAPE);
+    CHECK(cfg.vs_name[1].empty());
+    m.on_key(SDLK_ESCAPE);
+    CHECK_STR(m.page_name(), "vsrace");
+
+    // Round trip through the file; a name edited in by hand is cleaned.
+    const std::string path = "test_vs_rules.ini";
+    cfg.vs_name[1] = "KNUX!";
+    CHECK(cfg.save(path));
+    Config back;
+    back.set_defaults();
+    back.load(path);
+    CHECK(!back.vs_pause && back.vs_end == 2 && !back.vs_bosses && back.vs_ringless && !back.vs_show_names);
+    CHECK_STR(back.vs_name[0], "RGX-203 AND");
+    CHECK_STR(back.vs_name[1], "KNUX!");
+    {
+        std::ofstream f(path);
+        f << "[VsRace]\nName1 = <much too long a name for this>\nEndsWhen = Never\n";
+    }
+    Config hand;
+    hand.set_defaults();
+    hand.load(path);
+    CHECK(hand.vs_name[0].size() <= vs_race::kMaxName);
+    CHECK_STR(hand.vs_name[0], vs_race::clean_name(hand.vs_name[0]));
+    CHECK_EQ(hand.vs_end, 0);
+    std::remove(path.c_str());
+}
+
+TEST(menu, vs_pause_page_asks_twice_before_giving_up) {
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    int surrendered = -1, left = 0;
+    bool online = false;
+    h.vs_racing = [] { return true; };
+    h.vs_pause_note = [] { return std::string("PAUSED BY KNUX"); };
+    h.vs_side = [&](int p) { return std::string(online ? (p ? "" : "YOU") : p ? "PLAYER 2" : "KNUX"); };
+    h.vs_surrender = [&](int p) { surrendered = p; };
+    h.vs_leave = [&] { ++left; };
+    m.set_hooks(h);
+    m.toggle();   // the menu key in a race: its page, not the pause menu
+    CHECK_STR(m.page_name(), "vspause");
+    CHECK_STR(m.selected_label(), "RESUME");
+    CHECK(select_row(m, "PLAYER 2 SURRENDERS"));
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(surrendered, -1);
+    CHECK_STR(m.selected_value(), "SURE? PRESS AGAIN");
+    m.on_key(SDLK_UP);     // looking elsewhere takes it back
+    m.on_key(SDLK_DOWN);
+    CHECK_STR(m.selected_value(), "");
+    m.on_key(SDLK_RETURN);
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(surrendered, 1);
+    CHECK(!m.open());
+    // Online only this side can.
+    online = true;
+    m.toggle();
+    CHECK(!select_row(m, "PLAYER 2 SURRENDERS"));
+    CHECK(select_row(m, "SURRENDER"));
+    CHECK(select_row(m, "LEAVE THE RACE"));
+    m.on_key(SDLK_ESCAPE);
+    CHECK(!m.open());
+}
+
+TEST(menu, vs_race_page_between_two_races) {
+    Config cfg;
+    cfg.set_defaults();
+    cfg.vs_online = true;
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    bool ready = false, hosting = false, between = true, again = false;
+    h.vs_active = [&] { return between; };
+    h.vs_between = [&] { return between; };
+    h.vs_hosting = [&] { return hosting; };
+    h.vs_offer = [] { return std::vector<std::string>{"SPEED SLIDER 2, NOON", "NO BOSSES"}; };
+    h.vs_ready = [&] { return ready; };
+    h.vs_set_ready = [&](bool on) { ready = on; };
+    h.vs_status = [] { return std::string("KNUX IS READY"); };
+    h.vs_again = [&] { return again; };
+    m.set_hooks(h);
+    m.open_front();
+    m.show_page("vsrace");
+    CHECK_STR(m.selected_label(), "RACE AGAIN");
+    m.on_key(SDLK_RETURN);
+    CHECK(ready);
+    CHECK_STR(m.selected_value(), "READY");
+    m.on_key(SDLK_RETURN);
+    CHECK(!ready);
+    CHECK(!select_row(m, "ZONE"));          // the host's to pick
+    CHECK(!select_row(m, "HOST A RACE"));
+    CHECK(select_row(m, "YOUR PLAYER"));
+    hosting = true;
+    m.show_page("vsrace");
+    CHECK(select_row(m, "ZONE"));
+    between = false;
+    cfg.vs_online = false;
+    again = true;
+    m.show_page("vsrace");
+    m.select_row("REMATCH");
+    CHECK_STR(m.selected_label(), "REMATCH");
 }
 
 TEST(menu, netplay_page_hosts_joins_and_takes_an_address) {

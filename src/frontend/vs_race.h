@@ -14,6 +14,7 @@
 #pragma once
 #include "frontend/ghost.h"
 #include "frontend/time_attack.h"
+#include "renderer/game_font.h"
 #include "runtime/stage_select.h"
 
 #include <cstdint>
@@ -44,6 +45,62 @@ bool raceable(const stage_select::Request& stage);
 // "KNUCKLES & ESPIO", with the game's names when given.
 std::string team_name(const Team& t, const std::vector<std::string>& names = {});
 
+// ---- the rules --------------------------------------------------------------
+
+// When the race is over. AfterFirst is how VS RACE began: it goes on until
+// both are done, or ten seconds after it was decided for the one still on the
+// way. FirstFinishes: as soon as the winner has their time. BothFinish: until
+// both are done, however long that takes, so both times show.
+enum class EndRule { AfterFirst, FirstFinishes, BothFinish };
+constexpr int kEndRules = 3;
+
+// Online they are the host's, sent to the other player.
+struct Rules {
+    bool pause = true;            // a player can pause; it holds both games
+    EndRule end = EndRule::AfterFirst;
+    bool bosses = true;           // off: level 5 ends where its boss would begin (runtime/boss_skip.h)
+    bool ringless_loses = false;  // hit with no rings: the race is lost
+    bool operator==(const Rules& o) const {
+        return pause == o.pause && end == o.end && bosses == o.bosses && ringless_loses == o.ringless_loses;
+    }
+    bool operator!=(const Rules& o) const { return !(*this == o); }
+};
+const char* end_rule_name(EndRule r);   // "10 S AFTER THE FIRST", "THE FIRST FINISHES", "BOTH FINISH"
+const char* end_rule_key(EndRule r);    // "AfterFirst", "FirstFinishes", "BothFinish" (the config file's)
+EndRule parse_end_rule(const std::string& s, EndRule fallback);
+// What is not as usual, in a few words: "NO PAUSING, BOTH FINISH".
+std::string rules_text(const Rules& r);
+
+// ---- names -------------------------------------------------------------------
+
+// A player's name: at most this many of the game font's characters.
+constexpr size_t kMaxName = 12;
+// The characters a name may have, as the menu's text rows take them.
+extern const char* const kNameCharacters;
+// Any text as a name: capitals, only the characters allowed, no spaces at
+// either end or two together, at most kMaxName. From the settings file, from
+// the menu and from the network alike.
+std::string clean_name(const std::string& s);
+
+// ---- pausing ------------------------------------------------------------------
+
+// Both games stand still while either player holds the pause: no frame of
+// either is run, so the race's frames, the times and the ghosts know nothing
+// of it, however long it lasts. Each player only ever lets go of their own.
+class Pause {
+public:
+    void begin() { held_[0] = held_[1] = false; by_ = -1; }
+    // Player p holds it, or lets go. Without the rule nobody can.
+    void hold(int p, bool on, const Rules& r);
+    bool held(int p) const { return held_[p & 1]; }
+    bool frozen() const { return held_[0] || held_[1]; }
+    int by() const { return by_; }   // who paused (first, when both hold it); -1: not paused
+
+private:
+    bool held_[2] = {false, false};
+    int by_ = -1;
+};
+
 // ---- following one game -----------------------------------------------------
 
 // One player's game in the race, followed once per frame (after the frame).
@@ -56,7 +113,7 @@ std::string team_name(const Team& t, const std::vector<std::string>& names = {})
 class Follower {
 public:
     void begin(const stage_select::Request& r);
-    void cancel() { active_ = false; }
+    void cancel() { active_ = started_ = false; }
     bool active() const { return active_; }
     // Call after every frame of its game.
     void after_frame(const Machine& m);
@@ -68,6 +125,11 @@ public:
     bool timed() const { return timed_; }            // and its time has settled:
     int time() const { return run_.time; }           // level-clock frames, as TIME ATTACK times it
     bool out() const { return out_; }                // its level ended without the goal
+    uint32_t out_frame() const { return out_frame_; }
+    // Hit with no rings (the player's own character, before the goal), and
+    // the frame it first was. Noticed whatever the rules are.
+    bool ringless() const { return ringless_; }
+    uint32_t ringless_frame() const { return ringless_frame_; }
     // The clock is running and the goal not reached: its characters are
     // drawn for the other player (not the title card's portraits, nor the
     // results screen's icons). Not in the bonus stage either: its picture is
@@ -80,7 +142,9 @@ public:
 
 private:
     bool active_ = false, started_ = false, goal_ = false, timed_ = false, out_ = false;
-    uint32_t frames_ = 0, goal_frame_ = 0;
+    bool ringless_ = false;
+    uint32_t frames_ = 0, goal_frame_ = 0, out_frame_ = 0, ringless_frame_ = 0;
+    uint32_t hits_before_ = 0;
     time_attack::Run run_;
 };
 
@@ -91,15 +155,20 @@ private:
 // goes by the frame each reached the goal on, counted from its own start.
 class Race {
 public:
-    enum class End { Racing, Goal, Tie, OtherLeft, OtherOut, NoWinner };
+    enum class End { Racing, Goal, Tie, OtherLeft, OtherOut, NoWinner, Surrender, NoRings };
+    // How a player lost without the other reaching the goal.
+    enum class Loss : uint8_t { None, Surrender, NoRings };
     struct Player {
         uint32_t frames = 0;   // known to have run (without reaching the goal before)
         bool goal = false;
         uint32_t goal_frame = 0;
         bool timed = false;
         int time = 0;
-        bool out = false;      // its level ended without the goal
+        bool out = false;      // its level ended without the goal, ...
+        uint32_t out_frame = 0;   // ...on this frame
         bool left = false;     // gone: disconnected, or the race was left
+        Loss loss = Loss::None;   // gave up, or was hit with no rings, ...
+        uint32_t loss_frame = 0;  // ...on this frame
     };
 
     void begin();
@@ -107,8 +176,13 @@ public:
     void ran(int p, uint32_t frames);
     void goal(int p, uint32_t frame);
     void time(int p, int t);
-    void out(int p);
+    void out(int p, uint32_t frame);
     void left(int p);
+    // Gave up, or hit with no rings (that rule on), on a frame of their race.
+    // Not after their goal. Both can have lost before either knows of the
+    // other (online): the first by frames lost, the same on both sides, and
+    // the same frame is no winner.
+    void lost(int p, Loss how, uint32_t frame);
 
     bool decided() const { return end_ != End::Racing; }
     End end() const { return end_; }
@@ -126,6 +200,10 @@ public:
     // their time (issue #203: it was put away ten seconds after it was
     // decided, the winner's time blank). The loser's game is not waited for.
     bool winner_done() const { return winner_ < 0 || done(winner_); }
+    // Time to put it away, `since_ms` after it was decided (time spent paused
+    // not counted): by the end rule; a surrender or a loss to a hit ends it
+    // for both whatever the rule, after a moment to read it.
+    bool finished(const Rules& r, uint64_t since_ms) const;
     // "PLAYER 1 WINS", "A TIE", "PLAYER 2 WINS - PLAYER 1 LEFT", ...
     std::string headline(const char* names[2] = nullptr) const;
     // A player's time as the result shows it: "0'34\"66", "--'--\"--" not yet,
@@ -183,6 +261,16 @@ private:
     ghost::Frame held_, shown_;
     ghost::CameraTrail trail_;
 };
+
+// A player's name over their character's head in a picture: small letters of
+// the game's own font (yellow) on a translucent black box. `f` is that
+// player's frame, the picture and camera as for ghost::compose. Kept inside
+// the picture at its sides and top; nothing is drawn for a character that is
+// off it, without a name, or without the font. `avoid`: the other name's box,
+// which this one is put above rather than over.
+ghost::Placed draw_name(uint32_t* picture, int width, int height, int extra, const ghost::Frame& f, int cam_x,
+                        int cam_y, const std::string& name, const GameFont& font,
+                        const ghost::Placed* avoid = nullptr);
 
 // The picture of `own` (its frame buffer) with the other player's characters
 // `other` drawn over it as a ghost, into `out` (kScreenWidth stride).
