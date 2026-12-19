@@ -579,12 +579,17 @@ their own controls, each with their own rumble; you hear player 1's music and
 both players' sound effects. **ONLINE** uses NETPLAY's port and address: one
 player hosts (and picks the stage), the other joins, and each sees the other
 as a ghost in their own game, as in TIME ATTACK. A slow link never holds your
-game up; a player who leaves or drops out loses. Achievements,
+game up; a player who leaves or drops out loses. Both can race again without
+reconnecting, a pause (START) holds both players, and SURRENDER on the pause
+page gives the other the win. RULES AND NAMES sets whether pausing is allowed,
+when the race ends, bosses on or off, whether a hit with no rings loses, and
+the names shown over the characters. Achievements,
 RetroAchievements, cheats, save states, rewind and fast-forward are off during
 a race. Items and other modifiers are not part of it yet. See
 [docs/VS_RACE.md](docs/VS_RACE.md).
 
 ![VS RACE on one screen](docs/images/issue-203-vs-race.png)
+![Names, the pause page and the rules](docs/images/issue-203-vs-features.png)
 
 ## Volume and touch controls
 

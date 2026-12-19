@@ -600,6 +600,7 @@ int main(int argc, char** argv) {
     // enums' numbers or names), as a recorded session's "tether FRAME S P"
     // lines do.
     int tether_strength = 0, tether_partner = 0;
+    bool no_boss = false;  // --no-boss: VS RACE's bosses off (runtime/boss_skip.h)
     std::map<uint64_t, std::pair<int, int>> tether_events;
     // The title held while the front end is on it (issue #3,
     // runtime/title_hold.h): --hold-title FROM:TO holds it for those frames,
@@ -823,6 +824,7 @@ int main(int argc, char** argv) {
             if (k < 0) { std::fprintf(stderr, "bad %s\n", a.c_str()); return 2; }
             (strength ? tether_strength : tether_partner) = k;
         }
+        else if (a == "--no-boss") no_boss = true;
         else if (a == "--tether-at") {
             auto parts = split(next(), ':');
             const int ts = parts.size() == 3 ? tether_value(parts[1], tether::kStrengthNames, tether::kStrengthCount) : -1;
@@ -1332,6 +1334,8 @@ int main(int argc, char** argv) {
             if (x) { x->tether_strength = uint8_t(strength); x->tether_partner = uint8_t(partner); }
     };
     set_tether(tether_strength, tether_partner);
+    for (Machine* x : {m.get(), ref.get(), nat.get()})
+        if (x) x->bosses_off = no_boss;
     auto partner_in_force = [&](uint64_t frame) {
         const bool picked_none = ls.solo_now() || (!ls.running && m->lobby_partner == lobby::kPartnerNone);
         const bool tour_none = tour.solo_now() || gameplay_partner == int(tether::Partner::Tour);

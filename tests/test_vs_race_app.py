@@ -12,10 +12,17 @@ is black. A bonus ring put on player 1 (as bonus_stage_from_a_level does)
 takes it into the bonus stage and back without ending the race (issue #203:
 it was a loss).
 
+The race's own page: START stops both games and shows who paused, SURRENDER
+asked twice ends the race, and a rematch goes on from there; with pausing off
+the race runs on behind the page. Two programs race online over UDP: one's
+pause holds the other, one gives up, and both race again on the same
+connection.
+
 usage: test_vs_race_app.py <ChaotixRecompiled> <rom>
 """
 import os
 import re
+import socket
 import struct
 import subprocess
 import sys
@@ -88,7 +95,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         store = Path(tmp) / "store"
         (store / "Config").mkdir(parents=True)
-        (store / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n", encoding="utf-8")
+        # Device1 = none: a real gamepad connected to this PC is not read, so one
+        # in use does not walk player 1 away from where the test needs it.
+        (store / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[Input]\nDevice1 = none\n", encoding="utf-8")
         env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_AUDIODRIVER="dummy",
                    SDL_RENDER_DRIVER="software")
         for window, layout in (("1280x720", "stacked"), ("1440x405", "side")):
@@ -138,6 +147,102 @@ def main():
               is not None, "a bonus ring takes player 1 into the bonus stage and back", out)
         check(re.search(r"\[vs\] decided", out) is None and re.search(r"\[vs\] race over: RACING", out) is not None,
               "the race goes on through the bonus stage (nobody lost)", out)
+        def settings(name, text):
+            d = Path(tmp) / name
+            (d / "Config").mkdir(parents=True)
+            (d / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[Input]\nDevice1 = none\n[VsRace]\n" + text,
+                                                      encoding="utf-8")
+            return [str(EXE), "--user-dir", str(d), "--windowed", "--window-size", "1280x720", "--vs-race",
+                    "100:0:1:0:2:7:0:3"]
+
+        def vs_lines(args):
+            p = subprocess.run(args + [str(ROM)], cwd=tmp, env=env, capture_output=True, text=True, errors="replace",
+                               timeout=300)
+            return p.returncode, p.stdout + p.stderr
+
+        # One screen: player 1 pauses with START, gives up, and REMATCH (where
+        # the page is then) races again.
+        code, out = vs_lines(settings("pause", "Name1 = KNUX\nName2 = RGX-203\n") +
+                             ["--autotest", "4500", "--press", "500:start:4",
+                              "--keys", "560:down,580:return,600:return,3500:return"])
+        check(code == 0 and re.search(r"paused by KNUX at race frame (\d+)[\s\S]*KNUX surrendered at race frame \1\b"
+                                      r"[\s\S]*result shown: RGX-203 WINS - KNUX SURRENDERED", out) is not None,
+              "START pauses both, and SURRENDER asked twice ends the race", out)
+        check(len(re.findall(r"\[vs\] local race:", out)) == 2, "REMATCH races again", out)
+        # Pausing off: the race goes on behind the page, which can still
+        # surrender.
+        code, out = vs_lines(settings("nopause", "Pausing = false\n") +
+                             ["--autotest", "2500", "--press", "500:start:4",
+                              "--keys", "700:down,720:return,740:return"])
+        m = re.search(r"PLAYER 1 surrendered at race frame (\d+)", out)
+        check(code == 0 and "paused by" not in out and m is not None and int(m.group(1)) > 400,
+              "with pausing off the race runs on behind the page, and SURRENDER is there", out)
+
+        # Online, two programs: the host's rules, each other's names, a pause
+        # by each, a surrender, and a second race without connecting again.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("", 0))
+            port = s.getsockname()[1]
+        host = subprocess.Popen(settings("host", "Name1 = KNUX\nHitWithNoRingsLoses = true\n") +
+                                ["--autotest", "7000", "--vs-host", str(port), "--keys",
+                                 "700:escape,950:escape,5200:return", str(ROM)],
+                                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors="replace")
+        try:
+            code, guest = vs_lines(settings("guest", "Name1 = RGX-203\nPausing = false\n") +
+                                   ["--autotest", "7000", "--vs-join", "127.0.0.1:%d" % port, "--keys",
+                                    "1500:escape,1520:down,1540:return,1560:return,5400:return"])
+            out, _ = host.communicate(timeout=300)
+        finally:
+            if host.poll() is None:
+                host.kill()
+        for who, text, other in (("host", out, "RGX-203"), ("guest", guest, "KNUX")):
+            check(len(re.findall(r'race [12]: .*rules: A HIT WITH NO RINGS LOSES; against "%s"' % other, text)) == 2,
+                  "online, the %s races twice on one connection, by the host's rules" % who, text)
+            check("paused by YOU" in text and "paused by " + other in text,
+                  "online, the %s sees both pauses" % who, text)
+            check(("YOU WIN - RGX-203 SURRENDERED" if who == "host" else "KNUX WINS - YOU SURRENDERED") in text,
+                  "online, the %s sees the surrender" % who, text)
+        # The other side holds the pause and does not let go: START still opens
+        # this side's page, and it can give up.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("", 0))
+            port = s.getsockname()[1]
+        host = subprocess.Popen(settings("host2", "Name1 = KNUX\n") +
+                                ["--autotest", "5000", "--vs-host", str(port), "--press", "2000:start:4", "--keys",
+                                 "2040:down,2060:return,2080:return", str(ROM)],
+                                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors="replace")
+        try:
+            code, guest = vs_lines(settings("guest2", "Name1 = RGX-203\n") +
+                                   ["--autotest", "5000", "--vs-join", "127.0.0.1:%d" % port, "--keys",
+                                    "940:escape"])
+            out, _ = host.communicate(timeout=300)
+        finally:
+            if host.poll() is None:
+                host.kill()
+        check(re.search(r"paused by RGX-203 at race frame (\d+)[\s\S]*YOU surrendered at race frame \1\b", out) is not None
+              and "YOU WIN - KNUX SURRENDERED" in guest,
+              "START opens the page while the other side has it paused, and giving up works", out + guest)
+        # Between races one side starts a game of its own, and the other goes
+        # away: the game goes on, only the connection is over.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("", 0))
+            port = s.getsockname()[1]
+        host = subprocess.Popen(settings("host3", "Name1 = KNUX\n") +
+                                ["--autotest", "6000", "--vs-host", str(port), "--press", "1500:start:4", "--keys",
+                                 "1540:down,1560:return,1580:return,2600:escape,2640:return,2680:return", str(ROM)],
+                                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors="replace")
+        try:
+            code, guest = vs_lines(settings("guest3", "Name1 = RGX-203\n") +
+                                   ["--autotest", "4000", "--vs-join", "127.0.0.1:%d" % port])
+            out, _ = host.communicate(timeout=300)
+        finally:
+            if host.poll() is None:
+                host.kill()
+        check("still connected: race 1 over" in out and "this side's own game goes on" in out,
+              "a game of one's own between races goes on when the other side leaves", out + guest)
     if failed:
         print("%d check(s) failed" % len(failed))
         return 1

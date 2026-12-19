@@ -260,6 +260,15 @@ struct Config {
     int vs_player[2] = {2, 0};   // KNUCKLES, MIGHTY
     int vs_combi[2] = {7, 3};    // ESPIO, CHARMY BEE
     int vs_layout = 0;
+    // Its rules (online, the host's; vs_race::Rules), the players' names
+    // (online, player 1's is this side's; vs_race::clean_name), and whether
+    // they are shown over the characters.
+    bool vs_pause = true;
+    int vs_end = 0;              // vs_race::EndRule
+    bool vs_bosses = true;
+    bool vs_ringless = false;
+    std::string vs_name[2];
+    bool vs_show_names = true;
     // [Debug]
     bool debug_overlay = false;
     bool use_recompiled = true;
