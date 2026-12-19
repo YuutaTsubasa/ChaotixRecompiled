@@ -95,7 +95,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         store = Path(tmp) / "store"
         (store / "Config").mkdir(parents=True)
-        (store / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n", encoding="utf-8")
+        # Device1 = none: a real gamepad connected to this PC is not read, so one
+        # in use does not walk player 1 away from where the test needs it.
+        (store / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[Input]\nDevice1 = none\n", encoding="utf-8")
         env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_AUDIODRIVER="dummy",
                    SDL_RENDER_DRIVER="software")
         for window, layout in (("1280x720", "stacked"), ("1440x405", "side")):
@@ -148,7 +150,7 @@ def main():
         def settings(name, text):
             d = Path(tmp) / name
             (d / "Config").mkdir(parents=True)
-            (d / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[VsRace]\n" + text,
+            (d / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[Input]\nDevice1 = none\n[VsRace]\n" + text,
                                                       encoding="utf-8")
             return [str(EXE), "--user-dir", str(d), "--windowed", "--window-size", "1280x720", "--vs-race",
                     "100:0:1:0:2:7:0:3"]
@@ -222,6 +224,25 @@ def main():
         check(re.search(r"paused by RGX-203 at race frame (\d+)[\s\S]*YOU surrendered at race frame \1\b", out) is not None
               and "YOU WIN - KNUX SURRENDERED" in guest,
               "START opens the page while the other side has it paused, and giving up works", out + guest)
+        # Between races one side starts a game of its own, and the other goes
+        # away: the game goes on, only the connection is over.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("", 0))
+            port = s.getsockname()[1]
+        host = subprocess.Popen(settings("host3", "Name1 = KNUX\n") +
+                                ["--autotest", "6000", "--vs-host", str(port), "--press", "1500:start:4", "--keys",
+                                 "1540:down,1560:return,1580:return,2600:escape,2640:return,2680:return", str(ROM)],
+                                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors="replace")
+        try:
+            code, guest = vs_lines(settings("guest3", "Name1 = RGX-203\n") +
+                                   ["--autotest", "4000", "--vs-join", "127.0.0.1:%d" % port])
+            out, _ = host.communicate(timeout=300)
+        finally:
+            if host.poll() is None:
+                host.kill()
+        check("still connected: race 1 over" in out and "this side's own game goes on" in out,
+              "a game of one's own between races goes on when the other side leaves", out + guest)
     if failed:
         print("%d check(s) failed" % len(failed))
         return 1

@@ -2802,6 +2802,9 @@ void vs_finish(App& app) {
     const std::string link_end = app.vs.online ? app.vs.link.end_reason() : std::string();
     if (!before_start) LOGI("vs", "result shown: %s (%s)", headline.c_str(), times.c_str());
     const bool raced = app.vs.raced;   // a connection that had a race, lost between races
+    // Waiting for a rival, or between races, the player may be in a game of
+    // their own: it goes on, and only the connection is over.
+    const bool own_game = before_start && app.handed_over && !app.vs.follow[0].active();
     if (app.vs.online && !before_start && app.vs.link.phase() == net::VsLink::Phase::Racing) {
         // The connection stays: between races, until both are ready again.
         app.vs.link.race_over();
@@ -2813,7 +2816,8 @@ void vs_finish(App& app) {
         LOGI("vs", "still connected: race %u over", unsigned(app.vs.link.race()));
     } else {
         vs_drop(app);
-        if (app.handed_over) return_to_title(app);
+        if (own_game) LOGI("vs", "no longer connected: this side's own game goes on");
+        else if (app.handed_over) return_to_title(app);
     }
     if (!before_start) {
         app.vs.last_result = headline + " - " + times;
@@ -2827,6 +2831,10 @@ void vs_finish(App& app) {
                               "VS RACE"});
     else
         app.toasts.push_back({headline, times, SDL_GetTicks() + 10000u, "VS RACE"});
+    if (own_game) {
+        if (app.menu.page_name() == "vsrace") app.menu.show_page("vsrace");  // its rows are for no connection now
+        return;
+    }
     app.menu.open_front();
     app.menu.show_page("vsrace");
     app.menu.select_row("REMATCH");  // one press from the next race (online, RACE AGAIN is the first row)
