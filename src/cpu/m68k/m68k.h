@@ -34,6 +34,7 @@ struct State {
     uint8_t stopped;
     uint8_t irq_level;    // highest pending autovector level (0 = none)
     int32_t cycles;       // remaining cycles in the current time slice
+    int depth = 0;        // native calls deep in recompiled code (host only, recomp_api.h)
     uint64_t clock;       // total cycles executed (for timestamping)
     Bus bus;
     // Called when an interrupt is taken so hardware can clear/ack it.

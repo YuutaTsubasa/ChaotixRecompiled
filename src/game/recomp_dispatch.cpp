@@ -15,38 +15,32 @@
 #endif
 
 namespace recomp {
-int g_depth = 0;
 bool g_idle_skip = true;
-uint64_t g_idle_skipped[3] = {};
 }
 
 namespace chaotix {
 
 namespace {
 
-struct DispatchStats {
-    uint64_t m68k_native = 0, m68k_interp = 0;
-    uint64_t sh2_native[2] = {}, sh2_interp[2] = {};
-    uint64_t sh2_validations = 0, sh2_invalid = 0;
-    uint64_t m68k_trampolines = 0;
-};
-DispatchStats g_stats;
-// Interpreter fallback histogram (entry PCs), used to direct coverage and
-// static-analysis work. Keys: cpu << 32 | pc.
-std::unordered_map<uint64_t, uint64_t> g_fallback;
+// The machine installed or bound last: only what bind_recompiled_code gives
+// back. Generated code finds its machine through the CPU state it is run with,
+// and what is kept per machine is in Machine::recomp, so machines can run it at
+// the same time, each on a thread of its own.
 Machine* g_m = nullptr;
-bool g_installed = false;
+
+inline Machine& machine_of(const m68k::State* c) { return *static_cast<Machine*>(c->bus.user); }
+inline Machine& machine_of(const sh2::State* c) { return *static_cast<Sh2BusCtx*>(c->bus.user)->m; }
 
 // Outside the generated-code block: the interpreter reads SH-2 code through
 // it too, so an interpreter-only build needs it as well.
-const uint8_t* sh2_host_ptr(int cpu, uint32_t addr) {
+const uint8_t* sh2_host_ptr(Machine& m, int cpu, uint32_t addr) {
     uint32_t area = addr >> 29;
     if (area <= 1) {
         uint32_t p = addr & 0x1FFFFFFF;
-        if (p >= 0x06000000 && p < 0x08000000) return g_m->sdram + (p & 0x3FFFF);
+        if (p >= 0x06000000 && p < 0x08000000) return m.sdram + (p & 0x3FFFF);
         return nullptr;
     }
-    if (area == 6) return g_m->onchip[cpu].cache_data + (addr & 0xFFF);
+    if (area == 6) return m.onchip[cpu].cache_data + (addr & 0xFFF);
     return nullptr;
 }
 
@@ -113,13 +107,29 @@ struct Sh2FnState {
     recomp::Sh2Fn fn = nullptr;
     uint32_t index = 0;  // its number (Sh2Entry::fn_index)
     uint32_t range_begin = 0, range_count = 0;
-    // What the last check per CPU was made at: the machine's code epochs and
-    // the count of writes over this function's code.
-    uint32_t sdram_epoch[2] = {0, 0}, writes[2] = {0, 0}, cache_epoch[2] = {0, 0};
-    bool valid[2] = {false, false};
 };
 std::vector<Sh2FnState> g_sh2_fns;
 EntryTable<uint32_t> g_sh2_map;  // pc -> index in g_sh2_fns
+
+// These tables are the same for every machine and are made once, before any
+// runs generated code.
+void make_tables() {
+    if (!g_sh2_fns.empty()) return;
+    for (size_t i = 0; i < recomp::g_m68k_entry_count; ++i) g_m68k_map.set(recomp::g_m68k_entries[i].key, recomp::g_m68k_entries[i].fn);
+    // Functions by number (Sh2Entry::fn_index), which their generated code
+    // also uses for its count of writes over its code.
+    g_sh2_fns.assign(recomp::g_sh2_function_count, Sh2FnState{});
+    for (size_t i = 0; i < recomp::g_sh2_entry_count; ++i) {
+        const recomp::Sh2Entry& e = recomp::g_sh2_entries[i];
+        if (e.fn_index >= g_sh2_fns.size()) continue;
+        Sh2FnState& s = g_sh2_fns[e.fn_index];
+        s.fn = e.fn;
+        s.index = e.fn_index;
+        s.range_begin = e.range_begin;
+        s.range_count = e.range_count;
+        g_sh2_map.set(e.pc, e.fn_index);
+    }
+}
 
 inline recomp::M68kFn lookup_m68k(const m68k::State* c) {
     // The 68000 PC is 32 bits wide; generated code is keyed by the exact
@@ -127,41 +137,42 @@ inline recomp::M68kFn lookup_m68k(const m68k::State* c) {
     // reached through sign-extended absolute-short jumps) are interpreted.
     if (c->pc >> 24) return nullptr;
     uint32_t key = c->pc;
-    if (key >= 0x900000 && key < 0xA00000) key |= uint32_t((g_m->mars.bank & 3) + 1) << 24;
+    if (key >= 0x900000 && key < 0xA00000) key |= uint32_t((machine_of(c).mars.bank & 3) + 1) << 24;
     const recomp::M68kFn* fn = g_m68k_map.find(key);
     return fn ? *fn : nullptr;
 }
 
 
-bool sh2_validate(Sh2FnState& s, int cpu) {
+bool sh2_validate(Machine& m, const Sh2FnState& s, int cpu) {
     if (s.range_count == 0) return true;
-    const uint32_t se = g_m->sdram_code_epoch, ce = g_m->cache_code_epoch[cpu];
-    const uint32_t w = s.index < g_m->sh2_fn_code_writes.size() ? g_m->sh2_fn_code_writes[s.index] : 0;
-    if (s.sdram_epoch[cpu] == se && s.writes[cpu] == w && s.cache_epoch[cpu] == ce) return s.valid[cpu];
-    ++g_stats.sh2_validations;
+    RecompState::FnCheck& k = m.recomp.checks[s.index];
+    const uint32_t se = m.sdram_code_epoch, ce = m.cache_code_epoch[cpu];
+    const uint32_t w = s.index < m.sh2_fn_code_writes.size() ? m.sh2_fn_code_writes[s.index] : 0;
+    if (k.sdram_epoch[cpu] == se && k.writes[cpu] == w && k.cache_epoch[cpu] == ce) return k.valid[cpu];
+    ++m.recomp.sh2_validations;
     bool ok = true;
     for (uint32_t i = 0; i < s.range_count && ok; ++i) {
         const recomp::CodeRange& r = recomp::g_sh2_ranges[s.range_begin + i];
-        const uint8_t* host = sh2_host_ptr(cpu, r.addr);
+        const uint8_t* host = sh2_host_ptr(m, cpu, r.addr);
         if (!host) continue;
         // Against the ROM the code was made from, not a patched one (issue #35):
         // code a patch changed then runs in the interpreter.
-        const std::vector<uint8_t>& rom = g_m->rom.unpatched();
+        const std::vector<uint8_t>& rom = m.rom.unpatched();
         if (r.rom_off + r.len > rom.size() || std::memcmp(host, rom.data() + r.rom_off, r.len) != 0) ok = false;
     }
-    if (!ok) ++g_stats.sh2_invalid;
-    s.valid[cpu] = ok;
-    s.sdram_epoch[cpu] = se;
-    s.writes[cpu] = w;
-    s.cache_epoch[cpu] = ce;
+    if (!ok) ++m.recomp.sh2_invalid;
+    k.valid[cpu] = ok;
+    k.sdram_epoch[cpu] = se;
+    k.writes[cpu] = w;
+    k.cache_epoch[cpu] = ce;
     return ok;
 }
 
-inline Sh2FnState* lookup_sh2(const sh2::State* c) {
+inline const Sh2FnState* lookup_sh2(const sh2::State* c) {
     const uint32_t* index = g_sh2_map.find(c->pc);
     if (!index) return nullptr;
-    Sh2FnState& s = g_sh2_fns[*index];
-    return sh2_validate(s, c->id) ? &s : nullptr;
+    const Sh2FnState& s = g_sh2_fns[*index];
+    return sh2_validate(machine_of(c), s, c->id) ? &s : nullptr;
 }
 
 // The game patches `JMP abs.l` trampolines into work RAM at runtime (e.g. the
@@ -175,7 +186,7 @@ inline bool follow_ram_trampolines(m68k::State* c) {
         if (m68k::rd16(c, c->pc) != 0x4EF9) return true;
         c->cycles -= 12;
         c->pc = m68k::rd32(c, c->pc + 2);
-        ++g_stats.m68k_trampolines;
+        ++machine_of(c).recomp.m68k_trampolines;
         if (!recomp::m68k_ok(c)) return false;
     }
     return true;
@@ -192,25 +203,27 @@ void m68k_exec(m68k::State* c) {
         }
     }
     if (fn) {
-        ++g_stats.m68k_native;
-        recomp::g_depth = 0;
+        ++machine_of(c).recomp.m68k_native;
+        c->depth = 0;
         fn(c);
     } else {
-        ++g_stats.m68k_interp;
-        ++g_fallback[c->pc];
+        RecompState& r = machine_of(c).recomp;
+        ++r.m68k_interp;
+        ++r.fallback[c->pc];
         m68k::interp_block(c);
     }
 }
 
 void sh2_exec(sh2::State* c) {
-    Sh2FnState* s = lookup_sh2(c);
+    const Sh2FnState* s = lookup_sh2(c);
+    RecompState& r = machine_of(c).recomp;
     if (s) {
-        ++g_stats.sh2_native[c->id];
-        recomp::g_depth = 0;
+        ++r.sh2_native[c->id];
+        c->depth = 0;
         s->fn(c);
     } else {
-        ++g_stats.sh2_interp[c->id];
-        ++g_fallback[(uint64_t(1 + c->id) << 32) | c->pc];
+        ++r.sh2_interp[c->id];
+        ++r.fallback[(uint64_t(1 + c->id) << 32) | c->pc];
         sh2::interp_block(c);
     }
 }
@@ -222,6 +235,29 @@ void sh2_exec(sh2::State* c) {
 } // namespace chaotix
 
 namespace recomp {
+
+namespace {
+
+inline uint32_t load_relaxed(const uint32_t* p) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(p, __ATOMIC_RELAXED);
+#else
+    return *static_cast<const volatile uint32_t*>(p);
+#endif
+}
+
+inline void store_relaxed(uint32_t* p, uint32_t v) {
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(p, v, __ATOMIC_RELAXED);
+#else
+    *static_cast<volatile uint32_t*>(p) = v;
+#endif
+}
+
+} // namespace
+
+uint64_t* idle_skipped_of(const m68k::State* c) { return chaotix::machine_of(c).recomp.idle_skipped; }
+uint64_t* idle_skipped_of(const sh2::State* c) { return chaotix::machine_of(c).recomp.idle_skipped; }
 
 int m68k_call_dynamic(m68k::State* c) {
 #if CHAOTIX_HAVE_GENERATED
@@ -242,28 +278,32 @@ int m68k_call_dynamic(m68k::State* c) {
 }
 
 uint8_t sh2_code_byte(const sh2::State* c, uint32_t addr) {
-    const uint8_t* p = chaotix::sh2_host_ptr(c->id, addr);
+    const uint8_t* p = chaotix::sh2_host_ptr(chaotix::machine_of(c), c->id, addr);
     return p ? *p : 0;
 }
 
 uint16_t sh2_code16(const sh2::State* c, uint32_t addr) {
-    const uint8_t* p = chaotix::sh2_host_ptr(c->id, addr);
+    const uint8_t* p = chaotix::sh2_host_ptr(chaotix::machine_of(c), c->id, addr);
     return p ? uint16_t(p[0] << 8 | p[1]) : 0;
 }
 
 uint32_t sh2_code32(const sh2::State* c, uint32_t addr) {
-    const uint8_t* p = chaotix::sh2_host_ptr(c->id, addr);
+    const uint8_t* p = chaotix::sh2_host_ptr(chaotix::machine_of(c), c->id, addr);
     return p ? uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3] : 0;
 }
 
 bool sh2_callee_valid(const sh2::State* c, uint32_t* cache) {
 #if CHAOTIX_HAVE_GENERATED
-    if (!*cache) {
+    // (Shared by every machine, and the same for each: whichever thread looks
+    // it up first writes what any other would.)
+    uint32_t n = load_relaxed(cache);
+    if (!n) {
         const uint32_t* index = chaotix::g_sh2_map.find(c->pc);
         if (!index) return false;
-        *cache = *index + 1;
+        n = *index + 1;
+        store_relaxed(cache, n);
     }
-    return chaotix::sh2_validate(chaotix::g_sh2_fns[*cache - 1], c->id);
+    return chaotix::sh2_validate(chaotix::machine_of(c), chaotix::g_sh2_fns[n - 1], c->id);
 #else
     (void)c; (void)cache;
     return false;
@@ -271,12 +311,12 @@ bool sh2_callee_valid(const sh2::State* c, uint32_t* cache) {
 }
 
 int32_t sh2_read_stable_to(const sh2::State* c, uint32_t a, int size, int32_t at) {
-    return chaotix::g_m->sh2_read_stable_to(c->id, a, size, at);
+    return chaotix::machine_of(c).sh2_read_stable_to(c->id, a, size, at);
 }
 
 int sh2_call_dynamic(sh2::State* c) {
 #if CHAOTIX_HAVE_GENERATED
-    chaotix::Sh2FnState* s = chaotix::lookup_sh2(c);
+    const chaotix::Sh2FnState* s = chaotix::lookup_sh2(c);
     if (!s || g_depth >= kMaxDepth) return 1;
     ++g_depth;
     int r = s->fn(c);
@@ -310,9 +350,7 @@ static void set_code_owners(Machine& m) {
 RecompStatus install_recompiled_code(Machine& m, bool enable) {
     RecompStatus st;
     g_m = &m;
-    g_stats = DispatchStats{};
-    for (uint64_t& n : recomp::g_idle_skipped) n = 0;
-    g_fallback.clear();
+    m.recomp = RecompState{};
 #if CHAOTIX_HAVE_GENERATED
     if (!enable) {
         st.description = "reference interpreters (recompiled code disabled by request)";
@@ -323,22 +361,8 @@ RecompStatus install_recompiled_code(Machine& m, bool enable) {
         st.description = "reference interpreters (generated code does not match this ROM)";
         return st;
     }
-    g_m68k_map.clear();
-    for (size_t i = 0; i < recomp::g_m68k_entry_count; ++i) g_m68k_map.set(recomp::g_m68k_entries[i].key, recomp::g_m68k_entries[i].fn);
-    // Functions by number (Sh2Entry::fn_index), which their generated code
-    // also uses for its count of writes over its code.
-    g_sh2_fns.assign(recomp::g_sh2_function_count, Sh2FnState{});
-    g_sh2_map.clear();
-    for (size_t i = 0; i < recomp::g_sh2_entry_count; ++i) {
-        const recomp::Sh2Entry& e = recomp::g_sh2_entries[i];
-        if (e.fn_index >= g_sh2_fns.size()) continue;
-        Sh2FnState& s = g_sh2_fns[e.fn_index];
-        s.fn = e.fn;
-        s.index = e.fn_index;
-        s.range_begin = e.range_begin;
-        s.range_count = e.range_count;
-        g_sh2_map.set(e.pc, e.fn_index);
-    }
+    make_tables();
+    m.recomp.checks.assign(g_sh2_fns.size(), {});
     m.sdram_code_ranges.clear();
     m.cache_code_ranges.clear();
     for (size_t i = 0; i < recomp::g_sh2_range_count; ++i) {
@@ -361,7 +385,7 @@ RecompStatus install_recompiled_code(Machine& m, bool enable) {
     if (!patched_code[0]) m.exec.m68k_block = m68k_exec;
     if (!patched_code[1]) m.exec.sh2_block = sh2_exec;
     st.active = true;
-    g_installed = true;
+    m.recomp.installed = true;
     char buf[320];
     std::snprintf(buf, sizeof buf, "static recompilation (%zu 68K entry points, %zu SH-2 entry points, %zu SH-2 functions); interpreter fallback for uncovered code%s%s",
                   recomp::g_m68k_entry_count, recomp::g_sh2_entry_count, g_sh2_fns.size(),
@@ -386,45 +410,43 @@ Machine* bind_recompiled_code(Machine& m) {
     }
     // A machine's code epochs start at 1, so 0 matches none: every function
     // is checked again against this machine's memory before it next runs.
-    for (Sh2FnState& s : g_sh2_fns) {
-        s.sdram_epoch[0] = s.sdram_epoch[1] = 0;
-        s.cache_epoch[0] = s.cache_epoch[1] = 0;
-        s.valid[0] = s.valid[1] = false;
-    }
+    m.recomp.checks.assign(g_sh2_fns.size(), {});
 #endif
     return before;
 }
 
-DispatchSnapshot dispatch_snapshot() {
+DispatchSnapshot dispatch_snapshot(const Machine& m) {
+    const RecompState& n = m.recomp;
     DispatchSnapshot s;
     auto pct = [](uint64_t a, uint64_t b) { return (a + b) ? 100.0 * double(a) / double(a + b) : 0.0; };
-    s.recompiled = g_installed;
-    s.m68k_native_pct = pct(g_stats.m68k_native, g_stats.m68k_interp);
-    s.sh2_native_pct[0] = pct(g_stats.sh2_native[0], g_stats.sh2_interp[0]);
-    s.sh2_native_pct[1] = pct(g_stats.sh2_native[1], g_stats.sh2_interp[1]);
+    s.recompiled = m.recomp.installed;
+    s.m68k_native_pct = pct(n.m68k_native, n.m68k_interp);
+    s.sh2_native_pct[0] = pct(n.sh2_native[0], n.sh2_interp[0]);
+    s.sh2_native_pct[1] = pct(n.sh2_native[1], n.sh2_interp[1]);
     return s;
 }
 
 void set_idle_skip(bool on) { recomp::g_idle_skip = on; }
 
 void print_recomp_stats(const Machine& m) {
+    const RecompState& n = m.recomp;
     std::printf("cycles: 68K %llu, MSH2 %llu, SSH2 %llu\n", (unsigned long long)m.stats.m68k_cycles,
                 (unsigned long long)m.stats.msh2_cycles, (unsigned long long)m.stats.ssh2_cycles);
     auto pct = [](uint64_t a, uint64_t b) { return (a + b) ? 100.0 * double(a) / double(a + b) : 0.0; };
     std::printf("dispatch: 68K native %llu / interp %llu (%.1f%% native); MSH2 %.1f%% native; SSH2 %.1f%% native; SH2 validations %llu (invalid %llu)\n",
-                (unsigned long long)g_stats.m68k_native, (unsigned long long)g_stats.m68k_interp,
-                pct(g_stats.m68k_native, g_stats.m68k_interp), pct(g_stats.sh2_native[0], g_stats.sh2_interp[0]),
-                pct(g_stats.sh2_native[1], g_stats.sh2_interp[1]), (unsigned long long)g_stats.sh2_validations,
-                (unsigned long long)g_stats.sh2_invalid);
-    if (g_installed) {
-        const uint64_t* sk = recomp::g_idle_skipped;
+                (unsigned long long)n.m68k_native, (unsigned long long)n.m68k_interp,
+                pct(n.m68k_native, n.m68k_interp), pct(n.sh2_native[0], n.sh2_interp[0]),
+                pct(n.sh2_native[1], n.sh2_interp[1]), (unsigned long long)n.sh2_validations,
+                (unsigned long long)n.sh2_invalid);
+    if (m.recomp.installed) {
+        const uint64_t* sk = m.recomp.idle_skipped;
         auto share = [](uint64_t a, uint64_t b) { return b ? 100.0 * double(a) / double(b) : 0.0; };
         std::printf("wait loops fast-forwarded: 68K %.1f%%, MSH2 %.1f%%, SSH2 %.1f%% of cycles%s\n",
                     share(sk[0], m.stats.m68k_cycles), share(sk[1], m.stats.msh2_cycles), share(sk[2], m.stats.ssh2_cycles),
                     recomp::g_idle_skip ? "" : " (off)");
     }
-    if (!g_fallback.empty()) {
-        std::vector<std::pair<uint64_t, uint64_t>> v(g_fallback.begin(), g_fallback.end());
+    if (!n.fallback.empty()) {
+        std::vector<std::pair<uint64_t, uint64_t>> v(n.fallback.begin(), n.fallback.end());
         std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
         std::printf("interpreter fallback (%zu distinct entry PCs), top:", v.size());
         for (size_t i = 0; i < v.size() && i < 16; ++i)

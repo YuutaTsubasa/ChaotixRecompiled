@@ -38,6 +38,7 @@ struct State {
     uint32_t r[16];
     uint32_t pc, pr, gbr, vbr, mach, macl, sr;
     int32_t cycles;        // remaining cycles in slice
+    int depth = 0;         // native calls deep in recompiled code (host only, recomp_api.h)
     uint8_t sleeping;
     uint8_t irq_level;     // pending interrupt level (0 = none)
     uint8_t irq_vector;    // vector number for the pending interrupt

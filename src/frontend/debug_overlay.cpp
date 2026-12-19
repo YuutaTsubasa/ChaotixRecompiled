@@ -20,7 +20,7 @@ std::string fmt(const char* f, ...) {
 std::vector<std::string> build_debug_overlay(const Machine& m, const FrameTiming& t, int page, const std::string& video_line,
                                              const std::vector<uint32_t>& watches) {
     std::vector<std::string> out;
-    const DispatchSnapshot d = dispatch_snapshot();
+    const DispatchSnapshot d = dispatch_snapshot(m);
     out.push_back(fmt("render %.1f fps  sim %.2f fps%s  frame %llu  display %uHz", t.render_fps, t.sim_fps,
                       t.fast_forward ? " (FF)" : "", (unsigned long long)m.frame_count, t.refresh_hz));
     out.push_back(fmt("emu %.2f ms/frame  present %.2f ms", t.emu_ms, t.present_ms));

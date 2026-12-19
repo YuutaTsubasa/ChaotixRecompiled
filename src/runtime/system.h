@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace chaotix {
@@ -117,6 +118,31 @@ struct FrameStats {
 struct CpuExecutors {
     void (*m68k_block)(m68k::State* c) = nullptr;       // run >= 1 block
     void (*sh2_block)(sh2::State* c) = nullptr;
+};
+
+// What the recompiled code keeps about the machine it runs (game/
+// recomp_dispatch.cpp). Each machine has its own, so several can run the
+// generated code at the same time, each on a thread of its own (a VS RACE's
+// games on one screen, issue #203). Host only: never saved.
+struct RecompState {
+    // Per SH-2 function: what its last check, per CPU, was made at (the
+    // machine's code epochs and the count of writes over the function's
+    // code), and how that went.
+    struct FnCheck {
+        uint32_t sdram_epoch[2] = {0, 0}, writes[2] = {0, 0}, cache_epoch[2] = {0, 0};
+        bool valid[2] = {false, false};
+    };
+    std::vector<FnCheck> checks;
+    uint64_t m68k_native = 0, m68k_interp = 0;
+    uint64_t sh2_native[2] = {}, sh2_interp[2] = {};
+    uint64_t sh2_validations = 0, sh2_invalid = 0;
+    uint64_t m68k_trampolines = 0;
+    // Cycles charged by fast-forwarding wait loops (0 = 68K, 1/2 = SH-2s).
+    uint64_t idle_skipped[3] = {};
+    // Entry PCs the interpreter ran for want of generated code (cpu << 32 |
+    // pc), used to direct coverage and static-analysis work.
+    std::unordered_map<uint64_t, uint64_t> fallback;
+    bool installed = false;
 };
 
 class Machine;
@@ -413,6 +439,7 @@ public:
     uint64_t pad_th_time[2] = {};
 
     CpuExecutors exec;
+    RecompState recomp;
     FrameStats stats;
     bool profile = false;
 

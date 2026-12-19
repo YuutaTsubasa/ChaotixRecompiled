@@ -17,12 +17,12 @@ struct RecompStatus {
 // built (or enable == false) the reference interpreters are used.
 RecompStatus install_recompiled_code(Machine& m, bool enable);
 
-// The generated code serves one machine at a time: the one installed last.
-// This points it at another machine that has had install_recompiled_code
-// (the music player's, frontend/jukebox.h, while the game is held), and
-// forgets every cached check of SH-2 code in RAM, which was made against the
-// other machine's memory. Returns the machine it served before (null if
-// none). Call it between frames only, from the thread that runs both.
+// Forgets every cached check of `m`'s SH-2 code in RAM (a machine that was
+// replaced or copied into is checked again), and gives back the machine this
+// was last called for (or installed last; null if none). Not needed to run
+// several machines in turn or at the same time, each on one thread: what the
+// generated code keeps is each machine's own (RecompState, runtime/system.h).
+// Between m's frames only.
 Machine* bind_recompiled_code(Machine& m);
 
 void print_recomp_stats(const Machine& m);
@@ -36,7 +36,7 @@ struct DispatchSnapshot {
     double m68k_native_pct = 0;
     double sh2_native_pct[2] = {0, 0};
 };
-DispatchSnapshot dispatch_snapshot();
+DispatchSnapshot dispatch_snapshot(const Machine& m);
 
 // Records executed basic-block entry points. The recompiler consumes this as
 // additional entry points ("trace-guided" control-flow recovery), and RAM

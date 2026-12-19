@@ -5619,7 +5619,7 @@ int main(int argc, char** argv) {
             app.fps_stats.emulated_fps = app.timing.sim_fps;
             app.fps_stats.emu_avg_ms = fps_sims ? emu_sum_ms / double(fps_sims) : 0.0;
             app.fps_stats.emu_worst_ms = emu_worst_frame_ms;
-            app.fps_stats.interpreter = !dispatch_snapshot().recompiled;
+            app.fps_stats.interpreter = !dispatch_snapshot(*app.m).recompiled;
             emu_sum_ms = emu_worst_frame_ms = 0;
             if (app.log_timing)
                 LOGI("timing", "frame %llu: %.1f presented/s, %.1f emulated/s, slowest pass %.1f ms (emulation %.1f, present %.1f)%s",
