@@ -1,14 +1,15 @@
-// chaotix_headless's VS RACE modes (issue #203, docs/VS_RACE.md): two
-// players' games racing each other, with no window, and checked.
+// chaotix_headless's VS RACE modes (issue #203, docs/VS_RACE.md): two to
+// kVsMaxPlayers players' games racing each other, with no window, and checked.
 //
-//   --vs-race FRAME:PLACE:LEVEL:TIME:P1:P1PARTNER:P2:P2PARTNER
-//       both games from power-on; at FRAME each is asked for the stage with
-//       its own team, the way the app's VS RACE starts one.
-//   --vs-ghost1 FILE / --vs-ghost2 FILE
+//   --vs-race FRAME:PLACE:LEVEL:TIME:P1:P1PARTNER:P2:P2PARTNER[:P3:...]
+//       all games from power-on; at FRAME each is asked for the stage with
+//       its own team, the way the app's VS RACE starts one. As many players
+//       as teams.
+//   --vs-ghost1 FILE / --vs-ghost2 FILE / ...
 //       a player's game from a TIME ATTACK ghost's start, played with the
 //       ghost's pads (and settings): a recorded run, so a race can be run to
 //       the goal. Either player may come from one or the other way.
-//   --vs-press P:FRAME:BUTTONS[:DURATION]   a press for player P (1 or 2),
+//   --vs-press P:FRAME:BUTTONS[:DURATION]   a press for player P (from 1),
 //       FRAME counted from the player's start (the stage taken); added to
 //       the ghost's pads or played alone.
 //   --vs-fuzz P:SEED            pseudo-random play for player P from its start.
@@ -23,21 +24,31 @@
 //       Each player's trips into the bonus stage and back are printed, and
 //       how often anything was drawn for or over a player while it was there.
 //
-// Local (default): both games in this process, one frame each per frame,
-// as the app's split screen runs them (the recompiled code bound to each in
-// turn). Each draws the other as a ghost.
+// Local (default): all games in this process, one frame each per frame, as the
+// app's split screen runs them. Each draws the others as ghosts.
+//   --vs-together               each game on a thread of its own, as in the app
+//                               (online: each of a device's games)
 //   --vs-layout stacked|side    the composed picture (default stacked)
 //   --vs-shot FRAME:PNG         the split screen after that race frame
 //   --vs-log N                  where both are every N frames
 //
 // Online:
-//   --vs-loopback MS:MS:PCT     both players in this process, each with only
-//       their own game and the other's as a ghost from what the link
-//       carried, over the simulated network (net/loopback.h), simulated time.
-//       Every ghost frame drawn is checked against the other player's game.
-//   --vs-host PORT / --vs-join ADDRESS   one player, over real UDP, real time.
-//   --vs-leave P:FRAME          player P leaves at that frame (says goodbye)
-//   --vs-cut P:FRAME            player P goes silent at that frame (a cable cut)
+//   --vs-loopback MS:MS:PCT     every player in this process, each device with
+//       only its own players' games and the others' as ghosts from what the
+//       link carried, over the simulated network (net/loopback.h), simulated
+//       time. Every ghost frame drawn is checked against that player's game.
+//   --vs-devices 2+1+1          who is on which device there (each on their own
+//                               without it)
+//   --vs-host PORT / --vs-join ADDRESS   one device, over real UDP, real time.
+//   --vs-here N                 with N players (1 without)
+//   --vs-first P                the options for player P and on are theirs (the
+//                               host's 1, the others' 2 without); their numbers
+//                               in the race go by the order of joining
+//   --vs-wait N                 ready once N players are in the lobby (one more
+//                               than are here without)
+//   --vs-timeout S              give up after S seconds (default 120)
+//   --vs-leave P:FRAME          player P's device leaves at that frame (says goodbye)
+//   --vs-cut P:FRAME            it goes silent at that frame (a cable cut)
 //   --vs-threaded               the ghosts on threads of their own, as in the app
 //
 // The rules and what the players do about them (docs/VS_RACE.md), each with
@@ -52,16 +63,17 @@
 //       connection online
 //   --vs-next PLACE:LEVEL:TIME[:RULES]  the host's stage (and rules) for the
 //       races after the first
-//   --vs-leave-between P / --vs-cut-between P   after the first race, waiting
-//       for the next one
+//   --vs-leave-between P / --vs-cut-between P   player P's device, after the
+//       first race, waiting for the next one
 //   --vs-cut P:FRAME:N          goes silent N frames' time after that frame
 //       came (so in the middle of a pause)
 //
 // Common: --rom, --frames (race frames at most, default 6000), --wide N,
-// --vs-after N (frames to go on after the result, default 300), --interp.
+// --vs-after N (on one screen: frames to go on after the result, default 300), --interp.
 #include "frontend/vs_race_headless.h"
 
 #include "frontend/ghost.h"
+#include "frontend/vs_crew.h"
 #include "frontend/vs_race.h"
 #include "game/recomp_dispatch.h"
 #include "input/input.h"
@@ -150,7 +162,11 @@ struct Options {
     bool stage_set = false;
     uint64_t stage_frame = 300;
     stage_select::Request stage;
-    PlayerOptions p[2];
+    PlayerOptions p[kVsMaxPlayers];
+    int teams = 0;                 // --vs-race's
+    int here = 1, first = 0, wait = 0;
+    std::vector<int> devices;
+    bool together = false;
     vs_race::Layout layout = vs_race::Layout::Stacked;
     std::map<uint32_t, std::string> shots;
     uint32_t log_every = 0;
@@ -246,9 +262,10 @@ struct Look {
     }
 };
 
+// One player and their game.
 struct Side {
-    int index = 0;
-    const char* name = "";
+    int index = 0;                     // in the race, from 0
+    std::string name;                  // "player 1"
     PlayerOptions opt;
     std::unique_ptr<Machine> m;
     stage_select::Request request;
@@ -267,30 +284,23 @@ struct Side {
     uint32_t surrendered_at = 0;
     bool surrendered = false;
     uint32_t cut_ticks = 0;
+    uint16_t pad = 0;                  // of the frame being run
+    bool started_before = false;
     // Timing.
-    double ms_total = 0, ms_worst = 0;
+    double ms = 0, ms_total = 0, ms_worst = 0;
     uint64_t timed_frames = 0;
-    // Its picture with the other drawn over it, and how that went.
+    // Its picture with the others drawn over it, and how that went.
     std::vector<uint32_t> pic;
-    uint64_t ghost_frames = 0, ghost_pixels = 0, ghost_at_own = 0, ghost_compared = 0;
-    // Online.
-    net::VsLink link;
+    uint64_t ghost_frames = 0, ghost_pixels = 0, ghost_at_own = 0;
     std::vector<uint8_t> start;
-    ghost::Player opp;
-    bool opp_started = false;
-    std::vector<Look> looks;          // its own characters by race frame (what its ghost should show)
-    uint64_t opp_checked = 0, opp_wrong = 0, opp_held = 0, opp_lag_max = 0;
-    bool silent = false;
-    bool told_goal = false, told_out = false;
+    std::vector<Look> looks;           // its own characters by race frame (what its ghosts should show)
     // The bonus stage: trips into it, and anything drawn while there (its
-    // characters captured for the other player, or the other drawn over its
-    // picture), which must be nothing.
+    // characters captured for the others, or others drawn over its picture),
+    // which must be nothing; and how often it was drawn in another's picture
+    // once it was back (the race went on for it, and so do its ghosts).
     bool was_away = false;
     uint32_t trips = 0, back = 0;
-    uint64_t away_captured = 0, away_drawn_over = 0;
-    // The other player drawn in this one's picture once the other was back
-    // from the bonus stage (the race went on for them, and so does the ghost).
-    uint64_t drawn_after_their_trip = 0;
+    uint64_t away_captured = 0, away_drawn_over = 0, drawn_after_trip = 0;
 };
 
 bool make_machine(const Options& o, Side& s) {
@@ -326,7 +336,6 @@ bool load_ghost_side(Side& s) {
     return true;
 }
 
-// The pads of the frame about to run.
 // Whether player s holds the pause now (--vs-hold), asked once a frame's time.
 bool holding(Side& s) {
     bool on = false;
@@ -346,11 +355,11 @@ void maybe_surrender(Side& s) {
         if (g.race == s.race && s.follow.frames() >= g.frame && s.at_frame_ticks >= g.ticks) {
             s.surrendered = true;
             s.surrendered_at = s.follow.frames();
-            std::printf("vs: %s surrenders at race frame %u of race %u\n", s.name, s.surrendered_at, s.race);
+            std::printf("vs: %s surrenders at race frame %u of race %u\n", s.name.c_str(), s.surrendered_at, s.race);
         }
 }
 
-// How this side lost without the other at the goal, if it did.
+// How this side lost without the goal, if it did.
 vs_race::Race::Loss loss_of(const Side& s, uint32_t& frame) {
     const bool hit = s.rules.ringless_loses && s.follow.ringless();
     if (hit && (!s.surrendered || s.follow.ringless_frame() <= s.surrendered_at)) {
@@ -363,11 +372,11 @@ vs_race::Race::Loss loss_of(const Side& s, uint32_t& frame) {
 
 // As the app: by the end rule, its ten seconds being --vs-after.
 bool race_done(const vs_race::Race& race, const vs_race::Rules& rules, double since_ms, uint32_t after) {
-    const bool lost = race.player(0).loss != vs_race::Race::Loss::None || race.player(1).loss != vs_race::Race::Loss::None;
-    if (rules.end != vs_race::EndRule::AfterFirst || lost) return race.finished(rules, uint64_t(since_ms));
-    return race.over() || (race.decided() && race.winner_done() && since_ms > double(after) * 1000 / 60);
+    const bool waited = rules.end == vs_race::EndRule::AfterFirst && since_ms > double(after) * 1000 / 60;
+    return race.finished(rules, uint64_t(waited ? std::max(since_ms, 10001.0) : std::min(since_ms, 9999.0)));
 }
 
+// The pads of the frame about to run.
 uint16_t pads_for(Side& s) {
     if (!s.follow.started()) {
         // On the way to the stage: Start tapped until it is taken (as the
@@ -402,62 +411,71 @@ uint16_t pads_for(Side& s) {
     return b;
 }
 
-// One frame of a player's game, timed; then the race is told.
-void run_frame(Side& s) {
-    const uint16_t pad = pads_for(s);
-    s.m->input.pad[0] = pad;
+// One frame of a game here: what goes in, the frame itself (each on a thread
+// of its own with `crew`), and what came of it.
+void before_frame(Side& s, net::VsLink* link) {
+    s.pad = pads_for(s);
+    s.m->input.pad[0] = s.pad;
     s.m->input.pad[1] = 0;
-    const bool started_before = s.follow.started();
+    s.started_before = s.follow.started();
     s.m->bosses_off = s.follow.active() && !s.rules.bosses;
     s.at_frame_ticks = 0;
-    if (started_before) {
-        s.link.push(pad, ghost::Settings::of(*s.m));
-        // Before race frame frames() + 1 runs.
-        for (const Poke& k : s.opt.pokes)
-            if (k.race == s.race && k.frame == s.follow.frames() + 1) s.m->wram[k.addr] = k.value;
-    }
+    if (!s.started_before) return;
+    if (link) link->push(s.index, s.pad, ghost::Settings::of(*s.m));
+    // Before race frame frames() + 1 runs.
+    for (const Poke& k : s.opt.pokes)
+        if (k.race == s.race && k.frame == s.follow.frames() + 1) s.m->wram[k.addr] = k.value;
+}
+
+void the_frame(Side& s) {
     const auto t0 = std::chrono::steady_clock::now();
     s.m->run_frame();
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    s.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void after_frame(Side& s) {
     s.m->audio_out.clear();
     s.m->music_events.clear();
-    if (started_before) {
-        s.ms_total += ms;
-        s.ms_worst = std::max(s.ms_worst, ms);
+    if (s.started_before) {
+        s.ms_total += s.ms;
+        s.ms_worst = std::max(s.ms_worst, s.ms);
         ++s.timed_frames;
     }
     s.follow.after_frame(*s.m);
     s.chars.after_frame(*s.m, s.follow.in_play());
     // What a picture shows is the capture from the frame before: drawn for
-    // the other while there is a capture made in the bonus stage.
+    // the others while there is a capture made in the bonus stage.
     if (s.was_away && s.follow.away() && s.chars.shown().visible) ++s.away_captured;
     if (s.follow.away() != s.was_away) {
         s.was_away = s.follow.away();
         if (s.was_away) ++s.trips;
         else ++s.back;
-        std::printf("vs: %s: %s at race frame %u\n", s.name,
+        std::printf("vs: %s: %s at race frame %u\n", s.name.c_str(),
                     s.was_away ? "into the bonus stage" : "back in the level from the bonus stage", s.follow.frames());
     }
-    if (s.follow.started() && !started_before) s.start = savestate::save(*s.m, {}, 0, 0);
-    if (s.follow.started()) {
-        // Once a frame: the count stands still when its level is over.
-        if (s.looks.size() < size_t(s.follow.frames()) + 1) {
-            s.looks.resize(size_t(s.follow.frames()) + 1);
-            s.looks[s.follow.frames()] = Look::of(s.chars.shown());
-        }
+    if (!s.follow.started()) return;
+    if (!s.started_before) s.start = savestate::save(*s.m, {}, 0, 0);
+    // Once a frame: the count stands still when its level is over.
+    if (s.looks.size() < size_t(s.follow.frames()) + 1) {
+        s.looks.resize(size_t(s.follow.frames()) + 1);
+        s.looks[s.follow.frames()] = Look::of(s.chars.shown());
     }
 }
 
-void tell(vs_race::Race& race, const Side& s) {
-    const vs_race::Follower& f = s.follow;
-    if (!f.started()) return;
-    if (f.goal()) race.goal(s.index, f.goal_frame());
-    if (f.timed()) race.time(s.index, f.time());
-    if (f.out()) race.out(s.index, f.out_frame());
-    uint32_t lf = 0;
-    const vs_race::Race::Loss how = loss_of(s, lf);
-    race.lost(s.index, how, lf);
-    race.ran(s.index, f.frames());
+// Returns the time they all took together.
+double run_frames(const std::vector<Side*>& sides, vs_race::Crew& crew, net::VsLink* link) {
+    for (Side* s : sides) before_frame(*s, link);
+    const auto t0 = std::chrono::steady_clock::now();
+    if (crew.size()) {
+        for (size_t i = 1; i < sides.size(); ++i) crew.run(int(i) - 1, [s = sides[i]] { the_frame(*s); });
+        the_frame(*sides[0]);
+        crew.wait();
+    } else {
+        for (Side* s : sides) the_frame(*s);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    for (Side* s : sides) after_frame(*s);
+    return ms;
 }
 
 net::VsProgress progress_of(const Side& s) {
@@ -475,67 +493,106 @@ net::VsProgress progress_of(const Side& s) {
     return p;
 }
 
-void report(const vs_race::Race& race, const Side* sides[2]) {
-    for (int p = 0; p < 2; ++p) {
-        const Side& s = *sides[p];
-        if (s.trips)
+void tell(vs_race::Race& race, const Side& s) {
+    const net::VsProgress p = progress_of(s);
+    if (!p.started) return;
+    if (p.goal) race.goal(s.index, p.goal_frame);
+    if (p.timed) race.time(s.index, p.time);
+    if (p.out) race.out(s.index, p.out_frame);
+    race.lost(s.index, p.loss, p.loss_frame);
+    race.ran(s.index, p.frames);
+}
+
+// How the race stands, in one line: "PLAYER 2 WINS (DID NOT FINISH, 0'34"66)",
+// with more than two players everyone's place as well.
+std::string outcome(const vs_race::Race& race) {
+    std::string s = race.headline() + " (";
+    for (int p = 0; p < race.players(); ++p) s += (p ? ", " : "") + race.time_text(p);
+    s += ")";
+    if (race.players() > 2) {
+        s += ", places";
+        for (int p = 0; p < race.players(); ++p) s += " " + std::to_string(race.place(p));
+    }
+    return s;
+}
+
+// `sides` are the players whose games are here.
+void report(const vs_race::Race& race, const std::vector<Side*>& sides) {
+    for (const Side* s : sides)
+        if (s->trips)
             std::printf("vs: %s: %u trip(s) into the bonus stage, %u back; drawn for the other while there on %llu "
                         "frames, the other drawn over it there on %llu; the other drew it on %llu frames after\n",
-                        s.name, s.trips, s.back, (unsigned long long)s.away_captured,
-                        (unsigned long long)s.away_drawn_over,
-                        (unsigned long long)sides[1 - p]->drawn_after_their_trip);
-    }
-    for (int p = 0; p < 2; ++p) {
-        const vs_race::Race::Player& pl = race.player(p);
-        std::printf("vs: %s (%s): %s%s, %s\n", sides[p]->name,
-                    vs_race::team_name(sides[p]->opt.team).c_str(),
+                        s->name.c_str(), s->trips, s->back, (unsigned long long)s->away_captured,
+                        (unsigned long long)s->away_drawn_over, (unsigned long long)s->drawn_after_trip);
+    for (const Side* s : sides) {
+        const vs_race::Race::Player& pl = race.player(s->index);
+        std::printf("vs: %s (%s): %s%s, %s\n", s->name.c_str(), vs_race::team_name(s->opt.team).c_str(),
                     pl.goal ? ("goal at frame " + std::to_string(pl.goal_frame)).c_str() : "no goal",
-                    pl.left ? ", left" : pl.out ? ", out" : "", race.time_text(p).c_str());
+                    pl.left ? ", left" : pl.out ? ", out" : "", race.time_text(s->index).c_str());
     }
+    if (race.players() > 2)
+        for (const vs_race::Race::Standing& st : race.ranking())
+            std::printf("vs: ranking: %s player %d, %s\n", vs_race::place_name(st.place).c_str(), st.player + 1,
+                        race.time_text(st.player).c_str());
     std::printf("vs: result: %s\n", race.headline().c_str());
     std::fflush(stdout);
 }
 
 bool parse_player(const std::string& s, int& p) {
     p = std::atoi(s.c_str()) - 1;
-    return p == 0 || p == 1;
+    return p >= 0 && p < kVsMaxPlayers;
 }
 
 // ---- local ------------------------------------------------------------------
 
-void write_shot(const Options& o, Side* sides[2], const std::string& path) {
-    const uint32_t* pics[2] = {sides[0]->pic.data(), sides[1]->pic.data()};
-    const int w[2] = {sides[0]->m->fb_width, sides[1]->m->fb_width};
-    const int h[2] = {sides[0]->m->fb_height, sides[1]->m->fb_height};
+void write_shot(const Options& o, const std::vector<Side*>& sides, const std::string& path) {
+    std::vector<const uint32_t*> pics;
+    std::vector<int> w, h;
+    for (const Side* s : sides) {
+        pics.push_back(s->pic.data());
+        w.push_back(s->m->fb_width);
+        h.push_back(s->m->fb_height);
+    }
     std::vector<uint32_t> out;
     int ow = 0, oh = 0;
-    vs_race::join(o.layout, pics, w, h, 4, out, ow, oh);
+    if (sides.size() == 2) vs_race::join(o.layout, pics.data(), w.data(), h.data(), 4, out, ow, oh);
+    else vs_race::join(pics, w, h, 4, out, ow, oh);
     const bool ok = write_png(path, out.data(), ow, oh, ow);
-    std::printf("vs: split screen %dx%d (%s) -> %s%s\n", ow, oh, vs_race::layout_name(o.layout), path.c_str(),
-                ok ? "" : " (could not write it)");
+    std::printf("vs: split screen %dx%d (%s) -> %s%s\n", ow, oh,
+                sides.size() == 2 ? vs_race::layout_name(o.layout) : "2 X 2", path.c_str(), ok ? "" : " (could not write it)");
 }
 
-// Both names into player `me`'s picture.
-void draw_names(const Side& me, const Side& other, std::vector<uint32_t>& pic) {
-    if (me.opt.name.empty() && other.opt.name.empty()) return;
+// Everyone's names into player `me`'s picture, as the app has them.
+void draw_names(Side& me, const std::vector<Side*>& sides) {
+    bool named = false;
+    for (const Side* s : sides) named |= !s->opt.name.empty();
+    if (!named) return;
     static GameFont font;
     if (font.empty()) build_game_font(me.m->rom.data, font, nullptr);
     int cx = 0, cy = 0;
     me.chars.camera(cx, cy);
-    vs_race::draw_name(pic.data(), me.m->fb_width, me.m->fb_height, me.m->fb_extra, other.chars.shown(), cx, cy,
-                       other.opt.name, font);
-    vs_race::draw_name(pic.data(), me.m->fb_width, me.m->fb_height, me.m->fb_extra, me.chars.shown(), cx, cy,
-                       me.opt.name, font);
+    ghost::Placed taken[kVsMaxPlayers];
+    size_t n = 0;
+    auto draw = [&](const Side& s) {
+        taken[n] = vs_race::draw_name(me.pic.data(), me.m->fb_width, me.m->fb_height, me.m->fb_extra, s.chars.shown(), cx,
+                                      cy, s.opt.name, font, taken, n);
+        ++n;
+    };
+    draw(me);
+    for (const Side* s : sides)
+        if (s != &me) draw(*s);
 }
 
-int run_local(const Options& o, Side& a, Side& b) {
+int run_local(const Options& o, const std::vector<Side*>& sides) {
     // (One race: a rematch on one screen is the same thing started again.)
-    Side* sides[2] = {&a, &b};
+    const int n = int(sides.size());
     vs_race::Race race;
-    race.begin();
+    race.begin(n);
     vs_race::Pause pause;
+    vs_race::Crew crew;
+    if (o.together) crew.start(n - 1);
     for (Side* s : sides) s->rules = o.rules;
-    // Both start together: from power-on to the request (the same game), or
+    // All start together: from power-on to the request (the same game), or
     // from their ghosts' starts.
     for (Side* s : sides) {
         if (!s->from_ghost) continue;
@@ -543,11 +600,16 @@ int run_local(const Options& o, Side& a, Side& b) {
         s->follow.after_frame(*s->m);   // the start state is the end of the frame the stage was taken on
         s->chars.after_frame(*s->m, false);
     }
+    Side& a = *sides[0];
+    auto least = [&] {
+        uint32_t f = UINT32_MAX;
+        for (const Side* s : sides) f = std::min(f, s->follow.frames());
+        return f;
+    };
     uint64_t frame = 0;
     uint64_t decided_at = 0;
-    Machine* bound = nullptr;
-    double pair_total = 0, pair_worst = 0;
-    uint64_t pair_frames = 0;
+    double all_total = 0, all_worst = 0;
+    uint64_t all_frames = 0, all_slow = 0;
     for (;;) {
         for (Side* s : sides) {
             if (!s->from_ghost && o.stage_set && frame == o.stage_frame) {
@@ -557,12 +619,12 @@ int run_local(const Options& o, Side& a, Side& b) {
                 s->follow.begin(s->request);
             }
         }
-        for (int p = 0; p < 2; ++p) {
-            pause.hold(p, holding(*sides[p]), o.rules);
-            maybe_surrender(*sides[p]);
+        for (int p = 0; p < n; ++p) {
+            pause.hold(p, holding(*sides[size_t(p)]), o.rules);
+            maybe_surrender(*sides[size_t(p)]);
         }
         if (pause.frozen()) {
-            // Neither game runs; only time goes by.
+            // No game runs; only time goes by.
             if (!a.frozen_ticks || a.at_frame_ticks == 0)
                 std::printf("vs: paused by player %d at race frame %u\n", pause.by() + 1, a.follow.frames());
             for (Side* s : sides) ++s->frozen_ticks, ++s->at_frame_ticks;
@@ -574,48 +636,52 @@ int run_local(const Options& o, Side& a, Side& b) {
             }
             continue;
         }
-        const auto t0 = std::chrono::steady_clock::now();
-        for (Side* s : sides) {
-            if (bound != s->m.get()) bound = s->m.get(), bind_recompiled_code(*bound);
-            run_frame(*s);
-        }
-        const double pair_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        if (a.follow.started() && b.follow.started()) {
-            pair_total += pair_ms;
-            pair_worst = std::max(pair_worst, pair_ms);
-            ++pair_frames;
+        const double ms = run_frames(sides, crew, nullptr);
+        if (least() > 0) {
+            all_total += ms;
+            all_worst = std::max(all_worst, ms);
+            ++all_frames;
+            if (ms > 1000.0 / 60.0) ++all_slow;
         }
         ++frame;
         for (Side* s : sides) tell(race, *s);
-        // Each picture with the other drawn into it.
-        for (int p = 0; p < 2; ++p) {
-            Side& me = *sides[p];
-            const Side& other = *sides[1 - p];
-            // As the app: the other is drawn while this player's level is
-            // in play (vs_picture), not over the bonus stage.
-            const ghost::Placed at = me.follow.in_play() ? vs_race::compose(*me.m, me.chars, other.chars.shown(), me.pic)
-                                                         : ghost::Placed{};
-            if (!me.follow.in_play())
+        // Each picture with the others drawn into it.
+        for (Side* sp : sides) {
+            Side& me = *sp;
+            if (!me.follow.in_play()) {
+                // As the app: the others are drawn while this player's level
+                // is in play (vs_picture), not over the bonus stage.
                 me.pic.assign(me.m->framebuffer, me.m->framebuffer + size_t(kScreenWidth) * size_t(kScreenHeight));
-            if (me.follow.in_play()) draw_names(me, other, me.pic);
-            if (at.pixels && me.follow.away()) ++me.away_drawn_over;
-            if (at.pixels && other.back) ++me.drawn_after_their_trip;
-            if (at.pixels) {
+                continue;
+            }
+            std::vector<uint32_t> scratch;
+            std::vector<const ghost::Frame*> others;
+            // Where its own characters are: a ghost in the same place is one
+            // that is exactly where the other player is level with it (as a
+            // race of same runs has it, every frame).
+            const ghost::Placed own = vs_race::compose(*me.m, me.chars, me.chars.shown(), scratch);
+            for (Side* other : sides) {
+                if (other == sp) continue;
+                others.push_back(&other->chars.shown());
+                const ghost::Placed at = vs_race::compose(*me.m, me.chars, other->chars.shown(), scratch);
+                if (!at.pixels) continue;
+                if (me.follow.away()) ++me.away_drawn_over;
+                if (other->back) ++other->drawn_after_trip;
                 ++me.ghost_frames;
                 me.ghost_pixels += uint64_t(at.pixels);
-                // Where its own characters are: a ghost in the same place
-                // is one that is exactly where the other player is level
-                // with it (as a race of two same runs has it, every frame).
-                std::vector<uint32_t> scratch;
-                const ghost::Placed own = vs_race::compose(*me.m, me.chars, me.chars.shown(), scratch);
-                ++me.ghost_compared;
                 if (own.pixels && own.x == at.x && own.y == at.y && own.w == at.w && own.h == at.h) ++me.ghost_at_own;
             }
+            vs_race::compose(*me.m, me.chars, others, me.pic);
+            draw_names(me, sides);
         }
-        const uint32_t rf = std::min(a.follow.frames(), b.follow.frames());
-        if (o.log_every && a.follow.started() && rf % o.log_every == 0)
-            std::printf("vs: frame %u: player 1 at %d,%d (camera), player 2 at %d,%d\n", rf, patches::camera_x(*a.m),
-                        patches::camera_y(*a.m), patches::camera_x(*b.m), patches::camera_y(*b.m));
+        const uint32_t rf = least();
+        if (o.log_every && a.follow.started() && rf % o.log_every == 0) {
+            std::printf("vs: frame %u:", rf);
+            for (const Side* s : sides)
+                std::printf("%s %s at %d,%d%s", s == &a ? "" : ",", s->name.c_str(), patches::camera_x(*s->m),
+                            patches::camera_y(*s->m), s == &a ? " (camera)" : "");
+            std::printf("\n");
+        }
         for (auto it = o.shots.begin(); it != o.shots.end(); ++it)
             if (a.follow.started() && rf == it->first && a.follow.frames() == rf) write_shot(o, sides, it->second);
         if (race.decided() && !decided_at) {
@@ -625,22 +691,25 @@ int run_local(const Options& o, Side& a, Side& b) {
         if (decided_at && race_done(race, o.rules, double(frame - decided_at) * 1000 / 60, o.after)) break;
         if (rf >= o.frames && (a.follow.started() || frame > o.stage_frame + o.frames)) break;
     }
-    const Side* cs[2] = {&a, &b};
-    report(race, cs);
-    if (a.frozen_ticks) std::printf("vs: both games stood still for %llu frames\n", (unsigned long long)a.frozen_ticks);
-    std::printf("vs: ended at frame %u\n", std::max(a.follow.frames(), b.follow.frames()));
+    const char* all = n == 2 ? "both games" : "all games";
+    report(race, sides);
+    if (a.frozen_ticks) std::printf("vs: %s stood still for %llu frames\n", all, (unsigned long long)a.frozen_ticks);
+    uint32_t last = 0;
+    for (const Side* s : sides) last = std::max(last, s->follow.frames());
+    std::printf("vs: ended at frame %u\n", last);
     for (Side* s : sides)
-        std::printf("vs: %s's picture: the other player drawn on %llu frames (%llu pixels), at its own place on %llu "
+        std::printf("vs: %s's picture: the other player%s drawn on %llu frames (%llu pixels), at its own place on %llu "
                     "of them\n",
-                    s->name, (unsigned long long)s->ghost_frames, (unsigned long long)s->ghost_pixels,
-                    (unsigned long long)s->ghost_at_own);
+                    s->name.c_str(), n == 2 ? "" : "s", (unsigned long long)s->ghost_frames,
+                    (unsigned long long)s->ghost_pixels, (unsigned long long)s->ghost_at_own);
     for (Side* s : sides)
-        std::printf("vs: %s's game: %.3f ms a frame on average, %.3f worst (%llu frames)\n", s->name,
+        std::printf("vs: %s's game: %.3f ms a frame on average, %.3f worst (%llu frames)\n", s->name.c_str(),
                     s->timed_frames ? s->ms_total / double(s->timed_frames) : 0.0, s->ms_worst,
                     (unsigned long long)s->timed_frames);
-    std::printf("vs: both games: %.3f ms a frame on average, %.3f worst (%llu frames, %s)\n",
-                pair_frames ? pair_total / double(pair_frames) : 0.0, pair_worst, (unsigned long long)pair_frames,
-                o.interp ? "interpreters" : "the recompiled code bound to each in turn");
+    std::printf("vs: %s: %.3f ms a frame on average, %.3f worst, over a frame's time on %llu (%llu frames, %s, %s)\n", all,
+                all_frames ? all_total / double(all_frames) : 0.0, all_worst, (unsigned long long)all_slow,
+                (unsigned long long)all_frames, o.interp ? "interpreters" : "the recompiled code",
+                o.together ? "each on a thread" : "in turn");
     // --vs-shot 0:PNG: the split screen as the run ended.
     if (auto it = o.shots.find(0); it != o.shots.end()) write_shot(o, sides, it->second);
     return 0;
@@ -653,102 +722,73 @@ net::Identity identity_of(Machine& m) {
     return g.identity();
 }
 
-// The link and the other player's ghost, after a frame (or a pass).
-void follow_link(const Options& o, Side& s, vs_race::Race& race) {
-    if (s.link.phase() != net::VsLink::Phase::Racing && s.link.phase() != net::VsLink::Phase::Ended) return;
-    if (!s.follow.active()) return;   // between races, or lost there: nothing of a race to follow
-    const int them = 1 - s.index;
-    if (!s.start.empty()) s.link.set_start(s.start);
-    net::VsProgress mine = progress_of(s);
-    mine.pausing = false;
-    for (const PlayerOptions::Hold& h : s.opt.holds) mine.pausing |= h.race == s.race && !h.done && h.left > 0;
-    s.link.set_progress(mine);
-    if (!s.opp_started && s.link.their_start_ready()) {
-        ghost::Settings first;
-        if (s.link.their_first_settings(first)) {
-            ghost::Ghost g;
-            g.start = s.link.their_start();
-            g.request = vs_race::request(s.request, vs_race::Team{s.link.their_team().player, s.link.their_team().combi});
-            g.settings.push_back({0, first});
-            // The other player's --vs-poke: their game is the one poked.
-            for (const Poke& k : o.p[them].pokes)
-                if (k.race == s.race) g.pokes.push_back({k.frame, k.addr, k.value});
-            std::string why;
-            if (s.opp.start_live(s.m->rom, std::move(g), o.threaded, &why)) {
-                s.opp_started = true;
-                // In step with this player's frames: as many asked as run.
-                for (uint32_t i = 0; i < s.follow.frames(); ++i) s.opp.advance();
-                std::printf("vs: %s: the other player's start state arrived (%zu bytes) at frame %u\n", s.name,
-                            s.link.their_start().size(), s.follow.frames());
-            } else {
-                std::printf("vs: %s: the other player's start state does not load: %s\n", s.name, why.c_str());
-            }
-        }
-    }
-    if (s.opp_started) {
-        std::vector<uint32_t> pads;
-        std::vector<ghost::SettingsChange> changes;
-        s.link.take(pads, changes);
-        if (!pads.empty() || !changes.empty()) s.opp.feed(pads, changes);
-    }
-    const net::VsProgress& p = s.link.their_progress();
-    if (p.started) {
-        if (p.goal) race.goal(them, p.goal_frame);
-        if (p.timed) race.time(them, p.time);
-        if (p.out) race.out(them, p.out_frame);
-        if (p.loss != vs_race::Race::Loss::NoRings || s.rules.ringless_loses) race.lost(them, p.loss, p.loss_frame);
-        race.ran(them, p.frames);
-    }
-    if (s.link.phase() == net::VsLink::Phase::Ended) {
-        if (s.link.end() == net::VsLink::End::Left) race.left(s.index);
-        else if (s.link.end() != net::VsLink::End::None) race.left(them);
-    }
+// A device of an online race: the link, its own players' games, and everyone
+// else's as ghosts.
+struct Device {
+    std::string name;                 // "player 1", "players 1 and 2"
+    std::vector<Side*> sides;
+    net::VsLink link;
+    vs_race::Crew crew;
+    struct Other {
+        ghost::Player ghost;
+        bool started = false, refused = false;
+        uint64_t checked = 0, wrong = 0, held = 0, lag_max = 0, frames = 0, fed = 0;
+    };
+    Other others[kVsMaxPlayers];
+    bool silent = false, left = false;
+    uint16_t race = 0;                // the one begun here
+    bool racing = false;              // and not yet put away
+    uint32_t over = 0;                // how many are
+    bool told = false;                // decided, and said so
+    std::string results;
+    double ms_total = 0, ms_worst = 0;
+    uint64_t passes = 0, slow = 0;
+
+    bool gone() const { return silent || left; }
+};
+
+void name_device(Device& d) {
+    d.name = d.sides.size() > 1 ? "players" : "player";
+    for (size_t i = 0; i < d.sides.size(); ++i)
+        d.name += (i == 0 ? " " : i + 1 == d.sides.size() ? " and " : ", ") + std::to_string(d.sides[i]->index + 1);
 }
 
-// The other player's ghost as this player sees it now, checked against the
-// other's own game where that is in this process.
-void check_ghost(Side& s, const Side* other, uint32_t now_frame) {
-    if (!s.opp_started) return;
-    ghost::Frame f;
-    s.opp.latest(f, 0);
-    const uint64_t lag = now_frame > f.index ? now_frame - f.index : 0;
-    s.opp_lag_max = std::max(s.opp_lag_max, lag);
-    if (lag) ++s.opp_held;
-    if (other && f.index > 0 && f.index < other->looks.size()) {
-        ++s.opp_checked;
-        // Past the end of its run the ghost keeps its last frame's number and
-        // shows nothing, as the game itself has nothing to draw by then.
-        const Look expected = s.opp.status().frames > f.index ? Look{} : other->looks[f.index];
-        if (!(Look::of(f) == expected)) {
-            if (s.opp_wrong < 5)
-                std::printf("vs: %s: the ghost's frame %llu differs from the other player's game\n", s.name,
-                            (unsigned long long)f.index);
-            ++s.opp_wrong;
-        }
-    }
-    // As the app: drawn over this player's level while it is in play (not
-    // over the bonus stage).
-    if (f.visible && s.follow.in_play()) {
-        const ghost::Placed at = vs_race::compose(*s.m, s.chars, f, s.pic);
-        if (at.pixels) {
-            ++s.ghost_frames;
-            s.ghost_pixels += uint64_t(at.pixels);
-            if (other && other->back) ++s.drawn_after_their_trip;
-        }
-    }
+// Player p as device `d` speaks of them.
+std::string whose(const Device& d, int p) {
+    return d.link.racers().size() == 2 ? "the other player" : "player " + std::to_string(p + 1);
 }
 
-void online_tick(const Options& o, Side& s, vs_race::Race& race, uint32_t now) {
-    if (s.silent) return;
-    if (s.link.phase() == net::VsLink::Phase::Racing && !s.follow.active()) {
-        // The race is on: to the stage (or from the ghost's start).
-        s.request = vs_race::request(s.link.stage(), s.opt.team);
-        s.race = s.link.race();
-        s.rules = s.link.rules();
-        std::printf("vs: %s: race %u on place %u level %u, rules %s%s%s%s, against \"%s\"\n", s.name, s.race,
-                    unsigned(s.request.place), unsigned(s.request.level), vs_race::end_rule_key(s.rules.end),
-                    s.rules.pause ? "" : ", no pausing", s.rules.bosses ? "" : ", no bosses",
-                    s.rules.ringless_loses ? ", lost without rings" : "", s.link.their_name().c_str());
+std::vector<net::VsEntry> entries(const Device& d) {
+    std::vector<net::VsEntry> out;
+    for (const Side* s : d.sides)
+        out.push_back({net::VsTeam{uint16_t(s->opt.team.player), uint16_t(s->opt.team.combi)}, s->opt.name});
+    return out;
+}
+
+// The race is on: to the stage (or from the ghosts' starts).
+void begin_race(Device& d) {
+    const net::VsLink& l = d.link;
+    d.race = l.race_number();
+    d.racing = true;
+    d.told = false;
+    size_t k = 0;
+    std::string against;
+    for (int p = 0; p < int(l.racers().size()); ++p) {
+        if (l.local(p) && k < d.sides.size()) d.sides[k++]->index = p;
+        else against += (against.empty() ? "" : ", ") + l.racers()[size_t(p)].entry.name;
+    }
+    for (Side* s : d.sides) s->name = "player " + std::to_string(s->index + 1);
+    name_device(d);
+    const vs_race::Rules& r = l.rules();
+    std::printf("vs: %s: race %u on place %u level %u, rules %s%s%s%s, against \"%s\"\n", d.name.c_str(), unsigned(d.race),
+                unsigned(l.stage().place), unsigned(l.stage().level), vs_race::end_rule_key(r.end),
+                r.pause ? "" : ", no pausing", r.bosses ? "" : ", no bosses", r.ringless_loses ? ", lost without rings" : "",
+                against.c_str());
+    for (Side* sp : d.sides) {
+        Side& s = *sp;
+        s.request = vs_race::request(l.stage(), s.opt.team);
+        s.race = d.race;
+        s.rules = r;
         if (s.from_ghost) {
             s.request = s.g.request;
             s.follow.begin(s.request);
@@ -762,188 +802,337 @@ void online_tick(const Options& o, Side& s, vs_race::Race& race, uint32_t now) {
             s.follow.begin(s.request);
         }
     }
-    // Either side's pause holds this side's game too.
-    const bool hold = holding(s) && s.rules.pause;
-    const bool theirs = s.link.their_progress().pausing && s.rules.pause && s.link.phase() == net::VsLink::Phase::Racing;
-    const bool frozen = s.follow.active() && (hold || theirs);
-    if (frozen) {
-        if (s.at_frame_ticks == 0)
-            std::printf("vs: %s: paused by %s at race frame %u\n", s.name, hold ? "this side" : "the other side",
-                        s.follow.frames());
-        ++s.frozen_ticks;
-        ++s.at_frame_ticks;
-    } else if (s.follow.active()) {
-        const bool started_before = s.follow.started();
-        run_frame(s);
-        if (started_before && s.opp_started) s.opp.advance();
-    }
-    maybe_surrender(s);
-    tell(race, s);
-    follow_link(o, s, race);
-    s.link.update(now);
-    const int64_t f = int64_t(s.follow.frames());
-    if (s.follow.started() && s.opt.leave_at >= 0 && f >= s.opt.leave_at && s.link.phase() == net::VsLink::Phase::Racing) {
-        std::printf("vs: %s leaves the race at frame %lld\n", s.name, (long long)f);
-        s.link.leave(now);
-        follow_link(o, s, race);
-    }
-    if (s.follow.started() && s.opt.cut_at >= 0 && f >= s.opt.cut_at && s.cut_ticks++ >= s.opt.cut_after) {
-        std::printf("vs: %s goes silent at frame %lld\n", s.name, (long long)f);
-        s.silent = true;
+}
+
+// The others' games as they come, after a frame's time.
+void follow_link(const Options& o, Device& d) {
+    const uint32_t frames = d.sides[0]->follow.frames();
+    for (int p = 0; p < int(d.link.racers().size()); ++p) {
+        if (d.link.local(p)) continue;
+        Device::Other& other = d.others[p];
+        ghost::Settings first;
+        if (!other.started && !other.refused && d.link.start_ready(p) && d.link.first_settings(p, first)) {
+            ghost::Ghost g;
+            g.start = d.link.start(p);
+            const net::VsTeam t = d.link.racers()[size_t(p)].entry.team;
+            // (The stage the games here are in: a recorded run is in its own,
+            // whatever the race is on.)
+            g.request = vs_race::request(d.sides[0]->request, vs_race::Team{t.player, t.combi});
+            g.settings.push_back({0, first});
+            // The player's --vs-poke: their game is the one poked.
+            for (const Poke& k : o.p[p].pokes)
+                if (k.race == d.race) g.pokes.push_back({k.frame, k.addr, k.value});
+            std::string why;
+            if (other.ghost.start_live(d.sides[0]->m->rom, std::move(g), o.threaded, &why)) {
+                other.started = true;
+                // In step with this device's frames: as many asked as run.
+                for (uint32_t i = 0; i < frames; ++i) other.ghost.advance();
+                std::printf("vs: %s: %s's start state arrived (%zu bytes) at frame %u\n", d.name.c_str(),
+                            whose(d, p).c_str(), d.link.start(p).size(), frames);
+            } else {
+                other.refused = true;
+                std::printf("vs: %s: %s's start state does not load: %s\n", d.name.c_str(), whose(d, p).c_str(), why.c_str());
+            }
+        }
+        if (other.started) {
+            std::vector<uint32_t> pads;
+            std::vector<ghost::SettingsChange> changes;
+            d.link.take(p, pads, changes);
+            if (!pads.empty() || !changes.empty()) other.ghost.feed(pads, changes);
+            other.fed += pads.size();
+        }
     }
 }
 
-// This side's race is over: its game goes back to where it was before the
-// first, and it is ready for the next one, the link still up.
-bool next_race(const Options& o, Side& s, vs_race::Race& race) {
-    s.link.race_over();
-    s.opp.stop();
-    s.opp_started = false;
-    s.start.clear();
-    s.looks.clear();
-    s.follow.cancel();
-    s.chars.reset();
-    s.surrendered = false;
-    s.at_frame_ticks = 0;
-    s.kick = -1;
-    s.next_setting = 0;
-    s.was_away = false;
-    race.begin();
-    std::string why;
-    if (!savestate::load(*s.m, s.at_title, &why)) {
-        std::printf("vs: %s: %s\n", s.name, why.c_str());
-        return false;
+// The others' ghosts as this device sees them now, checked against their own
+// games where those are in this process (`all`: everyone by number).
+void check_ghosts(Device& d, const std::vector<Side*>& all) {
+    const uint32_t now_frame = d.sides[0]->follow.frames();
+    for (int p = 0; p < int(d.link.racers().size()); ++p) {
+        Device::Other& other = d.others[p];
+        if (!other.started) continue;
+        Side* owner = size_t(p) < all.size() ? all[size_t(p)] : nullptr;
+        // (A side whose race is put away has no frames to compare with.)
+        if (owner && (owner->race != d.race || owner->looks.empty())) continue;
+        ghost::Frame f;
+        other.ghost.latest(f, 0);
+        const uint64_t lag = now_frame > f.index ? now_frame - f.index : 0;
+        other.lag_max = std::max(other.lag_max, lag);
+        if (lag) ++other.held;
+        if (owner && f.index > 0 && f.index < owner->looks.size()) {
+            ++other.checked;
+            // Past the end of its run the ghost keeps its last frame's number
+            // and shows nothing, as the game itself has nothing to draw by then.
+            const Look expected = other.ghost.status().frames > f.index ? Look{} : owner->looks[f.index];
+            if (!(Look::of(f) == expected)) {
+                if (other.wrong < 5)
+                    std::printf("vs: %s: the ghost's frame %llu differs from %s's game\n", d.name.c_str(),
+                                (unsigned long long)f.index, whose(d, p).c_str());
+                ++other.wrong;
+            }
+        }
+        // As the app: drawn over a player's level while it is in play (not
+        // over the bonus stage).
+        if (!f.visible) continue;
+        for (Side* s : d.sides) {
+            if (!s->follow.in_play()) continue;
+            if (!vs_race::compose(*s->m, s->chars, f, s->pic).pixels) continue;
+            ++other.frames;
+            if (owner && owner->back) ++owner->drawn_after_trip;
+        }
     }
-    if (s.opt.leave_between || s.opt.cut_between) return true;
-    if (s.link.is_host() && o.next_set) s.link.offer(o.next_stage, o.next_rules);
+}
+
+// This device's race is over: its games go back to where they were before the
+// first, the link still up.
+bool put_away(const Options& o, Device& d) {
+    for (Device::Other& other : d.others) {
+        other.ghost.stop();
+        other.started = other.refused = false;
+    }
+    d.racing = false;
+    for (Side* s : d.sides) {
+        s->start.clear();
+        s->looks.clear();
+        s->follow.cancel();
+        s->chars.reset();
+        s->surrendered = false;
+        s->at_frame_ticks = 0;
+        s->kick = -1;
+        s->next_setting = 0;
+        s->was_away = false;
+        std::string why;
+        if (!savestate::load(*s->m, s->at_title, &why)) {
+            std::printf("vs: %s: %s\n", s->name.c_str(), why.c_str());
+            return false;
+        }
+    }
+    if (d.link.is_host() && o.next_set) d.link.offer(o.next_stage, o.next_rules);
     return true;
 }
 
-// Between races, once a frame's time.
-void between(Side& s, uint32_t now) {
-    if (s.link.phase() != net::VsLink::Phase::Between || s.silent) return;
-    if (s.opt.leave_between) {
-        std::printf("vs: %s leaves between races\n", s.name);
-        s.link.leave(now);
-    } else if (s.opt.cut_between) {
-        std::printf("vs: %s goes silent between races\n", s.name);
-        s.silent = true;
-    } else if (!s.link.is_ready()) {
-        s.link.ready(true, net::VsTeam{uint16_t(s.opt.team.player), uint16_t(s.opt.team.combi)});
+// In the lobby, once a frame's time: ready when `wait` players are there
+// (between races: at once), unless this device goes now.
+void in_lobby(Device& d, int wait, uint32_t now) {
+    if (d.over)
+        for (const Side* s : d.sides) {
+            if (s->opt.leave_between) {
+                std::printf("vs: %s leaves between races\n", d.name.c_str());
+                d.link.leave(now);
+                d.left = true;
+                return;
+            }
+            if (s->opt.cut_between) {
+                std::printf("vs: %s goes silent between races\n", d.name.c_str());
+                d.silent = true;
+                return;
+            }
+        }
+    if (!d.link.is_ready() && !d.link.waiting_for_race() && (d.over || d.link.players_here() >= wait))
+        d.link.ready(true, entries(d));
+}
+
+// A frame's time of one device: its games, its link. False on an error.
+bool device_tick(const Options& o, Device& d, int wait, uint32_t now) {
+    if (d.gone()) return true;
+    using Phase = net::VsLink::Phase;
+    if (d.link.phase() == Phase::Racing && d.link.race_number() != d.race) begin_race(d);
+    if (d.racing) {
+        // Anybody's pause holds these games too.
+        bool mine[kVsMaxPlayers] = {};
+        int by = -1;
+        for (Side* s : d.sides)
+            if (holding(*s) && s->rules.pause) {
+                mine[s->index] = true;
+                if (by < 0) by = s->index;
+            }
+        const bool here = by >= 0;
+        if (!here && d.link.rules().pause && d.link.phase() == Phase::Racing)
+            for (int p = 0; p < int(d.link.racers().size()) && by < 0; ++p)
+                if (!d.link.local(p) && d.link.progress(p).pausing && !d.link.progress(p).left) by = p;
+        if (by >= 0) {
+            if (d.sides[0]->at_frame_ticks == 0)
+                std::printf("vs: %s: paused by %s at race frame %u\n", d.name.c_str(),
+                            here ? "this side"
+                            : d.link.racers().size() == 2 ? "the other side" : whose(d, by).c_str(),
+                            d.sides[0]->follow.frames());
+            for (Side* s : d.sides) ++s->frozen_ticks, ++s->at_frame_ticks;
+        } else {
+            const bool started = d.sides[0]->follow.started();
+            const double ms = run_frames(d.sides, d.crew, &d.link);
+            if (started) {
+                d.ms_total += ms;
+                d.ms_worst = std::max(d.ms_worst, ms);
+                ++d.passes;
+                if (ms > 1000.0 / 60.0) ++d.slow;
+                for (Device::Other& other : d.others)
+                    if (other.started) other.ghost.advance();
+            }
+        }
+        for (Side* s : d.sides) {
+            maybe_surrender(*s);
+            if (!s->start.empty()) d.link.set_start(s->index, s->start);
+            net::VsProgress g = progress_of(*s);
+            g.pausing = mine[s->index];
+            d.link.set_progress(s->index, g);
+        }
+        follow_link(o, d);
     }
+    d.link.update(now);
+    for (const std::string& n : d.link.take_news()) std::printf("vs: %s: link: %s\n", d.name.c_str(), n.c_str());
+    if (!d.racing) {
+        if (d.link.phase() == Phase::Lobby) in_lobby(d, wait, now);
+        return true;
+    }
+    const vs_race::Race& race = d.link.race();
+    if (race.decided() && !d.told) {
+        d.told = true;
+        std::printf("vs: %s: decided at %.1f s: %s\n", d.name.c_str(), double(now) / 1000.0, race.headline().c_str());
+    }
+    if (d.link.over()) {
+        ++d.over;
+        const std::string how = d.link.called_off() ? "CALLED OFF, THE HOST LEFT" : outcome(race);
+        d.results += "race " + std::to_string(d.race) + ": " + how + "; ";
+        std::printf("vs: %s: race %u over at frame %u: %s\n", d.name.c_str(), unsigned(d.race),
+                    d.sides[0]->follow.frames(), how.c_str());
+        std::fflush(stdout);
+        if (d.over < o.races) return put_away(o, d);
+        d.racing = false;
+        return true;
+    }
+    for (Side* s : d.sides) {
+        if (!s->follow.started()) continue;
+        const int64_t f = int64_t(s->follow.frames());
+        if (s->opt.leave_at >= 0 && f >= s->opt.leave_at && d.link.phase() == Phase::Racing) {
+            std::printf("vs: %s leaves the race at frame %lld\n", d.name.c_str(), (long long)f);
+            d.link.leave(now);
+            d.left = true;
+            break;
+        }
+        if (s->opt.cut_at >= 0 && f >= s->opt.cut_at && s->cut_ticks++ >= s->opt.cut_after) {
+            std::printf("vs: %s goes silent at frame %lld\n", d.name.c_str(), (long long)f);
+            d.silent = true;
+            break;
+        }
+    }
+    return true;
 }
 
-void report_online(const Side& s) {
-    std::printf("vs: %s: link %s%s%s, ping %d ms; the other player's ghost: %s, %llu frames fed, drawn on %llu "
-                "frames, behind on %llu of them (at most %llu frames)%s\n",
-                s.name, net::vs_phase_name(s.link.phase()), s.link.end_reason().empty() ? "" : " - ",
-                s.link.end_reason().c_str(), s.link.ping_ms(), s.opp_started ? "played" : "never started",
-                (unsigned long long)(s.opp_started ? s.opp.fed() : 0), (unsigned long long)s.ghost_frames,
-                (unsigned long long)s.opp_held, (unsigned long long)s.opp_lag_max,
-                s.opp_checked ? (", " + std::to_string(s.opp_checked) + " frames checked against the other's game, " +
-                                 std::to_string(s.opp_wrong) + " different")
-                                    .c_str()
-                              : "");
+void report_online(Device& d) {
+    for (int p = 0; p < int(d.link.racers().size()); ++p) {
+        if (d.link.local(p)) continue;
+        const Device::Other& other = d.others[p];
+        std::printf("vs: %s: link %s%s%s, ping %d ms; %s's ghost: %s, %llu frames fed, drawn on %llu "
+                    "frames, behind on %llu of them (at most %llu frames)%s\n",
+                    d.name.c_str(), net::vs_phase_name(d.link.phase()), d.link.end_reason().empty() ? "" : " - ",
+                    d.link.end_reason().c_str(), d.link.ping_ms(), whose(d, p).c_str(),
+                    other.fed ? "played" : "never started", (unsigned long long)other.fed, (unsigned long long)other.frames,
+                    (unsigned long long)other.held, (unsigned long long)other.lag_max,
+                    other.checked ? (", " + std::to_string(other.checked) + " frames checked against the other's game, " +
+                                     std::to_string(other.wrong) + " different")
+                                        .c_str()
+                                  : "");
+    }
+    if (d.passes)
+        std::printf("vs: %s: %zu game(s) here, %.3f ms a frame on average together, %.3f worst, over a frame's time on %llu "
+                    "of %llu\n",
+                    d.name.c_str(), d.sides.size(), d.ms_total / double(d.passes), d.ms_worst, (unsigned long long)d.slow,
+                    (unsigned long long)d.passes);
 }
 
-int run_loopback(const Options& o, Side& a, Side& b) {
-    Side* sides[2] = {&a, &b};
-    // Each side has a referee of its own, as two programs have: they must
-    // come to the same result.
-    vs_race::Race races[2];
-    for (vs_race::Race& r : races) r.begin();
+int run_loopback(const Options& o, const std::vector<Side*>& all) {
+    // The players in their devices, each with a referee of its own, as so
+    // many programs have: they must come to the same result.
+    std::vector<int> split_up = o.devices;
+    if (split_up.empty()) split_up.assign(all.size(), 1);
+    const size_t n = split_up.size();
+    std::vector<std::unique_ptr<Device>> devices;
+    size_t at = 0;
+    for (int players : split_up) {
+        devices.push_back(std::make_unique<Device>());
+        for (int i = 0; i < players; ++i) devices.back()->sides.push_back(all[at++]);
+        name_device(*devices.back());
+        if (o.together) devices.back()->crew.start(players - 1);
+    }
     net::LoopbackNetwork::Conditions c;
     c.latency_ms = o.latency;
     c.jitter_ms = o.jitter;
     c.loss = o.loss / 100.0;
     net::LoopbackNetwork network(c, 1);
-    // Both run on to the title (or are at their ghosts' starts) first.
-    if (!a.from_ghost)
-        for (uint64_t f = 0; f < o.stage_frame; ++f) for (Side* s : sides) {
-            bind_recompiled_code(*s->m);
-            run_frame(*s);
-        }
-    net::VsLink::Options lo;
-    for (Side* s : sides) s->at_title = savestate::save(*s->m, {}, 0, 0);
-    stage_select::Request stage = o.stage;
-    if (a.from_ghost) stage = a.g.request;
-    a.link.host(network.make(0), identity_of(*a.m), stage, net::VsTeam{uint16_t(a.opt.team.player), uint16_t(a.opt.team.combi)},
-                lo, 1, o.rules, a.opt.name);
-    b.link.join(network.make(1), net::LoopbackNetwork::endpoint(0), identity_of(*b.m),
-                net::VsTeam{uint16_t(b.opt.team.player), uint16_t(b.opt.team.combi)}, lo, 1, b.opt.name);
+    // All run on to the title (or are at their ghosts' starts) first.
+    vs_race::Crew none;
+    if (!all[0]->from_ghost)
+        for (uint64_t f = 0; f < o.stage_frame; ++f) run_frames(all, none, nullptr);
+    for (Side* s : all) s->at_title = savestate::save(*s->m, {}, 0, 0);
+    const stage_select::Request stage = all[0]->from_ghost ? all[0]->g.request : o.stage;
+    const net::VsLink::Options lo;
+    devices[0]->link.host(network.make(0), identity_of(*all[0]->m), stage, entries(*devices[0]), int(all.size()), lo, 1, o.rules);
+    size_t joined = 1;   // one after the other, so that the numbers are the order here
     double now = 1;
-    double next[2] = {1, 1 + 1000.0 / 120.0};
-    Machine* bound = nullptr;
-    double decided_at_ms[2] = {0, 0};
-    uint32_t over[2] = {0, 0};   // races finished by each side
-    std::string results[2];
-    const Side* cs[2] = {&a, &b};
+    std::vector<double> next(n);
+    for (size_t k = 0; k < n; ++k) next[k] = 1 + 1000.0 / 60.0 * double(k) / double(n);
     const auto wall0 = std::chrono::steady_clock::now();
+    auto finished = [&](const Device& d) {
+        return d.gone() || d.over >= o.races || (d.link.phase() == net::VsLink::Phase::Ended && !d.racing);
+    };
     while (now < o.timeout_s * 1000.0 * 20) {
         network.set_now(now);
-        for (int p = 0; p < 2; ++p) {
-            Side& s = *sides[p];
-            if (now < next[p]) continue;
-            next[p] += 1000.0 / 60.0;
-            if (bound != s.m.get()) bound = s.m.get(), bind_recompiled_code(*bound);
-            vs_race::Race& race = races[p];
-            online_tick(o, s, race, uint32_t(now));
-            between(s, uint32_t(now));
-            if (s.race == sides[1 - p]->race) check_ghost(s, sides[1 - p], s.follow.frames());
-            if (s.at_frame_ticks) decided_at_ms[p] += decided_at_ms[p] ? 1000.0 / 60.0 : 0;
-            if (race.decided() && !decided_at_ms[p]) {
-                decided_at_ms[p] = now;
-                std::printf("vs: %s: decided at %.1f s: %s\n", s.name, now / 1000.0, race.headline().c_str());
-            }
-            const double since = now - decided_at_ms[p];
-            if (over[p] < o.races && decided_at_ms[p] && race_done(race, s.rules, since, o.after)) {
-                ++over[p];
-                results[p] += "race " + std::to_string(s.race) + ": " + race.headline() + " (" + race.time_text(0) +
-                              ", " + race.time_text(1) + "); ";
-                if (over[p] < o.races) {
-                    std::printf("vs: %s: race %u over at frame %u: %s\n", s.name, s.race, s.follow.frames(),
-                                race.headline().c_str());
-                    if (p == 0) report(race, cs);
-                    if (!next_race(o, s, race)) return 1;
-                    bound = nullptr;
-                    decided_at_ms[p] = 0;
-                }
-            }
+        if (joined < n && devices[joined - 1]->link.phase() == net::VsLink::Phase::Lobby) {
+            Device& d = *devices[joined];
+            d.link.join(network.make(int(joined)), net::LoopbackNetwork::endpoint(0), identity_of(*d.sides[0]->m), entries(d),
+                        lo, uint32_t(now));
+            ++joined;
         }
-        if ((over[0] >= o.races || a.silent) && (over[1] >= o.races || b.silent)) break;
-        // One side gone between races: the other notices.
-        if (over[0] && over[1] && a.follow.active() == false && b.follow.active() == false &&
-            (a.link.phase() == net::VsLink::Phase::Ended || a.silent) &&
-            (b.link.phase() == net::VsLink::Phase::Ended || b.silent))
-            break;
-        if (std::min(a.follow.frames(), b.follow.frames()) >= o.frames && a.follow.started()) break;
+        for (size_t k = 0; k < joined; ++k) {
+            Device& d = *devices[k];
+            if (now < next[k]) continue;
+            while (next[k] <= now) next[k] += 1000.0 / 60.0;
+            if (!device_tick(o, d, int(all.size()), uint32_t(now))) return 1;
+            if (d.racing && !d.gone()) check_ghosts(d, all);
+        }
+        bool done = true, frames = true;
+        for (const auto& d : devices) done &= finished(*d);
+        for (const Side* s : all) frames &= s->follow.started() && s->follow.frames() >= o.frames;
+        if (done || frames) break;
         now += 1.0;
     }
-    const vs_race::Race& race = races[a.silent ? 1 : 0];
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall0).count();
     std::printf("vs: loopback %.0f ms +- %.0f ms, %.0f%% lost (%llu of %llu datagrams), %.1f s simulated in %.1f s\n",
                 o.latency, o.jitter, o.loss, (unsigned long long)network.lost(), (unsigned long long)network.sent(),
                 now / 1000.0, wall);
-    report(race, cs);
-    const bool agree = results[0] == results[1];
-    std::printf("vs: each side's results: %s%s\n", results[0].c_str(),
-                agree ? "the same on both" : ("BUT THE OTHER SIDE HAS " + results[1]).c_str());
-    for (const Side* s : cs)
+    Device* teller = devices[0].get();
+    for (const auto& d : devices)
+        if (d->over > teller->over || (teller->gone() && !d->gone() && d->over == teller->over)) teller = d.get();
+    report(teller->link.race(), all);
+    bool agree = true;
+    std::string differ;
+    for (const auto& d : devices) {
+        // Who went on the way has what they were there for.
+        const std::string theirs = d->gone() ? teller->results.substr(0, d->results.size()) : teller->results;
+        if (d->results == theirs) continue;
+        agree = false;
+        differ += " " + d->name + " HAS " + d->results;
+    }
+    std::printf("vs: each side's results: %s%s\n", teller->results.c_str(),
+                agree ? (n == 2 ? "the same on both" : "the same on all") : ("BUT" + differ).c_str());
+    for (const Side* s : all)
         if (s->frozen_ticks)
-            std::printf("vs: %s's game stood still for %llu frames' time\n", s->name, (unsigned long long)s->frozen_ticks);
-    report_online(a);
-    report_online(b);
-    for (Side* s : sides) s->opp.stop();
-    const bool wrong = a.opp_wrong || b.opp_wrong;
+            std::printf("vs: %s's game stood still for %llu frames' time\n", s->name.c_str(), (unsigned long long)s->frozen_ticks);
+    bool wrong = false;
+    for (const auto& d : devices) {
+        report_online(*d);
+        for (Device::Other& other : d->others) {
+            other.ghost.stop();
+            wrong |= other.wrong != 0;
+        }
+    }
     std::printf("vs: online ghosts %s\n", wrong ? "DIFFER from the games they came from"
                                                 : "match the games they came from, frame for frame");
-    return wrong ? 1 : 0;
+    return wrong || !agree ? 1 : 0;
 }
 
-int run_udp(const Options& o, Side& s) {
+int run_udp(const Options& o, const std::vector<Side*>& sides) {
     const bool host_side = o.host_port >= 0;
-    vs_race::Race race;
-    race.begin();
     auto socket = std::make_unique<net::UdpSocket>();
     std::string why;
     net::Endpoint host_at;
@@ -958,66 +1147,60 @@ int run_udp(const Options& o, Side& s) {
     std::printf("vs: %s on UDP port %u\n", host_side ? "hosting" : ("joining " + o.join + " from").c_str(),
                 unsigned(socket->local_port()));
     std::fflush(stdout);
-    if (!s.from_ghost) for (uint64_t f = 0; f < o.stage_frame; ++f) run_frame(s);
+    Device d;
+    d.sides = sides;
+    name_device(d);
+    if (o.together) d.crew.start(int(sides.size()) - 1);
+    vs_race::Crew none;
+    if (!sides[0]->from_ghost)
+        for (uint64_t f = 0; f < o.stage_frame; ++f) run_frames(sides, none, nullptr);
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
     auto now_ms = [&] { return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count()) + 1; };
-    stage_select::Request stage = o.stage;
-    if (s.from_ghost) stage = s.g.request;
-    const net::VsTeam team{uint16_t(s.opt.team.player), uint16_t(s.opt.team.combi)};
-    s.at_title = savestate::save(*s.m, {}, 0, 0);
-    if (host_side)
-        s.link.host(std::move(socket), identity_of(*s.m), stage, team, net::VsLink::Options{}, now_ms(), o.rules, s.opt.name);
-    else
-        s.link.join(std::move(socket), host_at, identity_of(*s.m), team, net::VsLink::Options{}, now_ms(), s.opt.name);
-    uint32_t over = 0;
+    for (Side* s : sides) s->at_title = savestate::save(*s->m, {}, 0, 0);
+    const net::Identity id = identity_of(*sides[0]->m);
+    const stage_select::Request stage = sides[0]->from_ghost ? sides[0]->g.request : o.stage;
+    const int wait = o.wait ? o.wait : int(sides.size()) + 1;
+    if (host_side) d.link.host(std::move(socket), id, stage, entries(d), kVsMaxPlayers, net::VsLink::Options{}, now_ms(), o.rules);
+    else d.link.join(std::move(socket), host_at, id, entries(d), net::VsLink::Options{}, now_ms());
     double next = double(now_ms());
-    uint32_t decided_at = 0;
+    const std::vector<Side*> nobody;
+    int seen = 0;
     while (double(now_ms()) < o.timeout_s * 1000.0) {
         const uint32_t now = now_ms();
         if (double(now) < next) {
-            s.link.update(now);
+            d.link.update(now);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
         next += 1000.0 / 60.0;
-        online_tick(o, s, race, now);
-        between(s, now);
-        check_ghost(s, nullptr, s.follow.frames());
-        if (s.at_frame_ticks && decided_at) decided_at += 17;
-        if (race.decided() && !decided_at) {
-            decided_at = now;
-            std::printf("vs: decided: %s\n", race.headline().c_str());
+        if (!device_tick(o, d, wait, now)) return 1;
+        if (d.racing) check_ghosts(d, nobody);
+        if (d.link.phase() == net::VsLink::Phase::Lobby && d.link.players_here() != seen) {
+            seen = d.link.players_here();
+            std::printf("vs: %s: lobby: %zu device(s), %d player(s)\n", d.name.c_str(), d.link.devices().size(), seen);
             std::fflush(stdout);
         }
-        const bool done = decided_at && race_done(race, s.rules, double(now - decided_at), o.after);
-        if (done && ++over < o.races && s.link.phase() == net::VsLink::Phase::Racing) {
-            std::printf("vs: %s: race %u over at frame %u: %s (%s, %s)\n", s.name, s.race, s.follow.frames(),
-                        race.headline().c_str(), race.time_text(0).c_str(), race.time_text(1).c_str());
-            std::fflush(stdout);
-            if (!next_race(o, s, race)) return 1;
-            decided_at = 0;
-            continue;
-        }
-        if (done) break;
-        if (over && !s.follow.active() && s.link.phase() == net::VsLink::Phase::Ended) break;
-        if (s.link.phase() == net::VsLink::Phase::Ended && s.link.end() != net::VsLink::End::OtherLeft &&
-            s.link.end() != net::VsLink::End::Lost)
-            break;
-        if (s.follow.frames() >= o.frames) break;
+        if (d.gone() || d.over >= o.races) break;
+        if (!d.racing && d.link.phase() == net::VsLink::Phase::Ended) break;
+        if (sides[0]->follow.frames() >= o.frames) break;
     }
-    // A moment for the other side to hear how it ended, then goodbye.
-    for (const uint32_t until = now_ms() + 300; now_ms() < until && s.link.phase() == net::VsLink::Phase::Racing;) {
-        s.link.update(now_ms());
+    // A moment for the others to hear how it ended, then goodbye: the host
+    // stays until they have gone.
+    for (const uint32_t until = now_ms() + (host_side ? 3000 : 300);
+         !d.gone() && now_ms() < until && d.link.phase() == net::VsLink::Phase::Lobby &&
+         (!host_side || d.link.devices().size() > 1);) {
+        d.link.update(now_ms());
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    if (s.link.phase() == net::VsLink::Phase::Racing) s.link.leave(now_ms(), "the race is over");
-    std::printf("vs: %s (%s): %s\n", s.name, vs_race::team_name(s.opt.team).c_str(), race.time_text(s.index).c_str());
-    std::printf("vs: the other player: %s\n", race.time_text(1 - s.index).c_str());
-    std::printf("vs: result: %s\n", race.headline().c_str());
-    report_online(s);
-    s.opp.stop();
-    return race.decided() || over ? 0 : 1;
+    const std::string ended = d.link.end_reason();
+    if (!d.silent && d.link.phase() != net::VsLink::Phase::Ended) d.link.leave(now_ms());
+    if (!d.over && !ended.empty()) std::printf("vs: %s: link ended - %s\n", d.name.c_str(), ended.c_str());
+    if (!d.link.racers().empty()) report(d.link.race(), sides);
+    std::printf("vs: this side's results: %s\n", d.results.c_str());
+    report_online(d);
+    for (Device::Other& other : d.others) other.ghost.stop();
+    return d.over || d.left ? 0 : 1;
 }
 
 } // namespace
@@ -1040,16 +1223,23 @@ int vs_headless_main(int argc, char** argv) {
         else if (a == "--vs-after") o.after = uint32_t(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--vs-race") {
             const auto p = split(next(), ':');
-            if (p.size() < 8) { std::fprintf(stderr, "bad --vs-race\n"); return 2; }
+            o.teams = (int(p.size()) - 4) / 2;
+            if (p.size() % 2 || o.teams < 1 || o.teams > kVsMaxPlayers) { std::fprintf(stderr, "bad --vs-race\n"); return 2; }
             o.stage_frame = std::strtoull(p[0].c_str(), nullptr, 10);
             o.stage.place = uint16_t(std::atoi(p[1].c_str()));
             o.stage.level = uint16_t(std::atoi(p[2].c_str()));
             o.stage.attime = uint16_t(std::atoi(p[3].c_str()));
-            o.p[0].team = {std::atoi(p[4].c_str()), std::atoi(p[5].c_str())};
-            o.p[1].team = {std::atoi(p[6].c_str()), std::atoi(p[7].c_str())};
+            for (int t = 0; t < o.teams; ++t)
+                o.p[t].team = {std::atoi(p[size_t(4 + 2 * t)].c_str()), std::atoi(p[size_t(5 + 2 * t)].c_str())};
             o.stage_set = true;
-        } else if (a == "--vs-ghost1") o.p[0].ghost_path = next();
-        else if (a == "--vs-ghost2") o.p[1].ghost_path = next();
+        } else if (int who = 0; a.rfind("--vs-ghost", 0) == 0 && parse_player(a.substr(10), who)) o.p[who].ghost_path = next();
+        else if (a == "--vs-together") o.together = true;
+        else if (a == "--vs-here") o.here = std::clamp(std::atoi(next().c_str()), 1, kVsMaxPlayers);
+        else if (a == "--vs-first") o.first = std::clamp(std::atoi(next().c_str()), 1, kVsMaxPlayers);
+        else if (a == "--vs-wait") o.wait = std::clamp(std::atoi(next().c_str()), 2, kVsMaxPlayers);
+        else if (a == "--vs-devices") {
+            for (const auto& n : split(next(), '+')) o.devices.push_back(std::max(1, std::atoi(n.c_str())));
+        }
         else if (a == "--vs-press") {
             const auto p = split(next(), ':');
             int who = 0;
@@ -1145,26 +1335,28 @@ int vs_headless_main(int argc, char** argv) {
     }
     if (o.rom.empty()) { std::fprintf(stderr, "vs: --rom is needed\n"); return 2; }
     const bool udp = o.host_port >= 0 || !o.join.empty();
-    Side a, b;
-    a.index = 0;
-    a.name = "player 1";
-    b.index = 1;
-    b.name = "player 2";
-    a.opt = o.p[0];
-    b.opt = o.p[1];
-    a.fuzz = FuzzPad(a.opt.fuzz);
-    b.fuzz = FuzzPad(b.opt.fuzz * 7919u + 1u);
-    // In a UDP run this process is one player: the host player 1, the other 2.
-    Side* mine[2] = {&a, &b};
-    const int only = udp ? (o.host_port >= 0 ? 0 : 1) : -1;
-    for (int p = 0; p < 2; ++p) {
-        if (only >= 0 && p != only) continue;
-        Side& s = *mine[p];
+    // In a UDP run this process has one device's players.
+    int players = o.teams;
+    for (int p = 0; p < kVsMaxPlayers; ++p)
+        if (!o.p[p].ghost_path.empty()) players = std::max(players, p + 1);
+    players = std::max(players, 2);
+    const int first = !udp ? 0 : o.first ? o.first - 1 : o.host_port >= 0 ? 0 : 1;
+    const int count = udp ? std::min(o.here, kVsMaxPlayers - first) : players;
+    std::vector<std::unique_ptr<Side>> own;
+    std::vector<Side*> sides;
+    for (int p = first; p < first + count; ++p) {
+        own.push_back(std::make_unique<Side>());
+        Side& s = *own.back();
+        sides.push_back(&s);
+        s.index = p;
+        s.name = "player " + std::to_string(p + 1);
+        s.opt = o.p[p];
+        s.fuzz = FuzzPad(p == 0 ? s.opt.fuzz : s.opt.fuzz * 7919u + uint32_t(p));
         if (!make_machine(o, s)) return 1;
         s.request = vs_race::request(o.stage, s.opt.team);
         if (!s.opt.ghost_path.empty() && !load_ghost_side(s)) return 1;
-        if (s.opt.ghost_path.empty() && !o.stage_set) {
-            std::fprintf(stderr, "vs: %s needs --vs-race or --vs-ghost%d\n", s.name, p + 1);
+        if (s.opt.ghost_path.empty() && !(o.stage_set && p < std::max(o.teams, 1))) {
+            std::fprintf(stderr, "vs: %s needs --vs-race or --vs-ghost%d\n", s.name.c_str(), p + 1);
             return 2;
         }
     }
@@ -1172,13 +1364,17 @@ int vs_headless_main(int argc, char** argv) {
         std::fprintf(stderr, "vs: place %u level %u cannot be raced\n", unsigned(o.stage.place), unsigned(o.stage.level));
         return 2;
     }
-    if (udp) {
-        Side& s = *mine[only];
-        // Its own fuzz as in a loopback run.
-        return run_udp(o, s);
+    if (udp) return run_udp(o, sides);
+    if (o.loopback) {
+        int in_all = 0;
+        for (int n : o.devices) in_all += n;
+        if (!o.devices.empty() && (in_all != players || o.devices.size() < 2)) {
+            std::fprintf(stderr, "vs: --vs-devices is not two devices or more with %d players\n", players);
+            return 2;
+        }
+        return run_loopback(o, sides);
     }
-    if (o.loopback) return run_loopback(o, a, b);
-    return run_local(o, a, b);
+    return run_local(o, sides);
 }
 
 } // namespace chaotix

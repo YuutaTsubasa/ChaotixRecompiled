@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #if defined(__APPLE__)
@@ -111,7 +112,30 @@ void Config::set_defaults() {
         {"a", "Keypad 1"}, {"b", "Keypad 3"}, {"c", "Keypad 0"}, {"start", "Keypad Enter"},
         {"x", "Keypad 7"}, {"y", "Keypad 9"}, {"z", "Keypad 5"}, {"mode", "Keypad +"},
     };
+    static const int kRunner[] = {2, 0, 4, 7}, kPartner[] = {7, 3, 0, 2};
+    for (int p = 0; p < kVsMaxPlayers; ++p) {
+        device[p] = p == 1 ? "none" : "auto";
+        if (p >= 2) {
+            more_keys[p] = keys;
+            more_pads[p] = pads;
+        }
+        vs_player[p] = kRunner[p % 4];
+        vs_combi[p] = kPartner[p % 4];
+        vs_name[p].clear();
+    }
 }
+
+namespace {
+// "Device3" for "Device" is player 3's: 2; -1 for anything else.
+int player_key(const std::string& key, const char* what) {
+    const size_t n = std::strlen(what);
+    if (key.compare(0, n, what) != 0 || key.size() == n || key.size() > n + 2) return -1;
+    for (size_t i = n; i < key.size(); ++i)
+        if (key[i] < '0' || key[i] > '9') return -1;
+    const int p = std::atoi(key.c_str() + n);
+    return p >= 1 && p <= kVsMaxPlayers ? p - 1 : -1;
+}
+} // namespace
 
 bool Config::load(const std::string& path) {
     set_defaults();
@@ -196,8 +220,7 @@ bool Config::load(const std::string& path) {
             else if (k == "TouchLayout") touch_sonic_cd = v == "SonicCD";
             else if (k == "TouchOpacity") touch_opacity = std::clamp(std::atoi(v.c_str()), 0, 100);
             else if (k == "TouchPressedOpacity") touch_pressed_opacity = std::clamp(std::atoi(v.c_str()), 0, 100);
-            else if (k == "Device1") device[0] = v;
-            else if (k == "Device2") device[1] = v;
+            else if (const int p = player_key(k, "Device"); p >= 0) device[p] = v;
             else if (k == "MenuButton") menu_button = v;
             else if (k == "FastForwardKey") ff_key = v;
             else if (k == "FastForwardButton") ff_button = v;
@@ -215,8 +238,10 @@ bool Config::load(const std::string& path) {
                 ff_speed = (v == "2x" || v == "2X" || v == "2") ? FastForwardSpeed::X2
                          : (v == "4x" || v == "4X" || v == "4") ? FastForwardSpeed::X4 : FastForwardSpeed::Max;
             else if (k.rfind("Key.", 0) == 0) keys[k.substr(4)] = v;
-            else if (k.rfind("Key2.", 0) == 0) keys2[k.substr(5)] = v;
-            else if (k.rfind("Pad2.", 0) == 0) pads2[k.substr(5)] = v;
+            else if (const size_t dot = k.find('.'); dot != std::string::npos && player_key(k.substr(0, dot), "Key") > 0)
+                keys_of(player_key(k.substr(0, dot), "Key"))[k.substr(dot + 1)] = v;
+            else if (dot != std::string::npos && player_key(k.substr(0, dot), "Pad") > 0)
+                pads_of(player_key(k.substr(0, dot), "Pad"))[k.substr(dot + 1)] = v;
             else if (k.rfind("Pad.", 0) == 0) pads[k.substr(4)] = v;
         } else if (section == "RetroAchievements") {
             if (k == "Enabled") ra_enabled = parse_bool(v, ra_enabled);
@@ -274,17 +299,17 @@ bool Config::load(const std::string& path) {
             else if (k == "Place") vs_place = std::atoi(v.c_str());
             else if (k == "Level") vs_level = std::atoi(v.c_str());
             else if (k == "Time") vs_time = std::atoi(v.c_str());
-            else if (k == "Player1") vs_player[0] = std::atoi(v.c_str());
-            else if (k == "Partner1") vs_combi[0] = std::atoi(v.c_str());
-            else if (k == "Player2") vs_player[1] = std::atoi(v.c_str());
-            else if (k == "Partner2") vs_combi[1] = std::atoi(v.c_str());
+            else if (const int p = player_key(k, "Player"); p >= 0) vs_player[p] = std::atoi(v.c_str());
+            else if (const int q = player_key(k, "Partner"); q >= 0) vs_combi[q] = std::atoi(v.c_str());
+            else if (const int n = player_key(k, "Name"); n >= 0) vs_name[n] = vs_race::clean_name(v);
+            else if (k == "PlayersOnOneScreen") vs_players = std::clamp(std::atoi(v.c_str()), 2, kVsMaxPlayers);
+            else if (k == "PlayersHereOnline") vs_here = std::clamp(std::atoi(v.c_str()), 1, kVsMaxPlayers);
+            else if (k == "HostForUpTo") vs_up_to = std::clamp(std::atoi(v.c_str()), 2, kVsMaxPlayers);
             else if (k == "Layout") vs_layout = int(vs_race::parse_layout(v, vs_race::Layout(vs_layout)));
             else if (k == "Pausing") vs_pause = parse_bool(v, vs_pause);
             else if (k == "EndsWhen") vs_end = int(vs_race::parse_end_rule(v, vs_race::EndRule(vs_end)));
             else if (k == "Bosses") vs_bosses = parse_bool(v, vs_bosses);
             else if (k == "HitWithNoRingsLoses") vs_ringless = parse_bool(v, vs_ringless);
-            else if (k == "Name1") vs_name[0] = vs_race::clean_name(v);
-            else if (k == "Name2") vs_name[1] = vs_race::clean_name(v);
             else if (k == "ShowNames") vs_show_names = parse_bool(v, vs_show_names);
         } else if (section == "TimeAttack") {
             if (k == "Place") ta_place = std::atoi(v.c_str());
@@ -405,7 +430,8 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "# How opaque the touch controls are, percent: at rest, and held\nTouchOpacity = %d\nTouchPressedOpacity = %d\n",
                  touch_opacity, touch_pressed_opacity);
     std::fprintf(f, "# Who drives each player: keyboard | pad1..padN | none\n");
-    std::fprintf(f, "Device1 = %s\nDevice2 = %s\n", device[0].c_str(), device[1].c_str());
+    std::fprintf(f, "# (players 3 and on: VS RACE on one screen only)\n");
+    for (int p = 0; p < kVsMaxPlayers; ++p) std::fprintf(f, "Device%d = %s\n", p + 1, device[p].c_str());
     std::fprintf(f, "# Gamepad button that opens this menu (the emulated pad uses every other one):\n");
     std::fprintf(f, "# leftstick | rightstick | guide | touchpad | misc1 | back (SELECT, the pad's unused MODE)\n");
     std::fprintf(f, "# | back+start (SELECT and START together; START alone still pauses)\n");
@@ -429,6 +455,17 @@ bool Config::save(const std::string& path) const {
     for (const auto& [b, k] : keys2) std::fprintf(f, "Key2.%s = %s\n", b.c_str(), k.c_str());
     for (const auto& [b, k] : pads) std::fprintf(f, "Pad.%s = %s\n", b.c_str(), k.c_str());
     for (const auto& [b, k] : pads2) std::fprintf(f, "Pad2.%s = %s\n", b.c_str(), k.c_str());
+    // Player 3's and on only where they were changed.
+    Config fresh;
+    fresh.set_defaults();
+    for (int p = 2; p < kVsMaxPlayers; ++p) {
+        for (const auto& [b, k] : keys_of(p))
+            if (const auto it = fresh.keys_of(p).find(b); it == fresh.keys_of(p).end() || it->second != k)
+                std::fprintf(f, "Key%d.%s = %s\n", p + 1, b.c_str(), k.c_str());
+        for (const auto& [b, k] : pads_of(p))
+            if (const auto it = fresh.pads_of(p).find(b); it == fresh.pads_of(p).end() || it->second != k)
+                std::fprintf(f, "Pad%d.%s = %s\n", p + 1, b.c_str(), k.c_str());
+    }
     std::fprintf(f, "\n[Extras]\n# Rewind: keep the last minute of play to step back through (the rewind key)\n");
     std::fprintf(f, "Rewind = %s\n# The save state slot quick save and quick load use, 1-%d (States/ in this folder)\n",
                  rewind ? "true" : "false", kStateSlots);
@@ -462,17 +499,21 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "Port = %d\nAddress = %s\nInputDelay = %d\n", netplay_port, netplay_address.c_str(), netplay_delay);
     std::fprintf(f, "\n[VsRace]\n# The last VS RACE set up (docs/VS_RACE.md): LOCAL (split screen) or online, the stage and\n");
     std::fprintf(f, "# each player's team (the game's own values), the split screen: Auto, Stacked or SideBySide.\n");
-    std::fprintf(f, "Online = %s\nPlace = %d\nLevel = %d\nTime = %d\nPlayer1 = %d\nPartner1 = %d\nPlayer2 = %d\nPartner2 = %d\n",
-                 vs_online ? "true" : "false", vs_place, vs_level, vs_time, vs_player[0], vs_combi[0], vs_player[1],
-                 vs_combi[1]);
+    std::fprintf(f, "Online = %s\nPlace = %d\nLevel = %d\nTime = %d\n", vs_online ? "true" : "false", vs_place, vs_level,
+                 vs_time);
+    for (int p = 0; p < kVsMaxPlayers; ++p)
+        std::fprintf(f, "Player%d = %d\nPartner%d = %d\n", p + 1, vs_player[p], p + 1, vs_combi[p]);
+    std::fprintf(f, "# How many play: LOCAL 2-%d; online, how many on this device, and for how many the host opens it.\n",
+                 kVsMaxPlayers);
+    std::fprintf(f, "PlayersOnOneScreen = %d\nPlayersHereOnline = %d\nHostForUpTo = %d\n", vs_players, vs_here, vs_up_to);
     std::fprintf(f, "Layout = %s\n", vs_race::layout_key(vs_race::Layout(vs_layout)));
     std::fprintf(f, "# The rules (online, the host's count): EndsWhen is AfterFirst (ten seconds after it is decided),\n");
-    std::fprintf(f, "# FirstFinishes or BothFinish. Names: up to 12 letters, digits and - . ! ? (online, Name1 is yours).\n");
+    std::fprintf(f, "# FirstFinishes or BothFinish. Names: up to 12 letters, digits and - . ! ? (online, the first ones are this device's).\n");
     std::fprintf(f, "Pausing = %s\nEndsWhen = %s\nBosses = %s\nHitWithNoRingsLoses = %s\n", vs_pause ? "true" : "false",
                  vs_race::end_rule_key(vs_race::EndRule(vs_end)), vs_bosses ? "true" : "false",
                  vs_ringless ? "true" : "false");
-    std::fprintf(f, "Name1 = %s\nName2 = %s\nShowNames = %s\n", vs_name[0].c_str(), vs_name[1].c_str(),
-                 vs_show_names ? "true" : "false");
+    for (int p = 0; p < kVsMaxPlayers; ++p) std::fprintf(f, "Name%d = %s\n", p + 1, vs_name[p].c_str());
+    std::fprintf(f, "ShowNames = %s\n", vs_show_names ? "true" : "false");
     std::fprintf(f, "\n[TimeAttack]\n# The last run set up in the front end. Values are the game's own.\n");
     std::fprintf(f, "Place = %d\nLevel = %d\nTime = %d\nPlayer = %d\nCombi = %d\nTwoPlayers = %s\n",
                  ta_place, ta_level, ta_time, ta_player, ta_combi, ta_two_players ? "true" : "false");

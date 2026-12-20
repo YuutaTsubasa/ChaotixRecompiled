@@ -257,6 +257,11 @@ private:
     int winner_ = -1;
 };
 
+// Several games' sound as one: `own` (player 1's, whole) and the sum of the
+// others' effects. Loud moments together are rounded off below full scale
+// rather than cut at it; with nothing from the others `own` is left alone.
+int16_t mix(int own, int others);
+
 std::string place_name(int place);   // "1ST", "2ND", ...; "-" for none
 
 // ---- the split screen --------------------------------------------------------

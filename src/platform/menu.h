@@ -25,6 +25,13 @@ namespace achievements { class Tracker; }
 class Menu {
 public:
     // Things only the application can carry out; the menu just asks.
+    // A device in VS RACE's lobby.
+    struct VsDeviceRow {
+        int id = 0;
+        std::string label, names, state;   // "HOST", "KNUX & RGX-203", "READY"
+        int players = 1;
+        bool removable = false;            // by this device
+    };
     struct Hooks {
         std::function<void()> apply_video;  // window mode / filter changed
         std::function<void()> quit;
@@ -147,19 +154,29 @@ public:
         // Once its game is on: the race's own pause page stands in for the
         // pause menu. `vs_racing` says so; `vs_pause_note` who paused, or that
         // the race goes on behind the page; `vs_side` a player as the page
-        // names them ("" online for the other side, who is not asked);
-        // `vs_surrender` gives up for a player (0 or 1).
+        // names them, by this device's own (0 is player 1; "" for one who is
+        // not asked), `vs_here` how many those are, `vs_many` whether more
+        // than two race in all; `vs_surrender` gives up for one of them.
         std::function<bool()> vs_racing;
         std::function<std::string()> vs_pause_note;
         std::function<std::string(int)> vs_side;
+        std::function<int()> vs_here;
+        std::function<bool()> vs_many;
         std::function<void(int)> vs_surrender;
-        // Between two races online: still connected. `vs_between` says so,
-        // `vs_hosting` whether this side picks the stage and the rules,
-        // `vs_offer` the next race in words (the client's page shows it),
-        // `vs_ready` / `vs_set_ready` this side's readiness for it.
-        // `vs_again`: a race has been run on one screen: START RACE is a
-        // rematch.
-        std::function<bool()> vs_between;
+        // Online, in the lobby: connected, before the first race or between
+        // two. `vs_in_lobby` says so, `vs_lobby` who is there, a row a device
+        // (`vs_remove` takes one out: the host only), `vs_places` how many
+        // players there are and how many there can be, `vs_hosting` whether
+        // this device picks the stage and the rules, `vs_offer` the next race
+        // in words (the others' page shows it), `vs_ready` / `vs_set_ready`
+        // this device's readiness for it. `vs_standings` is the last race's
+        // ranking, best first: place and name, time. `vs_again`: a race has
+        // been run on one screen: START RACE is a rematch.
+        std::function<bool()> vs_in_lobby;
+        std::function<std::vector<VsDeviceRow>()> vs_lobby;
+        std::function<std::pair<int, int>()> vs_places;
+        std::function<void(int id)> vs_remove;
+        std::function<std::vector<std::pair<std::string, std::string>>()> vs_standings;
         std::function<bool()> vs_hosting;
         std::function<std::vector<std::string>()> vs_offer;
         std::function<bool()> vs_ready;
@@ -211,6 +228,9 @@ public:
     // The new version notice (issue #90) arrived after the front end was
     // built: rebuilds it with its entry, keeping the entry selected.
     void front_changed();
+    // VS RACE: who is connected changed, or whether anyone is: its page, if it
+    // is shown, is made again.
+    void vs_changed();
     void toggle();
     void show_achievements();
     // ZONE TOUR's route screen between two stops: where the slot is on the
@@ -302,7 +322,7 @@ private:
     // that no page runs off a phone's screen.
     enum class Page { Closed, Front, Main, Options, Video, Sound, Input, Extras, Controls, Keys, TimeAttack,
                       Achievements, Cheats, States, StateKeys, Lobby, Mods, ModInfo, Music, Speedrun, Tether, Netplay, LevelSelect,
-                      SaveData, Tour, TourSlot, TourRoute, Codes, RetroAchievements, VsRace, VsRules, VsPause };
+                      SaveData, Tour, TourSlot, TourRoute, Codes, RetroAchievements, VsRace, VsRules, VsTeams, VsPause, MoreControls };
 
     struct Item {
         std::string label;
@@ -335,7 +355,7 @@ private:
     void build_sound();
     void build_input();
     void build_extras();
-    static Page parent_of(Page p);
+    Page parent_of(Page p) const;
     void build_cheats();
     // Issue #181: CHEATS > CODES, the player's Action Replay codes: add one
     // (typed), switch each on or off, delete one.
@@ -413,6 +433,11 @@ private:
     void build_vs_race();
     // Its RULES AND NAMES page, and the page a race is paused on: RESUME,
     // SURRENDER (pressed twice) and LEAVE THE RACE.
+    void build_vs_teams();
+    void add_vs_team_rows(int p, const std::string& who);
+    void build_more_controls();
+    void add_device_row(int p);
+    void add_binding_rows(int p);
     void build_vs_rules();
     void build_vs_pause();
     void add_vs_name_row(const std::string& label, std::string* name);
@@ -423,6 +448,7 @@ private:
     void begin_edit(std::string* target, const char* allowed, size_t max_len, std::function<void()> done,
                     bool keep_case = false);
     std::string name_text_;         // a VS RACE name while it is typed
+    int confirm_remove_ = -1;       // the device whose removal was asked for once
     int confirm_surrender_ = -1;    // the player whose SURRENDER was pressed once
     void end_edit(bool keep);
     bool edit_key(int key);  // 0 keep, 1 cancel, 2 delete, 3 next char, 4 previous char, 5 add

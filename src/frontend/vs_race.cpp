@@ -486,6 +486,16 @@ std::string Race::time_text(int p) const {
     return "--'--\"--";
 }
 
+int16_t mix(int own, int others) {
+    if (!others) return int16_t(std::clamp(own, -32768, 32767));
+    constexpr int kKnee = 24000, kRest = 32767 - kKnee;
+    const int s = own + others, a = std::abs(s);
+    if (a <= kKnee) return int16_t(s);
+    const int over = a - kKnee;
+    const int y = kKnee + int(int64_t(over) * kRest / (over + kRest));
+    return int16_t(s < 0 ? -y : y);
+}
+
 std::string place_name(int place) {
     if (place <= 0) return "-";
     const int ten = place % 100 / 10, one = place % 10;

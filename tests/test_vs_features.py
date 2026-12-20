@@ -118,7 +118,7 @@ def main():
             "hold_off": both + LOOP + hold + ["--vs-rules", "pause=0"],
             "surrender_local": both + ["--vs-surrender", "2:900"],
             "surrender_both": both + LOOP + ["--vs-surrender", "2:900", "--vs-surrender", "1:902"],
-            "surrender_paused": both + LOOP + ["--vs-hold", "1:800:400", "--vs-surrender", "2:800:60"],
+            "surrender_paused": both + LOOP + ["--vs-hold", "1:800:400", "--vs-surrender", "2:780:60"],
             "first": both + LOOP + ["--vs-rules", "end=first", "--vs-delay", "2:100"],
             "both": both + LOOP + ["--vs-rules", "end=both", "--vs-delay", "2:900", "--vs-press", "2:3000:right:6000",
                                    "--frames", "40000"],
@@ -195,10 +195,10 @@ def main():
               re.search(r"player 2 \(.*\): goal at frame 2522", out) is not None,
               "a player lost while pausing: the other is let go and wins", out)
         out = job("cut_between")
-        check(re.search(r"player 1: link ended - lost the connection", out) is not None,
+        check(re.search(r"player 1: link: a player lost the connection", out) is not None,
               "a player lost between races is noticed", out)
         out = job("leave_between")
-        check(re.search(r"player 2: link ended - the other player left", out) is not None and
+        check(re.search(r"player 2: link ended - the host left", out) is not None and
               results(out).startswith(tie), "leaving between races does not change the last result", out)
 
         # Hit with no rings.

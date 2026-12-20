@@ -172,6 +172,62 @@ uint32_t crc32(const std::vector<uint8_t>& d) {
 
 uint32_t chunks_of(uint32_t size) { return uint32_t((size + kVsChunkSize - 1) / kVsChunkSize); }
 
+void put_entry(Out& o, const VsEntry& e) {
+    put_team(o, e.team);
+    o.str(e.name);
+}
+
+void get_entry(In& in, VsEntry& e) {
+    get_team(in, e.team);
+    e.name = vs_race::clean_name(in.str());
+    // It goes into games run here: only characters there are.
+    if (!valid_team(e.team)) in.ok = false;
+}
+
+// As many as a race has places, at least `least`.
+size_t get_count(In& in, size_t least) {
+    const size_t n = in.u8();
+    if (n < least || n > size_t(kVsMaxPlayers)) in.ok = false;
+    return in.ok ? n : 0;
+}
+
+void put_progress(Out& o, const VsProgress& p) {
+    o.u32(p.frames);
+    o.u8(uint8_t((p.started ? 1 : 0) | (p.goal ? 2 : 0) | (p.timed ? 4 : 0) | (p.out ? 8 : 0) | (p.pausing ? 16 : 0) |
+                 (p.left ? 32 : 0)));
+    o.u8(uint8_t(p.loss));
+    o.u32(p.loss_frame);
+    o.u32(p.out_frame);
+    o.u32(p.goal_frame);
+    o.u32(uint32_t(p.time));
+}
+
+void get_progress(In& in, VsProgress& p) {
+    p.frames = in.u32();
+    const uint8_t f = in.u8();
+    p.started = f & 1;
+    p.goal = f & 2;
+    p.timed = f & 4;
+    p.out = f & 8;
+    p.pausing = f & 16;
+    p.left = f & 32;
+    const uint8_t loss = in.u8();
+    p.loss_frame = in.u32();
+    p.out_frame = in.u32();
+    p.goal_frame = in.u32();
+    p.time = int32_t(in.u32());
+    if (loss > uint8_t(vs_race::Race::Loss::NoRings) || p.frames > kVsMaxFrames || p.goal_frame > p.frames ||
+        p.loss_frame > p.frames || p.out_frame > p.frames ||
+        (p.timed && (p.time < 0 || p.time > int32_t(kVsMaxFrames)))) {
+        in.ok = false;
+        return;
+    }
+    p.loss = vs_race::Race::Loss(loss);
+}
+
+constexpr size_t kSettingsBytes = 4 + 2 + 2 + 1 + 8;
+constexpr size_t kSectionBytes = 1 + 22 + 4 + 4 + 4 + 2 + 1;   // without pads and changes
+
 } // namespace
 
 std::vector<uint8_t> encode(const VsMessage& m) {
@@ -183,24 +239,44 @@ std::vector<uint8_t> encode(const VsMessage& m) {
     case VsMsg::Hello:
     case VsMsg::Welcome:
         put_identity(o, m.identity);
-        // Version 1 has no room for a name, and drops a HELLO that is not
-        // exactly its own layout without a word: the name goes behind the
+        // Version 1 has no room for more, and drops a HELLO that is not
+        // exactly its own layout without a word: what is new goes behind the
         // last string, after a zero byte, so a host of version 1 can still
-        // read which version this is and say so.
-        o.str(m.identity.must_match + std::string(1, '\0') + m.name);
-        put_team(o, m.team);
-        put_stage(o, m.stage);
-        if (m.type == VsMsg::Welcome) put_rules(o, m.rules);
+        // read which version this is and say so. (2 reads no further than the
+        // version.) The team and stage are there for version 1 only.
+        o.str(m.identity.must_match + std::string(1, '\0') + char(m.count));
+        put_team(o, VsTeam{});
+        put_stage(o, stage_select::Request{});
         break;
     case VsMsg::Lobby:
+        o.u16(m.race);
+        o.u16(m.offer);
+        o.u8(m.you);
+        o.u8(m.max_players);
+        o.u8(m.race_on ? 1 : 0);
+        put_stage(o, m.stage);
+        put_rules(o, m.rules);
+        o.u8(uint8_t(m.devices.size()));
+        for (const VsDevice& d : m.devices) {
+            o.u8(d.id);
+            o.u8(uint8_t((d.ready ? 1 : 0) | (d.racing ? 2 : 0)));
+            o.u8(uint8_t(d.players.size()));
+            for (const VsEntry& e : d.players) put_entry(o, e);
+        }
+        o.u32(m.send_ms);
+        o.u32(m.echo_ms);
+        break;
     case VsMsg::Start:
         o.u16(m.race);
         o.u16(m.offer);
-        o.u8(m.ready ? 1 : 0);
-        put_team(o, m.team);
+        o.u8(m.you);
         put_stage(o, m.stage);
         put_rules(o, m.rules);
-        o.str(m.name);
+        o.u8(uint8_t(m.racers.size()));
+        for (const VsRacer& r : m.racers) {
+            o.u8(r.device);
+            put_entry(o, r.entry);
+        }
         o.u32(m.send_ms);
         o.u32(m.echo_ms);
         break;
@@ -208,46 +284,68 @@ std::vector<uint8_t> encode(const VsMessage& m) {
     case VsMsg::Bye:
         o.str(m.reason);
         break;
-    case VsMsg::Run: {
-        const VsProgress& p = m.progress;
+    case VsMsg::Run:
         o.u16(m.race);
-        o.u32(p.frames);
-        o.u8(uint8_t((p.started ? 1 : 0) | (p.goal ? 2 : 0) | (p.timed ? 4 : 0) | (p.out ? 8 : 0) |
-                     (p.pausing ? 16 : 0)));
-        o.u8(uint8_t(p.loss));
-        o.u32(p.loss_frame);
-        o.u32(p.out_frame);
-        o.u32(p.goal_frame);
-        o.u32(uint32_t(p.time));
-        o.u32(m.state_size);
-        o.u32(m.state_crc);
-        o.u32(m.ack);
-        o.u32(m.first);
-        const size_t np = std::min(m.pads.size(), kVsMaxPads);
-        o.u16(uint16_t(np));
-        for (size_t i = 0; i < np; ++i) o.u16(m.pads[i]);
-        const size_t nc = std::min(m.changes.size(), kVsMaxChanges);
-        o.u8(uint8_t(nc));
-        for (size_t i = 0; i < nc; ++i) put_settings(o, m.changes[i]);
         o.u32(m.send_ms);
         o.u32(m.echo_ms);
+        o.u8(uint8_t(m.acks.size()));
+        for (const VsAck& a : m.acks) {
+            o.u8(a.player);
+            o.u32(a.pads);
+        }
+        o.u8(uint8_t(m.sections.size()));
+        for (const VsSection& s : m.sections) {
+            o.u8(s.player);
+            put_progress(o, s.progress);
+            o.u32(s.state_size);
+            o.u32(s.state_crc);
+            o.u32(s.first);
+            const size_t np = std::min(s.pads.size(), kVsMaxPads);
+            o.u16(uint16_t(np));
+            for (size_t i = 0; i < np; ++i) o.u16(s.pads[i]);
+            const size_t nc = std::min(s.changes.size(), kVsMaxChanges);
+            o.u8(uint8_t(nc));
+            for (size_t i = 0; i < nc; ++i) put_settings(o, s.changes[i]);
+        }
         break;
-    }
     case VsMsg::StateRequest: {
         const size_t n = std::min(m.wanted.size(), kVsMaxWanted);
         o.u16(m.race);
+        o.u8(m.player);
         o.u16(uint16_t(n));
         for (size_t i = 0; i < n; ++i) o.u32(m.wanted[i]);
         break;
     }
     case VsMsg::StateChunk: {
         o.u16(m.race);
+        o.u8(m.player);
         o.u32(m.index);
         const size_t n = std::min(m.data.size(), kVsChunkSize);
         o.u16(uint16_t(n));
         o.b.insert(o.b.end(), m.data.begin(), m.data.begin() + long(n));
         break;
     }
+    case VsMsg::Result:
+        o.u16(m.race);
+        o.u8(uint8_t(m.end));
+        o.u8(uint8_t(m.winner));
+        o.u8(uint8_t(m.result.size()));
+        for (const vs_race::Race::Player& r : m.result) {
+            VsProgress p;
+            p.frames = r.frames;
+            p.goal = r.goal;
+            p.goal_frame = r.goal_frame;
+            p.timed = r.timed;
+            p.time = r.time;
+            p.out = r.out;
+            p.out_frame = r.out_frame;
+            p.loss = r.loss;
+            p.loss_frame = r.loss_frame;
+            p.left = r.left;
+            put_progress(o, p);
+            o.u32(r.left_frame);
+        }
+        break;
     }
     return std::move(o.b);
 }
@@ -257,35 +355,62 @@ bool decode(const uint8_t* data, size_t n, VsMessage& out) {
     for (uint8_t c : kMagic)
         if (in.u8() != c) return false;
     const uint8_t type = in.u8();
-    if (type < uint8_t(VsMsg::Hello) || type > uint8_t(VsMsg::Start)) return false;
+    if (type < uint8_t(VsMsg::Hello) || type > uint8_t(VsMsg::Result)) return false;
     out = VsMessage{};
     out.type = VsMsg(type);
     out.session = in.u32();
     switch (out.type) {
     case VsMsg::Hello:
-    case VsMsg::Welcome:
+    case VsMsg::Welcome: {
         get_identity(in, out.identity);
         // Another version: what follows may be laid out otherwise, and only
         // which version it is matters.
         if (in.ok && out.identity.protocol != kVsProtocolVersion) return true;
         out.identity.must_match = in.str();
-        if (const size_t z = out.identity.must_match.find('\0'); z != std::string::npos) {
-            out.name = vs_race::clean_name(out.identity.must_match.substr(z + 1));
-            out.identity.must_match.resize(z);
-        }
-        get_team(in, out.team);
+        const size_t z = out.identity.must_match.find('\0');
+        if (z == std::string::npos || out.identity.must_match.size() != z + 2) return false;
+        out.count = uint8_t(out.identity.must_match[z + 1]);
+        out.identity.must_match.resize(z);
+        VsTeam unused;
+        get_team(in, unused);
         get_stage(in, out.stage);
-        if (out.type == VsMsg::Welcome) get_rules(in, out.rules);
         break;
-    case VsMsg::Lobby:
+    }
+    case VsMsg::Lobby: {
+        out.race = in.u16();
+        out.offer = in.u16();
+        out.you = in.u8();
+        out.max_players = in.u8();
+        out.race_on = in.u8() & 1;
+        get_stage(in, out.stage);
+        get_rules(in, out.rules);
+        size_t players = 0;
+        out.devices.resize(get_count(in, 1));
+        for (VsDevice& d : out.devices) {
+            d.id = in.u8();
+            const uint8_t f = in.u8();
+            d.ready = f & 1;
+            d.racing = f & 2;
+            d.players.resize(get_count(in, 1));
+            for (VsEntry& e : d.players) get_entry(in, e);
+            players += d.players.size();
+        }
+        if (players > size_t(kVsMaxPlayers)) return false;
+        out.send_ms = in.u32();
+        out.echo_ms = in.u32();
+        break;
+    }
     case VsMsg::Start:
         out.race = in.u16();
         out.offer = in.u16();
-        out.ready = in.u8() & 1;
-        get_team(in, out.team);
+        out.you = in.u8();
         get_stage(in, out.stage);
         get_rules(in, out.rules);
-        out.name = vs_race::clean_name(in.str());
+        out.racers.resize(get_count(in, 2));
+        for (VsRacer& r : out.racers) {
+            r.device = in.u8();
+            get_entry(in, r.entry);
+        }
         out.send_ms = in.u32();
         out.echo_ms = in.u32();
         break;
@@ -293,58 +418,75 @@ bool decode(const uint8_t* data, size_t n, VsMessage& out) {
     case VsMsg::Bye:
         out.reason = clean_words(in.str());
         break;
-    case VsMsg::Run: {
-        VsProgress& p = out.progress;
+    case VsMsg::Run:
         out.race = in.u16();
-        p.frames = in.u32();
-        const uint8_t f = in.u8();
-        p.started = f & 1;
-        p.goal = f & 2;
-        p.timed = f & 4;
-        p.out = f & 8;
-        p.pausing = f & 16;
-        const uint8_t loss = in.u8();
-        if (loss > uint8_t(vs_race::Race::Loss::NoRings)) return false;
-        p.loss = vs_race::Race::Loss(loss);
-        p.loss_frame = in.u32();
-        p.out_frame = in.u32();
-        p.goal_frame = in.u32();
-        p.time = int32_t(in.u32());
-        if (p.frames > kVsMaxFrames || p.goal_frame > p.frames || p.loss_frame > p.frames || p.out_frame > p.frames ||
-            (p.timed && (p.time < 0 || p.time > int32_t(kVsMaxFrames))))
-            return false;
-        out.state_size = in.u32();
-        out.state_crc = in.u32();
-        out.ack = in.u32();
-        out.first = in.u32();
-        const size_t np = in.u16();
-        if (np > kVsMaxPads || !in.need(np * 2)) return false;
-        out.pads.resize(np);
-        for (size_t i = 0; i < np; ++i) out.pads[i] = in.u16();
-        const size_t nc = in.u8();
-        if (nc > kVsMaxChanges) return false;
-        out.changes.resize(nc);
-        for (size_t i = 0; i < nc; ++i) get_settings(in, out.changes[i]);
         out.send_ms = in.u32();
         out.echo_ms = in.u32();
+        out.acks.resize(get_count(in, 0));
+        for (VsAck& a : out.acks) {
+            a.player = in.u8();
+            a.pads = in.u32();
+        }
+        out.sections.resize(get_count(in, 0));
+        for (VsSection& s : out.sections) {
+            s.player = in.u8();
+            get_progress(in, s.progress);
+            s.state_size = in.u32();
+            s.state_crc = in.u32();
+            s.first = in.u32();
+            const size_t np = in.u16();
+            if (np > kVsMaxPads || !in.need(np * 2)) return false;
+            s.pads.resize(np);
+            for (size_t i = 0; i < np; ++i) s.pads[i] = in.u16();
+            const size_t nc = in.u8();
+            if (nc > kVsMaxChanges || !in.need(nc * kSettingsBytes)) return false;
+            s.changes.resize(nc);
+            for (size_t i = 0; i < nc; ++i) get_settings(in, s.changes[i]);
+        }
         break;
-    }
     case VsMsg::StateRequest: {
         out.race = in.u16();
+        out.player = in.u8();
         const size_t k = in.u16();
-        if (k > kVsMaxWanted) return false;
+        if (k > kVsMaxWanted || !in.need(k * 4)) return false;
         out.wanted.resize(k);
         for (size_t i = 0; i < k; ++i) out.wanted[i] = in.u32();
         break;
     }
     case VsMsg::StateChunk: {
         out.race = in.u16();
+        out.player = in.u8();
         out.index = in.u32();
         const size_t k = in.u16();
         if (k > kVsChunkSize || !in.need(k)) return false;
         out.data.assign(in.p, in.p + k);
         in.p += k;
         in.n -= k;
+        break;
+    }
+    case VsMsg::Result: {
+        out.race = in.u16();
+        const uint8_t end = in.u8();
+        out.winner = int8_t(in.u8());
+        out.result.resize(get_count(in, 2));
+        if (!in.ok || end >= vs_race::Race::kEnds || out.winner < -1 || out.winner >= int(out.result.size())) return false;
+        out.end = vs_race::Race::End(end);
+        for (vs_race::Race::Player& r : out.result) {
+            VsProgress p;
+            get_progress(in, p);
+            r.frames = p.frames;
+            r.goal = p.goal;
+            r.goal_frame = p.goal_frame;
+            r.timed = p.timed;
+            r.time = p.time;
+            r.out = p.out;
+            r.out_frame = p.out_frame;
+            r.loss = p.loss;
+            r.loss_frame = p.loss_frame;
+            r.left = p.left;
+            r.left_frame = in.u32();
+            if (r.left_frame > kVsMaxFrames) return false;
+        }
         break;
     }
     }
@@ -363,18 +505,37 @@ std::string vs_mismatch(const Identity& host, const Identity& client) {
 const char* vs_phase_name(VsLink::Phase p) {
     switch (p) {
     case VsLink::Phase::Idle: return "idle";
-    case VsLink::Phase::Waiting: return "waiting";
     case VsLink::Phase::Connecting: return "connecting";
+    case VsLink::Phase::Lobby: return "in the lobby";
     case VsLink::Phase::Racing: return "racing";
-    case VsLink::Phase::Between: return "between races";
     case VsLink::Phase::Ended: return "ended";
     }
     return "";
 }
 
+// ---- the connections ---------------------------------------------------------
+
+namespace {
+std::vector<VsEntry> entries_of(const std::vector<VsEntry>& players) {
+    std::vector<VsEntry> e = players;
+    if (e.empty()) e.push_back({});
+    if (e.size() > size_t(kVsMaxPlayers)) e.resize(size_t(kVsMaxPlayers));
+    for (VsEntry& x : e) x.name = vs_race::clean_name(x.name);
+    return e;
+}
+
+std::string called(const std::vector<VsEntry>& players) {
+    std::string s;
+    for (const VsEntry& e : players) s += (s.empty() ? "" : " and ") + (e.name.empty() ? std::string("a player") : e.name);
+    return s;
+}
+
+std::string players_text(size_t n) { return std::to_string(n) + (n == 1 ? " player" : " players"); }
+} // namespace
+
 void VsLink::host(std::unique_ptr<Transport> transport, const Identity& mine, const stage_select::Request& stage,
-                  const VsTeam& team, const Options& o, uint32_t now_ms, const vs_race::Rules& rules,
-                  const std::string& name) {
+                  const std::vector<VsEntry>& players, int max_players, const Options& o, uint32_t now_ms,
+                  const vs_race::Rules& rules) {
     *this = VsLink{};
     transport_ = std::move(transport);
     opts_ = o;
@@ -383,36 +544,112 @@ void VsLink::host(std::unique_ptr<Transport> transport, const Identity& mine, co
     host_ = true;
     stage_ = stage;
     rules_ = rules;
-    name_ = vs_race::clean_name(name);
-    team_ = team;
+    mine_ = entries_of(players);
+    max_players_ = std::clamp(max_players, std::max(2, int(mine_.size())), kVsMaxPlayers);
     std::random_device rd;
-    session_ = (uint32_t(rd()) ^ now_ms) | 1u;
-    phase_ = Phase::Waiting;
-    phase_since_ = now_ms;
+    for (uint64_t& k : secret_) k = (uint64_t(rd()) << 32) ^ rd();
+    phase_ = Phase::Lobby;
+    told_ = true;
+    phase_since_ = last_update_ = now_ms;
+    list_devices();
 }
 
 void VsLink::join(std::unique_ptr<Transport> transport, const Endpoint& host_at, const Identity& mine,
-                  const VsTeam& team, const Options& o, uint32_t now_ms, const std::string& name) {
+                  const std::vector<VsEntry>& players, const Options& o, uint32_t now_ms) {
     *this = VsLink{};
-    name_ = vs_race::clean_name(name);
     transport_ = std::move(transport);
     opts_ = o;
     identity_ = mine;
     identity_.protocol = kVsProtocolVersion;
-    host_ = false;
-    peer_ = host_at;
-    team_ = team;
+    mine_ = entries_of(players);
+    Peer p;
+    p.at = host_at;
+    p.last_recv = now_ms;
+    peers_.push_back(p);
     phase_ = Phase::Connecting;
-    phase_since_ = now_ms;
+    phase_since_ = last_update_ = now_ms;
     last_hello_ = now_ms - 1000;
 }
 
-std::string VsLink::peer() const { return transport_ && peer_.valid() ? transport_->describe(peer_) : std::string(); }
+std::string VsLink::peer() const {
+    return transport_ && !host_ && !peers_.empty() ? transport_->describe(peers_[0].at) : std::string();
+}
 
-void VsLink::send(const VsMessage& m) {
-    if (!transport_ || !peer_.valid()) return;
+int VsLink::ping_ms() const {
+    double most = 0;
+    for (const Peer& p : peers_) most = std::max(most, p.rtt_ms);
+    return int(most + 0.5);
+}
+
+VsLink::Peer* VsLink::find(const Endpoint& at) {
+    for (Peer& p : peers_)
+        if (p.at == at) return &p;
+    return nullptr;
+}
+
+// The session number of the device at an address: SipHash-2-4 of the address
+// with this link's secret, so only who receives there can know it and nothing
+// has to be kept for a HELLO.
+uint32_t VsLink::session_for(const Endpoint& at) const {
+    uint64_t v0 = secret_[0] ^ 0x736f6d6570736575ull, v1 = secret_[1] ^ 0x646f72616e646f6dull;
+    uint64_t v2 = secret_[0] ^ 0x6c7967656e657261ull, v3 = secret_[1] ^ 0x7465646279746573ull;
+    auto rotl = [](uint64_t x, int b) { return x << b | x >> (64 - b); };
+    auto mix = [&] {
+        v0 += v1; v1 = rotl(v1, 13); v1 ^= v0; v0 = rotl(v0, 32);
+        v2 += v3; v3 = rotl(v3, 16); v3 ^= v2;
+        v0 += v3; v3 = rotl(v3, 21); v3 ^= v0;
+        v2 += v1; v1 = rotl(v1, 17); v1 ^= v2; v2 = rotl(v2, 32);
+    };
+    uint8_t in[32] = {};
+    std::copy(at.bytes.begin(), at.bytes.end(), in);
+    in[31] = at.size;
+    for (int w = 0; w < 4; ++w) {
+        uint64_t k = 0;
+        for (int b = 0; b < 8; ++b) k |= uint64_t(in[w * 8 + b]) << (8 * b);
+        v3 ^= k;
+        mix();
+        mix();
+        v0 ^= k;
+    }
+    v2 ^= 0xFF;
+    for (int i = 0; i < 4; ++i) mix();
+    const uint64_t h = v0 ^ v1 ^ v2 ^ v3;
+    return uint32_t(h ^ h >> 32) | 1u;
+}
+
+void VsLink::transmit(const Endpoint& to, const VsMessage& m) {
+    if (!transport_ || !to.valid()) return;
     const std::vector<uint8_t> b = encode(m);
-    transport_->send(peer_, b.data(), b.size());
+    transport_->send(to, b.data(), b.size());
+}
+
+void VsLink::reject(const Endpoint& to, const std::string& why) {
+    VsMessage r;
+    r.type = VsMsg::Reject;
+    r.reason = why;
+    transmit(to, r);
+}
+
+void VsLink::bye(const Endpoint& to, uint32_t session, const std::string& why) {
+    VsMessage m;
+    m.type = VsMsg::Bye;
+    m.session = session;
+    m.reason = why;
+    // Twice: a lost goodbye only costs the other a timeout, but why wait.
+    transmit(to, m);
+    transmit(to, m);
+}
+
+void VsLink::news(const std::string& what) {
+    if (!news_.empty() && news_.back() == what) return;
+    if (news_.size() >= 16) news_.erase(news_.begin());
+    news_.push_back(what);
+}
+
+std::vector<std::string> VsLink::take_news() {
+    std::vector<std::string> n;
+    n.swap(news_);
+    return n;
 }
 
 void VsLink::finish(End kind, const std::string& reason) {
@@ -422,407 +659,738 @@ void VsLink::finish(End kind, const std::string& reason) {
     end_reason_ = reason;
 }
 
-void VsLink::leave(uint32_t now_ms, const std::string& why) {
+void VsLink::leave(uint32_t now_ms) {
     (void)now_ms;
-    if (phase_ == Phase::Racing || phase_ == Phase::Between || phase_ == Phase::Connecting) {
-        VsMessage m;
-        m.type = VsMsg::Bye;
-        m.session = session_;
-        m.reason = why;
-        // Twice: a lost goodbye only costs the other a timeout, but why wait.
-        send(m);
-        send(m);
-    }
+    if (phase_ == Phase::Idle || phase_ == Phase::Ended) return;
+    for (const Peer& p : peers_) bye(p.at, p.session, host_ ? "the host left" : "left the race");
+    over_ = true;
     finish(End::Left, "you left the race");
 }
 
-void VsLink::reject(const Endpoint& to, const std::string& why) {
-    VsMessage r;
-    r.type = VsMsg::Reject;
-    r.reason = why;
-    const std::vector<uint8_t> b = encode(r);
-    transport_->send(to, b.data(), b.size());
+int VsLink::players_here() const {
+    size_t n = 0;
+    for (const VsDevice& d : devices_) n += d.players.size();
+    return int(n);
 }
 
-void VsLink::reset_race() {
-    start_.clear();
-    start_crc_ = 0;
-    pads_.clear();
-    changes_.clear();
-    mine_ = VsProgress{};
-    their_ack_ = 0;
-    their_start_.clear();
-    got_.clear();
-    their_size_ = their_crc_ = got_count_ = 0;
-    their_ready_ = false;
-    their_pads_.clear();
-    their_changes_.clear();
-    taken_pads_ = taken_changes_ = 0;
-    theirs_ = VsProgress{};
-    ready_ = they_ready_ = their_between_ = false;
+// Why this many more do not fit; empty if they do.
+std::string VsLink::no_room(size_t players) const {
+    size_t here = mine_.size();
+    for (const Peer& p : peers_) here += p.players.size();
+    const size_t most = size_t(max_players_);
+    if (here + players <= most) return {};
+    if (here >= most) return "the race is full (" + players_text(most) + ")";
+    return "the race has room for " + std::to_string(most - here) + " more, and you bring " + players_text(players);
 }
 
-void VsLink::race_over() {
-    if (phase_ != Phase::Racing) return;
-    phase_ = Phase::Between;
-    mine_.pausing = false;
-    ready_ = false;
-    last_lobby_ = last_send_ - 1000;
+void VsLink::list_devices() {
+    devices_.clear();
+    devices_.push_back({0, is_ready(), phase_ == Phase::Racing, mine_});
+    for (const Peer& p : peers_) devices_.push_back({p.id, p.ready && p.offer == offer_, p.racing, p.players});
 }
+
+void VsLink::admit(const Endpoint& from, const VsMessage& m, uint32_t now) {
+    if (m.devices.size() != 1) return;
+    const std::vector<VsEntry>& players = m.devices[0].players;
+    if (const std::string why = no_room(players.size()); !why.empty()) {
+        reject(from, why);
+        news("refused " + called(players) + ": " + why);
+        return;
+    }
+    Peer p;
+    p.at = from;
+    p.session = m.session;
+    for (bool taken = true; taken;) {
+        p.id = next_id_++;
+        taken = p.id == 0;
+        for (const Peer& o : peers_) taken |= o.id == p.id;
+        for (const VsRacer& r : racers_) taken |= phase_ == Phase::Racing && r.device == p.id;
+    }
+    p.players = players;
+    p.last_recv = now;
+    p.last_lobby = now - 1000;
+    news(called(players) + " joined" + (phase_ == Phase::Racing ? ", for the next race" : ""));
+    peers_.push_back(std::move(p));
+}
+
+// A device is out: its players with it, and nobody else.
+void VsLink::drop(size_t i, const std::string& what, const std::string& tell) {
+    const Peer p = peers_[i];
+    if (!tell.empty()) bye(p.at, p.session, tell);
+    if (gone_.size() >= 16) gone_.erase(gone_.begin());
+    gone_.push_back(p.at);
+    peers_.erase(peers_.begin() + long(i));
+    if (phase_ == Phase::Racing && p.racing)
+        for (size_t q = 0; q < racers_.size(); ++q)
+            if (racers_[q].device == p.id) {
+                streams_[q].progress.left = true;
+                streams_[q].progress.pausing = false;
+            }
+    news(called(p.players) + " " + what);
+}
+
+void VsLink::remove(uint8_t device) {
+    if (!host_) return;
+    for (size_t i = 0; i < peers_.size(); ++i)
+        if (peers_[i].id == device) {
+            drop(i, "was taken out", "the host took you out of the race");
+            break;
+        }
+    list_devices();
+}
+
+// The host is gone, and the race with it. With two players that is the other
+// player leaving: the one here has won and may go on to the goal.
+void VsLink::host_gone(End kind, const std::string& reason) {
+    const bool racing = phase_ == Phase::Racing;
+    finish(kind, reason);
+    if (!racing || over_) return;
+    for (size_t p = 0; p < streams_.size(); ++p)
+        if (!local(int(p))) {
+            streams_[p].progress.pausing = false;
+            if (racers_[p].device == 0) streams_[p].progress.left = true;
+        }
+    if (racers_.size() > 2) {
+        judge(0);
+        pause_.begin();
+        called_off_ = over_ = true;
+    }
+}
+
+// ---- the lobby ---------------------------------------------------------------
 
 void VsLink::offer(const stage_select::Request& stage, const vs_race::Rules& rules) {
-    if (!host_ || phase_ != Phase::Between || !valid_stage(stage)) return;
+    if (!host_ || phase_ != Phase::Lobby || !valid_stage(stage)) return;
     if (stage.place == stage_.place && stage.level == stage_.level && stage.attime == stage_.attime && rules == rules_)
         return;
     take_stage(stage_, stage);
     rules_ = rules;
     ++offer_;
     ready_ = false;  // for what was offered before
+    list_devices();
 }
 
-void VsLink::ready(bool on, const VsTeam& team) {
-    if (phase_ != Phase::Between || !valid_team(team)) return;
+void VsLink::ready(bool on, const std::vector<VsEntry>& players) {
+    if (phase_ != Phase::Lobby || players.size() != mine_.size()) return;
+    for (const VsEntry& e : players)
+        if (!valid_team(e.team)) return;
     ready_ = on;
     ready_offer_ = offer_;
-    if (on) team_ = team;
-    last_lobby_ -= 1000;   // said at once
+    mine_ = entries_of(players);
+    for (Peer& p : peers_) p.last_lobby -= 1000;   // said at once
+    if (host_) list_devices();
 }
 
 bool VsLink::is_ready() const { return ready_ && (host_ || ready_offer_ == offer_); }
 
-bool VsLink::they_are_ready() const { return their_between_ && they_ready_ && (!host_ || their_offer_ == offer_); }
-
-void VsLink::send_lobby(uint32_t now, VsMsg type) {
-    VsMessage m;
-    m.type = type;
-    m.session = session_;
-    m.race = race_;
-    m.offer = offer_;
-    m.ready = is_ready();
-    m.team = team_;
-    m.name = name_;
-    m.stage = stage_;
-    m.rules = rules_;
-    m.send_ms = now;
-    m.echo_ms = peer_send_ms_ ? peer_send_ms_ + (now - peer_send_at_) : 0;
-    send(m);
-    last_lobby_ = now;
-}
-
-void VsLink::heard(uint32_t send_ms, uint32_t echo_ms, uint32_t now) {
-    if (echo_ms && now >= echo_ms) {
-        const double rtt = double(now - echo_ms);
-        rtt_ms_ = rtt_ms_ == 0 ? rtt : rtt_ms_ * 0.9 + rtt * 0.1;
+void VsLink::begin_race(uint32_t now) {
+    std::vector<VsRacer> racers;
+    for (const VsEntry& e : mine_) racers.push_back({e, 0});
+    for (Peer& p : peers_)
+        for (const VsEntry& e : p.players) racers.push_back({e, p.id});
+    ++race_no_;
+    set_race(racers, now);
+    for (Peer& p : peers_) {
+        p.racing = true;
+        p.ready = false;
+        p.owed = Peer::Owed::Start;
+        p.last_lobby = now - 1000;
     }
-    peer_send_ms_ = send_ms;
-    peer_send_at_ = now;
+    list_devices();
 }
 
-void VsLink::start_racing(uint32_t now) {
+void VsLink::set_race(const std::vector<VsRacer>& racers, uint32_t now) {
+    racers_ = racers;
+    streams_.assign(racers.size(), Stream{});
+    race_.begin(int(racers.size()));
+    pause_.begin();
+    over_ = called_off_ = false;
+    decided_ms_ = 0;
+    ready_ = false;
+    race_elsewhere_ = false;
     phase_ = Phase::Racing;
     phase_since_ = now;
-    last_recv_ = now;
-    last_send_ = now - opts_.send_every_ms;
+    for (Peer& p : peers_) {
+        p.acks.assign(racers.size(), 0);
+        p.last_recv = now;
+        p.last_run = now - opts_.send_every_ms;
+        p.last_request = now - 1000;
+        p.next_wanted = 0;
+    }
 }
 
-void VsLink::set_start(const std::vector<uint8_t>& state) {
-    if (!start_.empty()) return;
-    start_ = state;
-    start_crc_ = crc32(start_);
+void VsLink::end_race() {
+    over_ = true;
+    pause_.begin();
+    if (phase_ != Phase::Racing) return;   // (the host went: nobody to tell)
+    phase_ = Phase::Lobby;
+    ready_ = false;
+    for (Peer& p : peers_) {
+        if (p.racing) p.owed = Peer::Owed::Result;
+        p.racing = p.ready = false;
+        p.last_lobby -= 1000;
+    }
+    list_devices();
 }
 
-void VsLink::push(uint16_t pad, const ghost::Settings& settings) {
-    const uint32_t frame = uint32_t(pads_.size());
-    pads_.push_back(pad);
-    if (changes_.empty() || changes_.back().settings != settings) changes_.push_back({frame, settings});
+// ---- the race ----------------------------------------------------------------
+
+void VsLink::set_start(int p, const std::vector<uint8_t>& state) {
+    if (!local(p) || state.empty()) return;
+    Stream& s = streams_[size_t(p)];
+    if (s.whole) return;
+    s.start = state;
+    s.size = uint32_t(state.size());
+    s.crc = crc32(state);
+    s.got.assign(chunks_of(s.size), 1);
+    s.got_count = uint32_t(s.got.size());
+    s.whole = true;
 }
 
-float VsLink::their_start_progress() const {
-    if (their_ready_) return 1.0f;
-    const uint32_t n = chunks_of(their_size_);
-    return n ? float(got_count_) / float(n) : 0.0f;
+void VsLink::push(int p, uint16_t pad, const ghost::Settings& settings) {
+    if (!local(p)) return;
+    Stream& s = streams_[size_t(p)];
+    const uint32_t frame = uint32_t(s.pads.size());
+    s.pads.push_back(pad);
+    if (s.changes.empty() || s.changes.back().settings != settings) s.changes.push_back({frame, settings});
 }
 
-void VsLink::take(std::vector<uint32_t>& pads, std::vector<ghost::SettingsChange>& changes) {
+void VsLink::set_progress(int p, const VsProgress& g) {
+    if (local(p)) streams_[size_t(p)].progress = g;
+}
+
+float VsLink::start_progress(int p) const {
+    if (!valid(p)) return 0;
+    const Stream& s = streams_[size_t(p)];
+    if (s.whole) return 1.0f;
+    return s.got.empty() ? 0.0f : float(s.got_count) / float(s.got.size());
+}
+
+void VsLink::take(int p, std::vector<uint32_t>& pads, std::vector<ghost::SettingsChange>& changes) {
     pads.clear();
     changes.clear();
-    for (size_t i = taken_pads_; i < their_pads_.size(); ++i) pads.push_back(their_pads_[i]);
-    taken_pads_ = their_pads_.size();
-    for (size_t i = taken_changes_; i < their_changes_.size(); ++i) changes.push_back(their_changes_[i]);
-    taken_changes_ = their_changes_.size();
+    if (!valid(p)) return;
+    Stream& s = streams_[size_t(p)];
+    pads.assign(s.pads.begin() + long(s.taken_pads), s.pads.end());
+    s.taken_pads = s.pads.size();
+    changes.assign(s.changes.begin() + long(s.taken_changes), s.changes.end());
+    s.taken_changes = s.changes.size();
 }
 
-bool VsLink::their_first_settings(ghost::Settings& out) const {
-    if (their_changes_.empty() || their_changes_.front().frame != 0) return false;
-    out = their_changes_.front().settings;
+bool VsLink::first_settings(int p, ghost::Settings& out) const {
+    if (!valid(p)) return false;
+    const Stream& s = streams_[size_t(p)];
+    if (s.changes.empty() || s.changes.front().frame != 0) return false;
+    out = s.changes.front().settings;
     return true;
 }
 
-void VsLink::send_run(uint32_t now) {
+// What is known of every player put before the referee.
+void VsLink::judge(uint32_t elapsed) {
+    for (size_t i = 0; i < streams_.size(); ++i) {
+        const VsProgress& g = streams_[i].progress;
+        const int p = int(i);
+        if (g.started) {
+            if (g.goal) race_.goal(p, g.goal_frame);
+            if (g.timed) race_.time(p, g.time);
+            if (g.out) race_.out(p, g.out_frame);
+            if (g.loss != vs_race::Race::Loss::NoRings || rules_.ringless_loses) race_.lost(p, g.loss, g.loss_frame);
+            race_.ran(p, g.frames);
+        }
+        if (g.left) race_.left(p);
+        pause_.hold(p, g.pausing && !g.left, rules_);
+    }
+    if (!race_.decided()) decided_ms_ = 0;
+    else if (!pause_.frozen()) decided_ms_ += elapsed;
+    // The others wait for the host's word (RESULT), unless there is no host.
+    if ((host_ || phase_ == Phase::Ended) && race_.finished(rules_, opts_.hurry && decided_ms_ > 1000 ? decided_ms_ + 10000 : decided_ms_))
+        end_race();
+}
+
+// The host: nobody may keep the others waiting for ever.
+void VsLink::watch(uint32_t elapsed) {
+    if (pause_.frozen()) return;
+    uint32_t first = UINT32_MAX;
+    for (int p = 0; p < race_.players(); ++p)
+        if (race_.player(p).goal) first = std::min(first, race_.player(p).goal_frame);
+    for (size_t i = 0; i < streams_.size(); ++i) {
+        Stream& s = streams_[i];
+        if (racers_[i].device == 0 || s.progress.left) continue;
+        if (race_.done(int(i))) {
+            s.still_ms = s.behind_ms = 0;
+            continue;
+        }
+        s.still_ms += elapsed;
+        if (first != UINT32_MAX && race_.in_it(int(i)) && race_.player(int(i)).frames < first) s.behind_ms += elapsed;
+        const bool still = s.still_ms > opts_.stall_ms, behind = s.behind_ms > opts_.behind_ms;
+        if (!still && !behind) continue;
+        for (size_t k = 0; k < peers_.size(); ++k)
+            if (peers_[k].id == racers_[i].device) {
+                drop(k, still ? "stood still for too long" : "was too far behind",
+                     still ? "your game stood still for too long" : "your game was too far behind");
+                list_devices();
+                return;   // (another one in the next round)
+            }
+    }
+}
+
+// ---- sending -----------------------------------------------------------------
+
+void VsLink::stamp(const Peer& peer, VsMessage& m, uint32_t now) const {
+    m.session = peer.session;
+    m.send_ms = now;
+    m.echo_ms = peer.send_ms ? peer.send_ms + (now - peer.send_at) : 0;
+}
+
+// Notes when the message was sent; false if one sent later is here already.
+bool VsLink::heard(Peer& peer, const VsMessage& m, uint32_t now) {
+    if (peer.send_ms && int32_t(m.send_ms - peer.send_ms) < 0) return false;
+    if (m.echo_ms && now >= m.echo_ms) {
+        const double rtt = std::min(double(now - m.echo_ms), 10000.0);
+        peer.rtt_ms = peer.rtt_ms == 0 ? rtt : peer.rtt_ms * 0.9 + rtt * 0.1;
+    }
+    peer.send_ms = m.send_ms;
+    peer.send_at = now;
+    return true;
+}
+
+void VsLink::send_lobby(Peer& peer, uint32_t now) {
+    VsMessage m;
+    m.type = VsMsg::Lobby;
+    m.race = race_no_;
+    m.offer = offer_;
+    m.you = peer.id;
+    m.max_players = uint8_t(max_players_);
+    m.race_on = phase_ == Phase::Racing;
+    m.stage = stage_;
+    m.rules = rules_;
+    if (host_) m.devices = devices_;
+    else m.devices.push_back({me_, is_ready(), false, mine_});
+    stamp(peer, m, now);
+    transmit(peer.at, m);
+    peer.last_lobby = now;
+}
+
+void VsLink::send_start(Peer& peer, uint32_t now) {
+    VsMessage m;
+    m.type = VsMsg::Start;
+    m.race = race_no_;
+    m.offer = offer_;
+    m.you = peer.id;
+    m.stage = stage_;
+    m.rules = rules_;
+    m.racers = racers_;
+    stamp(peer, m, now);
+    transmit(peer.at, m);
+    peer.last_lobby = now;
+}
+
+void VsLink::send_result(Peer& peer, uint32_t now) {
+    VsMessage m;
+    m.type = VsMsg::Result;
+    m.session = peer.session;
+    m.race = race_no_;
+    m.end = race_.end();
+    m.winner = int8_t(race_.winner());
+    for (int p = 0; p < race_.players(); ++p) m.result.push_back(race_.player(p));
+    transmit(peer.at, m);
+    peer.last_lobby = now;
+}
+
+bool VsLink::speaks_for(const Peer& peer, int p) const {
+    return valid(p) && (host_ ? racers_[size_t(p)].device == peer.id : !local(p));
+}
+
+void VsLink::send_run(Peer& peer, uint32_t now) {
     VsMessage m;
     m.type = VsMsg::Run;
-    m.session = session_;
-    m.race = race_;
-    m.progress = mine_;
-    if (!start_.empty()) {
-        m.state_size = uint32_t(start_.size());
-        m.state_crc = start_crc_;
+    m.race = race_no_;
+    std::vector<size_t> about;
+    for (size_t p = 0; p < streams_.size(); ++p) {
+        if (speaks_for(peer, int(p))) m.acks.push_back({uint8_t(p), uint32_t(streams_[p].pads.size())});
+        else about.push_back(p);
     }
-    m.ack = uint32_t(their_pads_.size());
-    m.first = std::min<uint32_t>(their_ack_, uint32_t(pads_.size()));
-    const size_t end = std::min(pads_.size(), size_t(m.first) + kVsMaxPads);
-    m.pads.assign(pads_.begin() + long(m.first), pads_.begin() + long(end));
-    // The change in force for the first pad, then every later one among
-    // them: whatever the receiver missed before, it knows the settings for
-    // each pad it takes.
-    for (size_t i = 0; i < changes_.size() && m.changes.size() < kVsMaxChanges; ++i) {
-        const bool in_force = changes_[i].frame <= m.first &&
-                              (i + 1 == changes_.size() || changes_[i + 1].frame > m.first);
-        const bool among = changes_[i].frame > m.first && changes_[i].frame < end;
-        if (in_force || among) m.changes.push_back(changes_[i]);
-        // More changes than fit: send the pads only that far.
-        if (m.changes.size() == kVsMaxChanges && i + 1 < changes_.size() && changes_[i + 1].frame < end)
-            m.pads.resize(changes_[i + 1].frame - m.first);
-    }
-    m.send_ms = now;
-    m.echo_ms = peer_send_ms_ ? peer_send_ms_ + (now - peer_send_at_) : 0;
-    send(m);
-    last_send_ = now;
-}
-
-void VsLink::request_chunks(uint32_t now) {
-    if (their_ready_ || !their_size_ || now - last_request_ < 100) return;
-    last_request_ = now;
-    VsMessage m;
-    m.type = VsMsg::StateRequest;
-    m.session = session_;
-    m.race = race_;
-    const uint32_t n = chunks_of(their_size_);
-    for (uint32_t i = 0; i < n && m.wanted.size() < kVsMaxWanted; ++i)
-        if (!got_[i]) m.wanted.push_back(i);
-    send(m);
-}
-
-void VsLink::handle(const Endpoint& from, const VsMessage& m, uint32_t now) {
-    if (m.type == VsMsg::Hello) {
-        if (!host_) return;
-        if (phase_ == Phase::Waiting) {
-            std::string why = vs_mismatch(identity_, m.identity);
-            if (why.empty() && !valid_team(m.team)) why = "the other player's characters are not in the game";
-            if (!why.empty()) {
-                reject(from, why);
-                notice_ = "refused a player: " + why;
-                return;
+    // What fits in a datagram, shared out evenly; a player with little to say
+    // leaves the rest to the next.
+    size_t room = kMaxDatagram - (4 + 1 + 4 + 2 + 4 + 4 + 1 + 1) - m.acks.size() * 5;
+    for (size_t i = 0; i < about.size(); ++i) {
+        const Stream& s = streams_[about[i]];
+        const size_t mine = room / (about.size() - i) - kSectionBytes;
+        VsSection c;
+        c.player = uint8_t(about[i]);
+        c.progress = s.progress;
+        c.state_size = s.size;
+        c.state_crc = s.crc;
+        c.first = std::min<uint32_t>(peer.acks[about[i]], uint32_t(s.pads.size()));
+        const size_t most_changes = std::min(kVsMaxChanges, std::max<size_t>(1, mine / 2 / kSettingsBytes));
+        size_t end = std::min(s.pads.size(), size_t(c.first) + kVsMaxPads);
+        // The change in force for the first pad, then every later one among
+        // them: whatever the receiver missed before, it knows the settings for
+        // each pad it takes. More changes than fit: the pads only that far.
+        size_t k = size_t(std::upper_bound(s.changes.begin(), s.changes.end(), c.first,
+                                           [](uint32_t f, const ghost::SettingsChange& x) { return f < x.frame; }) -
+                          s.changes.begin());
+        for (k = k ? k - 1 : 0; k < s.changes.size(); ++k) {
+            if (s.changes[k].frame > c.first && s.changes[k].frame >= end) break;
+            if (c.changes.size() == most_changes) {
+                end = s.changes[k].frame;
+                break;
             }
-            peer_ = from;
-            their_team_ = m.team;
-            their_name_ = m.name;
-            start_racing(now);
-        } else if (from != peer_) {
-            reject(from, "a race is already on");
-            return;
-        } else if (phase_ != Phase::Racing || race_ != 1) {
-            return;  // a HELLO long on the way
+            c.changes.push_back(s.changes[k]);
         }
-        // (Again) welcome: the stage and the host's team.
+        end = std::min(end, size_t(c.first) + (mine - c.changes.size() * kSettingsBytes) / 2);
+        c.pads.assign(s.pads.begin() + long(c.first), s.pads.begin() + long(end));
+        while (c.changes.size() > 1 && c.changes.back().frame >= end) c.changes.pop_back();
+        room -= kSectionBytes + c.pads.size() * 2 + c.changes.size() * kSettingsBytes;
+        m.sections.push_back(std::move(c));
+    }
+    stamp(peer, m, now);
+    transmit(peer.at, m);
+    peer.last_run = now;
+}
+
+// The start states still missing from this peer, its players in turn.
+void VsLink::request_chunks(Peer& peer, uint32_t now) {
+    if (now - peer.last_request < 100) return;
+    size_t left = kVsMaxWanted;
+    const size_t n = streams_.size();
+    for (size_t k = 0; k < n && left; ++k) {
+        const size_t p = (peer.next_wanted + k) % n;
+        const Stream& s = streams_[p];
+        if (!speaks_for(peer, int(p)) || s.whole || !s.size || s.damaged > 3) continue;
+        VsMessage m;
+        m.type = VsMsg::StateRequest;
+        m.session = peer.session;
+        m.race = race_no_;
+        m.player = uint8_t(p);
+        for (uint32_t i = 0; i < s.got.size() && left; ++i)
+            if (!s.got[i]) {
+                m.wanted.push_back(i);
+                --left;
+            }
+        transmit(peer.at, m);
+        peer.last_request = now;
+    }
+    if (n) peer.next_wanted = (peer.next_wanted + 1) % n;
+}
+
+// ---- hearing -----------------------------------------------------------------
+
+void VsLink::on_run(Peer& peer, const VsMessage& m, uint32_t now) {
+    // What it says of its players, unless one sent later is here already (a
+    // pause let go of must not come back).
+    const bool late = !heard(peer, m, now);
+    for (const VsAck& a : m.acks)
+        if (valid(a.player) && !speaks_for(peer, a.player))
+            peer.acks[a.player] =
+                std::max(peer.acks[a.player], std::min<uint32_t>(a.pads, uint32_t(streams_[a.player].pads.size())));
+    for (const VsSection& c : m.sections) {
+        if (!speaks_for(peer, c.player)) continue;   // not theirs to speak of
+        Stream& s = streams_[c.player];
+        if (!late) {
+            // What happened stays so, and nothing happens in a frame that was
+            // already over without it.
+            VsProgress g = c.progress;
+            const VsProgress was = s.progress;
+            const uint32_t before = was.frames;
+            g.frames = std::max(g.frames, before);
+            g.started |= was.started;
+            g.goal_frame = was.goal ? was.goal_frame : std::max(g.goal_frame, before);
+            g.out_frame = was.out ? was.out_frame : std::max(g.out_frame, before);
+            g.goal |= was.goal;
+            g.out |= was.out;
+            if (was.timed) g.timed = true, g.time = was.time;
+            if (was.loss != vs_race::Race::Loss::None) g.loss = was.loss, g.loss_frame = was.loss_frame;
+            g.left = host_ ? was.left : g.left || was.left;
+            if (g.left) g.pausing = false;
+            if ((g.frames > before && !g.goal) || (g.started && !was.started) || (g.goal && !was.goal)) s.still_ms = 0;
+            s.progress = g;
+        }
+        if (c.state_size && c.state_size <= kVsMaxStateSize && !s.size) {
+            s.size = c.state_size;
+            s.crc = c.state_crc;
+            s.got.assign(chunks_of(s.size), 0);
+            s.start.assign(s.size, 0);
+            s.got_count = 0;
+        }
+        // Their pads: whatever extends what is here, the settings for them first.
+        const uint32_t have = uint32_t(s.pads.size());
+        const uint64_t end = uint64_t(c.first) + c.pads.size();
+        const bool extends = c.first <= have && end > have && end <= kVsMaxFrames;
+        if (extends || s.changes.empty())
+            for (const ghost::SettingsChange& x : c.changes)
+                if ((extends ? x.frame < end : x.frame == 0) && (s.changes.empty() || x.frame > s.changes.back().frame) &&
+                    s.changes.size() < kVsMaxChangesKept)
+                    s.changes.push_back(x);
+        if (extends) s.pads.insert(s.pads.end(), c.pads.begin() + long(have - c.first), c.pads.end());
+    }
+}
+
+void VsLink::on_request(Peer& peer, const VsMessage& m) {
+    // (Its own players' it has.) What is still on the way here is sent on as
+    // far as it has come.
+    if (!valid(m.player) || speaks_for(peer, m.player)) return;
+    int racing = 0;
+    for (const Peer& p : peers_) racing += p.racing ? 1 : 0;
+    const int most = host_ ? std::min(kVsChunkBudget / std::max(racing, 1), int(kVsMaxWanted)) : int(kVsMaxWanted);
+    const Stream& s = streams_[m.player];
+    for (uint32_t i : m.wanted) {
+        if (peer.chunks >= most) return;
+        if (i >= s.got.size() || !s.got[i]) continue;
+        VsMessage c;
+        c.type = VsMsg::StateChunk;
+        c.session = peer.session;
+        c.race = race_no_;
+        c.player = m.player;
+        c.index = i;
+        const size_t at = size_t(i) * kVsChunkSize;
+        c.data.assign(s.start.begin() + long(at), s.start.begin() + long(at + std::min(kVsChunkSize, s.start.size() - at)));
+        transmit(peer.at, c);
+        ++peer.chunks;
+    }
+}
+
+void VsLink::on_chunk(Peer& peer, const VsMessage& m) {
+    if (!speaks_for(peer, m.player)) return;
+    Stream& s = streams_[m.player];
+    if (s.whole || !s.size || m.index >= s.got.size() || s.got[m.index]) return;
+    const size_t at = size_t(m.index) * kVsChunkSize;
+    if (m.data.size() != std::min(kVsChunkSize, size_t(s.size) - at)) return;
+    std::copy(m.data.begin(), m.data.end(), s.start.begin() + long(at));
+    s.got[m.index] = 1;
+    if (++s.got_count < s.got.size()) return;
+    if (crc32(s.start) == s.crc) {
+        s.whole = true;
+        return;
+    }
+    // Damaged on the way (it should not be: UDP checks it): again, but not
+    // for ever. Without it that player has no ghost here, nothing worse.
+    std::fill(s.got.begin(), s.got.end(), uint8_t(0));
+    s.got_count = 0;
+    ++s.damaged;
+}
+
+void VsLink::handle_host(const Endpoint& from, const VsMessage& m, uint32_t now) {
+    Peer* peer = find(from);
+    if (!peer && ++strangers_ > kVsMaxStrangers) return;
+    if (m.type == VsMsg::Hello) {
+        std::string why = vs_mismatch(identity_, m.identity);
+        if (why.empty() && (m.count < 1 || m.count > kVsMaxPlayers))
+            why = "a device brings 1 to " + std::to_string(kVsMaxPlayers) + " players";
+        if (why.empty() && !peer) why = no_room(m.count);
+        if (!why.empty()) {
+            reject(from, why);
+            news("refused a player: " + why);
+            return;
+        }
+        gone_.erase(std::remove(gone_.begin(), gone_.end(), from), gone_.end());
         VsMessage w;
         w.type = VsMsg::Welcome;
-        w.session = session_;
+        w.session = session_for(from);
         w.identity = identity_;
-        w.team = team_;
-        w.name = name_;
-        w.stage = stage_;
-        w.rules = rules_;
-        send(w);
-        last_recv_ = now;
+        transmit(from, w);
         return;
     }
-    if (from != peer_) return;
-    switch (m.type) {
-    case VsMsg::Welcome:
-        if (host_ || phase_ != Phase::Connecting) return;
-        if (m.identity.protocol != kVsProtocolVersion) {
-            finish(End::Rejected, vs_mismatch(m.identity, identity_));
-            return;
-        }
-        if (!valid_team(m.team) || !valid_stage(m.stage)) {
-            finish(End::Rejected, "the host asked for a race this game does not have");
-            return;
-        }
-        session_ = m.session;
-        their_team_ = m.team;
-        their_name_ = m.name;
-        take_stage(stage_, m.stage);
-        rules_ = m.rules;
-        start_racing(now);
+    if (!peer) {
+        if (m.type != VsMsg::Lobby || m.session != session_for(from)) return;
+        if (std::find(gone_.begin(), gone_.end(), from) != gone_.end()) return;
+        admit(from, m, now);
+        list_devices();
         return;
-    case VsMsg::Reject:
-        if (!host_ && phase_ == Phase::Connecting) finish(End::Rejected, m.reason);
-        return;
-    default: break;
     }
-    if (m.session != session_ || (phase_ != Phase::Racing && phase_ != Phase::Between)) return;
-    last_recv_ = now;
+    if (m.session != peer->session) return;
     switch (m.type) {
     case VsMsg::Lobby:
-        if (host_ && phase_ == Phase::Racing && m.race == uint16_t(race_ - 1)) {
-            send_lobby(now, VsMsg::Start);  // they have not heard that it began
-            return;
-        }
-        if (m.race != race_ || !valid_team(m.team)) return;
-        // (Sent before one already here: what it says is out of date.)
-        if (their_between_ && int32_t(m.send_ms - peer_send_ms_) < 0) return;
-        their_between_ = true;
-        // This side's race goes on as it is until it is over here too; what
-        // is offered is said again then.
-        if (phase_ == Phase::Between) {
-            if (!host_ && valid_stage(m.stage)) {
-                offer_ = m.offer;
-                take_stage(stage_, m.stage);
-                rules_ = m.rules;
-            }
-            their_team_ = m.team;
-            their_name_ = m.name;
-            they_ready_ = m.ready;
-            their_offer_ = m.offer;
-        }
-        heard(m.send_ms, m.echo_ms, now);
+        peer->last_recv = now;
+        if (!heard(*peer, m, now) || m.devices.size() != 1) return;
+        if (peer->owed == Peer::Owed::Start || peer->racing) return;   // START is said again (update)
+        peer->owed = Peer::Owed::Nothing;
+        peer->offer = m.offer;
+        peer->ready = m.devices[0].ready && m.race == race_no_;
+        // (The number of players is what it was let in with.)
+        if (m.devices[0].players.size() == peer->players.size()) peer->players = m.devices[0].players;
+        list_devices();
         return;
-    case VsMsg::Start:
-        if (host_ || phase_ != Phase::Between || m.race != uint16_t(race_ + 1) || !valid_team(m.team) || !valid_stage(m.stage))
-            return;
-        reset_race();
-        race_ = m.race;
-        offer_ = m.offer;
-        their_team_ = m.team;
-        their_name_ = m.name;
-        take_stage(stage_, m.stage);
-        rules_ = m.rules;
-        heard(m.send_ms, m.echo_ms, now);
-        start_racing(now);
-        return;
-    case VsMsg::Run: {
-        if (m.race != race_) return;
-        // What it says of its sender, unless one sent later is here already
-        // (a pause let go of must not come back).
-        const bool late = peer_send_ms_ && int32_t(m.send_ms - peer_send_ms_) < 0;
-        if (!late) theirs_ = m.progress;
-        if (m.state_size && m.state_size <= kVsMaxStateSize && !their_size_) {
-            their_size_ = m.state_size;
-            their_crc_ = m.state_crc;
-            got_.assign(chunks_of(their_size_), 0);
-            their_start_.assign(their_size_, 0);
-            got_count_ = 0;
-            last_request_ = now - 1000;
-        }
-        // Their pads: whatever extends what is here.
-        const uint32_t have = uint32_t(their_pads_.size());
-        if (have < kVsMaxFrames && m.first <= have && m.first + m.pads.size() > have) {
-            // The settings first, for the frames about to be added.
-            for (const ghost::SettingsChange& c : m.changes)
-                if (c.frame <= m.first + m.pads.size() &&
-                    (their_changes_.empty() || c.frame > their_changes_.back().frame))
-                    their_changes_.push_back(c);
-            their_pads_.insert(their_pads_.end(), m.pads.begin() + long(have - m.first), m.pads.end());
-        } else if (their_changes_.empty() && !m.changes.empty() && m.changes.front().frame == 0) {
-            their_changes_.push_back(m.changes.front());
-        }
-        their_ack_ = std::max(their_ack_, std::min<uint32_t>(m.ack, uint32_t(pads_.size())));
-        if (!late) heard(m.send_ms, m.echo_ms, now);
-        return;
-    }
-    case VsMsg::StateRequest: {
-        if (start_.empty() || m.race != race_) return;
-        const uint32_t n = chunks_of(uint32_t(start_.size()));
-        for (uint32_t i : m.wanted) {
-            if (i >= n) continue;
-            VsMessage c;
-            c.type = VsMsg::StateChunk;
-            c.session = session_;
-            c.race = race_;
-            c.index = i;
-            const size_t at = size_t(i) * kVsChunkSize;
-            const size_t len = std::min(kVsChunkSize, start_.size() - at);
-            c.data.assign(start_.begin() + long(at), start_.begin() + long(at + len));
-            send(c);
-        }
-        return;
-    }
-    case VsMsg::StateChunk: {
-        if (m.race != race_ || their_ready_ || !their_size_ || m.index >= got_.size() || got_[m.index]) return;
-        const size_t at = size_t(m.index) * kVsChunkSize;
-        const size_t len = std::min(kVsChunkSize, size_t(their_size_) - at);
-        if (m.data.size() != len) return;
-        std::copy(m.data.begin(), m.data.end(), their_start_.begin() + long(at));
-        got_[m.index] = 1;
-        if (++got_count_ == got_.size()) {
-            if (crc32(their_start_) == their_crc_) {
-                their_ready_ = true;
-            } else {
-                // Damaged on the way (it should not be: UDP checks it): again.
-                std::fill(got_.begin(), got_.end(), 0);
-                got_count_ = 0;
-            }
-        }
-        return;
-    }
     case VsMsg::Bye:
-        finish(End::OtherLeft, m.reason.empty() ? "the other player left the race" : m.reason);
+        drop(size_t(peer - peers_.data()), "left", {});
+        list_devices();
+        return;
+    case VsMsg::Run:
+    case VsMsg::StateRequest:
+    case VsMsg::StateChunk:
+        peer->last_recv = now;
+        if (m.race != race_no_ || phase_ != Phase::Racing || !peer->racing) return;
+        if (peer->owed == Peer::Owed::Start) peer->owed = Peer::Owed::Nothing;
+        if (m.type == VsMsg::Run) on_run(*peer, m, now);
+        else if (m.type == VsMsg::StateRequest) on_request(*peer, m);
+        else on_chunk(*peer, m);
         return;
     default: return;
     }
 }
 
-void VsLink::update(uint32_t now_ms) {
-    if (!transport_ || phase_ == Phase::Idle || phase_ == Phase::Ended) return;
+void VsLink::handle_device(const VsMessage& m, uint32_t now) {
+    Peer& host = peers_[0];
+    if (m.type == VsMsg::Reject) {
+        if (phase_ == Phase::Connecting || (phase_ == Phase::Lobby && !told_))
+            finish(End::Rejected, m.reason.empty() ? "the host refused" : m.reason);
+        return;
+    }
+    if (m.type == VsMsg::Welcome) {
+        if (phase_ != Phase::Connecting) return;
+        if (const std::string why = vs_mismatch(m.identity, identity_); !why.empty()) {
+            finish(End::Rejected, why);
+            return;
+        }
+        host.session = m.session;
+        host.last_recv = now;
+        host.last_lobby = now - 1000;
+        phase_ = Phase::Lobby;
+        phase_since_ = now;
+        return;
+    }
+    if (m.session != host.session || phase_ == Phase::Connecting) return;
+    host.last_recv = now;
+    switch (m.type) {
+    case VsMsg::Lobby: {
+        if (!heard(host, m, now) || phase_ != Phase::Lobby) return;
+        if (!valid_stage(m.stage) || m.max_players < 2 || m.max_players > kVsMaxPlayers) return;
+        bool here = false;
+        for (const VsDevice& d : m.devices) here |= d.id == m.you && d.id != 0;
+        if (!here) return;
+        told_ = true;
+        me_ = m.you;
+        offer_ = m.offer;
+        race_no_ = m.race;
+        max_players_ = m.max_players;
+        race_elsewhere_ = m.race_on;
+        take_stage(stage_, m.stage);
+        rules_ = m.rules;
+        devices_ = m.devices;
+        return;
+    }
+    case VsMsg::Start: {
+        if (phase_ != Phase::Lobby || !told_ || int16_t(m.race - race_no_) <= 0) return;
+        size_t own = 0;
+        for (const VsRacer& r : m.racers) own += r.device == m.you ? 1 : 0;
+        if (!valid_stage(m.stage) || own != mine_.size() || own == m.racers.size()) {
+            bye(host.at, host.session, "left the race");
+            finish(End::Error, "the host asked for a race this game does not have");
+            return;
+        }
+        heard(host, m, now);
+        me_ = m.you;
+        race_no_ = m.race;
+        offer_ = m.offer;
+        take_stage(stage_, m.stage);
+        rules_ = m.rules;
+        set_race(m.racers, now);
+        return;
+    }
+    case VsMsg::Result:
+        if (phase_ != Phase::Racing || m.race != race_no_ || m.result.size() != racers_.size()) return;
+        race_.take(m.result, m.end, m.winner);
+        over_ = true;
+        pause_.begin();
+        phase_ = Phase::Lobby;
+        ready_ = false;
+        host.last_lobby = now - 1000;
+        return;
+    case VsMsg::Bye:
+        host_gone(End::HostLeft, m.reason.empty() ? "the host left" : m.reason);
+        return;
+    case VsMsg::Run:
+    case VsMsg::StateRequest:
+    case VsMsg::StateChunk:
+        if (m.race != race_no_ || phase_ != Phase::Racing) return;
+        if (m.type == VsMsg::Run) on_run(host, m, now);
+        else if (m.type == VsMsg::StateRequest) on_request(host, m);
+        else on_chunk(host, m);
+        return;
+    default: return;
+    }
+}
+
+void VsLink::update(uint32_t now) {
+    if (!transport_ || phase_ == Phase::Idle) return;
+    const uint32_t elapsed = std::min<uint32_t>(now - last_update_, 250);
+    last_update_ = now;
+    if (phase_ == Phase::Ended) {
+        // The host of a race of two went: the one here is judged here.
+        if (!over_ && !racers_.empty()) judge(elapsed);
+        return;
+    }
+    strangers_ = 0;
+    const bool new_budget = now - budget_since_ >= 100;
+    if (new_budget) budget_since_ = now;
+    for (Peer& p : peers_) {
+        p.messages = 0;
+        if (new_budget) p.chunks = 0;
+    }
     Endpoint from;
     std::vector<uint8_t> data;
-    while (transport_->receive(from, data)) {
+    for (int n = 0; n < 4096 && transport_->receive(from, data); ++n) {
+        // Who has had their turn is not even read.
+        Peer* p = find(from);
+        if (!p && (!host_ || strangers_ >= kVsMaxStrangers)) continue;
+        if (p && host_ && ++p->messages > kVsMaxMessages) continue;
         VsMessage m;
-        if (!decode(data.data(), data.size(), m)) continue;
-        handle(from, m, now_ms);
+        if (!decode(data.data(), data.size(), m)) {
+            if (!p) ++strangers_;
+            continue;
+        }
+        if (host_) handle_host(from, m, now);
+        else handle_device(m, now);
         if (phase_ == Phase::Ended) return;
     }
-    switch (phase_) {
-    case Phase::Connecting:
-        if (now_ms - phase_since_ > opts_.connect_timeout_ms) {
+    if (phase_ == Phase::Connecting) {
+        if (now - phase_since_ > opts_.connect_timeout_ms) {
             finish(End::Lost, "no answer from " + peer());
             return;
         }
-        if (now_ms - last_hello_ >= 250) {
+        if (now - last_hello_ >= 250) {
             VsMessage h;
             h.type = VsMsg::Hello;
             h.identity = identity_;
-            h.team = team_;
-            h.name = name_;
-            send(h);
-            last_hello_ = now_ms;
+            h.count = uint8_t(mine_.size());
+            transmit(peers_[0].at, h);
+            last_hello_ = now;
         }
-        break;
-    case Phase::Racing:
-    case Phase::Between:
-        if (now_ms - last_recv_ > opts_.timeout_ms) {
-            finish(End::Lost, "lost the connection to the other player");
-            return;
-        }
-        if (phase_ == Phase::Between) {
-            if (host_ && is_ready() && they_are_ready()) {
-                // The next race: told again whenever the other side still
-                // speaks from between them.
-                reset_race();
-                ++race_;
-                start_racing(now_ms);
-                send_lobby(now_ms, VsMsg::Start);
-                return;
+        return;
+    }
+    if (host_) {
+        bool lost = false;
+        for (size_t i = 0; i < peers_.size();) {
+            if (now - peers_[i].last_recv > opts_.timeout_ms) {
+                drop(i, "lost the connection", "the connection was lost");
+                lost = true;
+            } else {
+                ++i;
             }
-            if (now_ms - last_lobby_ >= 100) send_lobby(now_ms, VsMsg::Lobby);
-            // How this side's race ended, until theirs is over too.
-            if (their_between_) return;
         }
-        if (now_ms - last_send_ >= opts_.send_every_ms) send_run(now_ms);
-        request_chunks(now_ms);
-        break;
-    default: break;
+        if (lost) list_devices();
+        if (phase_ == Phase::Lobby) {
+            bool all = is_ready() && !peers_.empty();
+            for (const Peer& p : peers_) all &= p.ready && p.offer == offer_ && p.owed == Peer::Owed::Nothing;
+            if (all) begin_race(now);
+        }
+    } else if (now - peers_[0].last_recv > opts_.timeout_ms) {
+        host_gone(End::Lost, "lost the connection to the host");
+        return;
+    }
+    if (phase_ == Phase::Racing) {
+        judge(elapsed);
+        if (host_ && phase_ == Phase::Racing) watch(elapsed);
+    }
+    for (Peer& p : peers_) {
+        if (phase_ == Phase::Racing && (!host_ || (p.racing && p.owed != Peer::Owed::Start))) {
+            if (now - p.last_run >= opts_.send_every_ms) send_run(p, now);
+            request_chunks(p, now);
+        } else if (now - p.last_lobby >= 100) {
+            if (p.owed == Peer::Owed::Start) send_start(p, now);
+            else if (p.owed == Peer::Owed::Result) send_result(p, now);
+            else send_lobby(p, now);
+        }
     }
 }
 
