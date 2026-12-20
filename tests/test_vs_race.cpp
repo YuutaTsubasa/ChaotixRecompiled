@@ -1,12 +1,9 @@
 // VS RACE (issue #203) without the ROM: the referee (frontend/vs_race.h) --
-// start, finish, winner, tie, leaving, a level ended without the goal -- the
-// split screen's layout, and the link that carries a player's start and pads
-// to the other side (net/vs_link.h), over the in-process network with
-// latency, jitter and loss. The ROM tests in CMakeLists.txt (vs_race_*) race
-// the real game, locally, over the in-process network and over UDP.
+// start, finish, winner, tie, leaving, a level ended without the goal, the
+// ranking -- and the split screen's layout. The link between devices is in
+// test_vs_link.cpp. The ROM tests in CMakeLists.txt (vs_race_*) race the real
+// game, locally, over the in-process network and over UDP.
 #include "frontend/vs_race.h"
-#include "net/loopback.h"
-#include "net/vs_link.h"
 #include "runtime/system.h"
 #include "test_framework.h"
 
@@ -30,6 +27,7 @@ std::string end_name(Race::End e) {
     case Race::End::NoWinner: return "no winner";
     case Race::End::Surrender: return "surrender";
     case Race::End::NoRings: return "no rings";
+    case Race::End::LastIn: return "last in";
     }
     return "?";
 }
@@ -555,440 +553,238 @@ TEST(vs_race, the_split_screen_picture_joins_both) {
     CHECK_EQ(out[size_t(ow - 1)] & 0xFFFFFFu, 0x222222u);
 }
 
-// ---- the link -----------------------------------------------------------------
+// ---- more than two ------------------------------------------------------------
 
 namespace {
-
-net::Identity identity(const std::string& rom = "rom") {
-    net::Identity id;
-    id.protocol = net::kVsProtocolVersion;
-    id.game_version = "1.0";
-    id.rom_sha1 = rom;
-    id.data_sha1 = rom;
-    return id;
-}
-
-std::vector<uint8_t> fake_state(size_t n, uint32_t seed) {
-    std::vector<uint8_t> s(n);
-    for (size_t i = 0; i < n; ++i) {
-        seed = seed * 1664525u + 1013904223u;
-        s[i] = uint8_t(seed >> 24);
-    }
+// "1=1 0=2 ...": the ranking, player=place.
+std::string ranks(const Race& r) {
+    std::string s;
+    for (const Race::Standing& t : r.ranking()) s += (s.empty() ? "" : " ") + std::to_string(t.player) + "=" + std::to_string(t.place);
     return s;
 }
-
-ghost::Settings settings(int wide) {
-    ghost::Settings s;
-    s.wide_enabled = wide > 0;
-    s.wide_extra = wide;
-    return s;
-}
-
-struct Pair {
-    net::LoopbackNetwork net;
-    net::VsLink host, guest;
-    uint32_t now = 1;
-    Pair(const net::LoopbackNetwork::Conditions& c, uint32_t seed, const std::string& guest_rom = "rom") : net(c, seed) {
-        stage_select::Request st;
-        st.place = 2;
-        st.level = 1;
-        st.attime = 2;
-        host.host(net.make(0), identity(), st, net::VsTeam{2, 7}, net::VsLink::Options{}, now);
-        guest.join(net.make(1), net::LoopbackNetwork::endpoint(0), identity(guest_rom), net::VsTeam{0, 3},
-                   net::VsLink::Options{}, now);
-    }
-    void step(uint32_t ms = 16) {
-        now += ms;
-        net.set_now(double(now));
-        host.update(now);
-        guest.update(now);
-    }
-};
-
 } // namespace
 
-TEST(vs_link, messages_round_trip) {
-    net::VsMessage m;
-    m.type = net::VsMsg::Run;
-    m.session = 0x12345678u;
-    m.progress.started = true;
-    m.progress.frames = 4000;
-    m.progress.goal = true;
-    m.progress.goal_frame = 3999;
-    m.progress.timed = true;
-    m.progress.time = 2086;
-    m.state_size = 143663;
-    m.state_crc = 0xDEADBEEFu;
-    m.ack = 77;
-    m.first = 1000;
-    for (int i = 0; i < 240; ++i) m.pads.push_back(uint16_t(i * 37));
-    m.changes.push_back({1000, settings(53)});
-    m.changes.push_back({1100, settings(0)});
-    m.send_ms = 5;
-    m.echo_ms = 6;
-    const std::vector<uint8_t> bytes = net::encode(m);
-    net::VsMessage d;
-    CHECK(net::decode(bytes.data(), bytes.size(), d));
-    CHECK(d.type == net::VsMsg::Run);
-    CHECK_EQ(d.session, 0x12345678u);
-    CHECK(d.progress.started && d.progress.goal && d.progress.timed && !d.progress.out);
-    CHECK_EQ(d.progress.frames, 4000u);
-    CHECK_EQ(d.progress.goal_frame, 3999u);
-    CHECK_EQ(d.progress.time, 2086);
-    CHECK_EQ(d.state_size, 143663u);
-    CHECK_EQ(d.state_crc, 0xDEADBEEFu);
-    CHECK_EQ(d.ack, 77u);
-    CHECK_EQ(d.first, 1000u);
-    CHECK(d.pads == m.pads);
-    CHECK_EQ(d.changes.size(), size_t(2));
-    CHECK_EQ(d.changes[0].frame, 1000u);
-    CHECK(d.changes[0].settings == settings(53));
-    CHECK(d.changes[1].settings == settings(0));
-    // A broken one is refused, not half read.
-    for (size_t n = 0; n < bytes.size(); n += 7) CHECK(!net::decode(bytes.data(), n, d));
-    std::vector<uint8_t> bad = bytes;
-    bad[0] ^= 0xFF;  // not "CXVS"
-    CHECK(!net::decode(bad.data(), bad.size(), d));
-
-    net::VsMessage w;
-    w.type = net::VsMsg::Welcome;
-    w.identity = identity("abc");
-    w.team = net::VsTeam{0, 3};
-    w.stage.place = 4;
-    w.stage.level = 2;
-    w.stage.attime = 6;
-    const std::vector<uint8_t> wb = net::encode(w);
-    CHECK(net::decode(wb.data(), wb.size(), d));
-    CHECK(d.type == net::VsMsg::Welcome);
-    CHECK_STR(d.identity.rom_sha1, std::string("abc"));
-    CHECK_EQ(d.team.combi, 3);
-    CHECK_EQ(d.stage.place, 4);
-    CHECK_EQ(d.stage.attime, 6);
+TEST(vs_race, four_at_the_goal_are_ranked_by_their_frame) {
+    Race r;
+    r.begin(4);
+    r.goal(2, 900);
+    CHECK(!r.decided());         // the others could still have been there before
+    for (int p : {0, 1}) r.ran(p, 900);
+    CHECK(!r.decided());
+    r.ran(3, 900);
+    CHECK(r.decided());
+    CHECK_EQ(r.winner(), 2);
+    CHECK(r.settled(2));
+    r.time(2, 800);
+    r.goal(3, 1000);
+    r.goal(0, 1000);
+    r.goal(1, 950);
+    for (int p : {0, 1, 3}) r.time(p, 900);
+    CHECK(r.over());
+    CHECK_STR(ranks(r), std::string("2=1 1=2 0=3 3=3"));   // two level: the same place, no 4th
+    CHECK_STR(r.headline(), std::string("PLAYER 3 WINS"));
+    CHECK_STR(vs_race::place_name(1) + vs_race::place_name(2) + vs_race::place_name(3) + vs_race::place_name(4) +
+                  vs_race::place_name(11) + vs_race::place_name(22) + vs_race::place_name(0),
+              std::string("1ST2ND3RD4TH11TH22ND-"));
 }
 
-TEST(vs_link, a_race_carries_the_start_and_every_pad_in_order) {
-    net::LoopbackNetwork::Conditions c;
-    c.latency_ms = 60;
-    c.jitter_ms = 25;
-    c.loss = 0.1;
-    Pair p(c, 7);
-    for (int i = 0; i < 200 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
-    CHECK(p.host.phase() == net::VsLink::Phase::Racing);
-    CHECK(p.guest.phase() == net::VsLink::Phase::Racing);
-    // The host's stage, each side's team.
-    CHECK_EQ(p.guest.stage().place, 2);
-    CHECK_EQ(p.guest.stage().attime, 2);
-    CHECK_EQ(p.guest.their_team().player, 2);
-    CHECK_EQ(p.host.their_team().player, 0);
-    CHECK_EQ(p.host.their_team().combi, 3);
-
-    // Each side's start (about a real one's size), then 600 frames of pads,
-    // a settings change in the middle.
-    const std::vector<uint8_t> host_start = fake_state(143663, 1), guest_start = fake_state(117480, 2);
-    p.host.set_start(host_start);
-    p.guest.set_start(guest_start);
-    std::vector<uint32_t> got_pads;
-    std::vector<ghost::SettingsChange> got_changes;
-    for (uint32_t f = 0; f < 600; ++f) {
-        p.host.push(uint16_t(f * 7 + 1), settings(f < 300 ? 53 : 80));
-        net::VsProgress pr;
-        pr.started = true;
-        pr.frames = f + 1;
-        p.host.set_progress(pr);
-        p.step();
-        std::vector<uint32_t> pads;
-        std::vector<ghost::SettingsChange> ch;
-        p.guest.take(pads, ch);
-        got_pads.insert(got_pads.end(), pads.begin(), pads.end());
-        got_changes.insert(got_changes.end(), ch.begin(), ch.end());
-    }
-    for (int i = 0; i < 300; ++i) {  // the rest, after the last frame
-        p.step();
-        std::vector<uint32_t> pads;
-        std::vector<ghost::SettingsChange> ch;
-        p.guest.take(pads, ch);
-        got_pads.insert(got_pads.end(), pads.begin(), pads.end());
-        got_changes.insert(got_changes.end(), ch.begin(), ch.end());
-    }
-    CHECK(p.guest.their_start_ready());
-    CHECK(p.guest.their_start() == host_start);
-    CHECK(p.host.their_start_ready());
-    CHECK(p.host.their_start() == guest_start);
-    CHECK_EQ(got_pads.size(), size_t(600));
-    bool in_order = true;
-    for (size_t f = 0; f < got_pads.size(); ++f) in_order &= got_pads[f] == uint32_t(uint16_t(f * 7 + 1));
-    CHECK(in_order);
-    ghost::Settings first;
-    CHECK(p.guest.their_first_settings(first));
-    CHECK(first == settings(53));
-    // The change, at the frame it was made.
-    bool changed_at_300 = false;
-    for (const ghost::SettingsChange& ch : got_changes) changed_at_300 |= ch.frame == 300 && ch.settings == settings(80);
-    CHECK(changed_at_300);
-    CHECK_EQ(p.guest.their_progress().frames, 600u);
-    CHECK(p.net.lost() > 0);  // it got there through the losses
-    CHECK(p.host.ping_ms() >= 100 && p.host.ping_ms() < 250);
+TEST(vs_race, first_place_level_is_a_tie_among_those) {
+    Race r;
+    r.begin(3);
+    r.goal(0, 500);
+    r.goal(2, 500);
+    r.ran(1, 600);
+    CHECK(r.end() == Race::End::Tie);
+    CHECK_EQ(r.winner(), -1);
+    CHECK_STR(ranks(r), std::string("0=1 2=1 1=3"));
+    CHECK(!r.winner_done());
+    r.time(0, 400);
+    CHECK(!r.winner_done());
+    r.time(2, 400);
+    CHECK(r.winner_done());
 }
 
-TEST(vs_link, rules_names_and_losses_round_trip_and_bad_ones_are_refused) {
-    net::VsMessage w;
-    w.type = net::VsMsg::Start;
-    w.stage.place = 4;
-    w.stage.level = 5;
-    w.stage.attime = 6;
-    w.team = net::VsTeam{0, 3};
-    w.name = "KNUX";
-    w.race = 2;
-    w.rules.pause = false;
-    w.rules.end = vs_race::EndRule::BothFinish;
-    w.rules.bosses = false;
-    w.rules.ringless_loses = true;
-    std::vector<uint8_t> b = net::encode(w);
-    net::VsMessage d;
-    CHECK(net::decode(b.data(), b.size(), d));
-    CHECK(d.rules == w.rules);
-    CHECK_STR(d.name, std::string("KNUX"));
-    CHECK_EQ(d.race, 2);
-    // No byte changed makes a message with something out of range.
-    for (size_t i = 0; i < b.size(); ++i)
-        for (int v : {0x7F, 0xFF}) {
-            std::vector<uint8_t> x = b;
-            x[i] = uint8_t(v);
-            net::VsMessage e;
-            if (!net::decode(x.data(), x.size(), e) || e.type != net::VsMsg::Start) continue;
-            // (The stage and the team are checked where they are used.)
-            CHECK(int(e.rules.end) >= 0 && int(e.rules.end) < vs_race::kEndRules);
-            CHECK_STR(e.name, vs_race::clean_name(e.name));
-        }
-    for (size_t n = 0; n < b.size(); ++n) CHECK(!net::decode(b.data(), n, d));
-    // A name as another program might send it.
-    w.name = "<script>%n%n a name that does not end";
-    b = net::encode(w);
-    if (net::decode(b.data(), b.size(), d)) CHECK_STR(d.name, vs_race::clean_name(d.name));
-
-    net::VsMessage r;
-    r.type = net::VsMsg::Run;
-    r.race = 3;
-    r.progress.started = true;
-    r.progress.frames = 500;
-    r.progress.pausing = true;
-    r.progress.loss = Race::Loss::NoRings;
-    r.progress.loss_frame = 480;
-    r.progress.out = true;
-    r.progress.out_frame = 470;
-    b = net::encode(r);
-    CHECK(net::decode(b.data(), b.size(), d));
-    CHECK(d.progress.pausing);
-    CHECK(d.progress.loss == Race::Loss::NoRings);
-    CHECK_EQ(d.progress.loss_frame, 480u);
-    CHECK(d.progress.out && d.progress.out_frame == 470u);
-    CHECK_EQ(d.race, 3);
-    r.progress.frames = net::kVsMaxFrames + 1;
-    b = net::encode(r);
-    CHECK(!net::decode(b.data(), b.size(), d));
-}
-
-TEST(vs_link, another_race_on_the_same_connection) {
-    net::LoopbackNetwork::Conditions c;
-    c.latency_ms = 60;
-    c.jitter_ms = 25;
-    c.loss = 0.1;
-    Pair p(c, 11);
-    using Phase = net::VsLink::Phase;
-    for (int i = 0; i < 200 && p.guest.phase() != Phase::Racing; ++i) p.step();
-    CHECK_EQ(p.guest.race(), 1);
-    net::VsProgress old;
-    old.started = true;
-    old.frames = 700;
-    old.loss = Race::Loss::Surrender;
-    old.loss_frame = 690;
-    p.guest.set_start(fake_state(5000, 1));
-    for (int i = 0; i < 100; ++i) {
-        p.guest.push(uint16_t(i), settings(53));
-        p.guest.set_progress(old);
-        p.step();
-    }
-    CHECK_EQ(p.host.their_progress().loss_frame, 690u);
-    p.host.race_over();
-    for (int i = 0; i < 30; ++i) p.step();
-    CHECK(p.host.phase() == Phase::Between);
-    CHECK(!p.host.they_are_between());
-    p.guest.race_over();
-    for (int i = 0; i < 60; ++i) p.step();
-    CHECK(p.host.they_are_between());
-    CHECK(p.guest.phase() == Phase::Between);
-
-    // Nothing starts on one side's word.
-    const net::VsTeam host_team{1, 7}, guest_team{3, 2};
-    p.guest.ready(true, guest_team);
-    for (int i = 0; i < 60; ++i) p.step();
-    CHECK(p.host.they_are_ready());
-    CHECK(p.host.phase() == Phase::Between);
-    // The host changes the race: the guest has to say so again.
-    stage_select::Request st;
-    st.place = 1;
-    st.level = 3;
-    st.attime = 4;
+TEST(vs_race, the_race_goes_on_while_two_are_in_it) {
     vs_race::Rules rules;
-    rules.bosses = false;
-    p.host.offer(st, rules);
-    for (int i = 0; i < 60; ++i) p.step();
-    CHECK(!p.guest.is_ready());
-    CHECK(!p.host.they_are_ready());
-    CHECK_EQ(p.guest.stage().place, 1);
-    CHECK(p.guest.rules() == rules);
-    stage_select::Request bad = st;
-    bad.place = 99;
-    p.host.offer(bad, rules);
-    CHECK_EQ(p.host.stage().place, 1);
-    p.host.ready(true, host_team);
-    for (int i = 0; i < 60; ++i) p.step();
-    CHECK(p.host.phase() == Phase::Between);
-    p.guest.ready(true, guest_team);
-    for (int i = 0; i < 200 && (p.host.phase() != Phase::Racing || p.guest.phase() != Phase::Racing); ++i) p.step();
-    CHECK(p.host.phase() == Phase::Racing);
-    CHECK(p.guest.phase() == Phase::Racing);
-    CHECK_EQ(p.host.race(), 2);
-    CHECK_EQ(p.guest.race(), 2);
-    CHECK(p.host.their_team() == guest_team);
-    CHECK(p.guest.their_team() == host_team);
-    CHECK_EQ(p.guest.stage().level, 3);
-    // Nothing of the first race: not its start, its pads, nor its surrender.
-    for (int i = 0; i < 60; ++i) p.step();
-    CHECK(!p.host.their_start_ready());
-    CHECK(p.host.their_progress().loss == Race::Loss::None);
-    CHECK_EQ(p.host.their_frames_received(), 0u);
-
-    // Between races, leaving and going silent are noticed as ever.
-    p.host.race_over();
-    p.guest.race_over();
-    for (int i = 0; i < 60; ++i) p.step();
-    p.guest.leave(p.now);
-    for (int i = 0; i < 30; ++i) p.step();
-    CHECK(p.host.phase() == Phase::Ended);
-    CHECK(p.host.end() == net::VsLink::End::OtherLeft);
+    Race r;
+    r.begin(4);
+    for (int p = 0; p < 4; ++p) r.ran(p, 100);
+    r.lost(0, Race::Loss::Surrender, 100);
+    r.left(3);
+    CHECK(!r.decided());
+    CHECK_EQ(r.still_in(), 2);
+    CHECK(!r.finished(rules, 60000));
+    r.ran(1, 200);
+    r.ran(2, 200);
+    r.lost(1, Race::Loss::NoRings, 200);
+    CHECK(r.end() == Race::End::LastIn);
+    CHECK_EQ(r.winner(), 2);
+    CHECK(!r.finished(rules, 500));
+    CHECK(r.finished(rules, 4000));
+    CHECK_STR(ranks(r), std::string("2=1 1=2 0=3 3=4"));   // later out is better; gone is last
+    // Where the last of the others left, the one in it goes on to the goal.
+    Race s;
+    s.begin(3);
+    s.lost(0, Race::Loss::Surrender, 50);
+    s.ran(1, 300);
+    s.left(1);
+    CHECK_EQ(s.winner(), 2);
+    CHECK(!s.finished(rules, 60000));
+    s.goal(2, 900);
+    s.time(2, 800);
+    CHECK(s.finished(rules, 4000));
+    CHECK(s.end() == Race::End::Goal);
 }
 
-TEST(vs_link, silence_between_races_ends_the_connection) {
-    net::LoopbackNetwork::Conditions c;
-    c.latency_ms = 20;
-    Pair p(c, 5);
-    for (int i = 0; i < 100 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
-    p.host.race_over();
-    p.guest.race_over();
-    for (int i = 0; i < 1000; ++i) p.step();   // 16 s of waiting is not silence
-    CHECK(p.host.phase() == net::VsLink::Phase::Between);
-    CHECK(p.guest.phase() == net::VsLink::Phase::Between);
-    for (int i = 0; i < 400; ++i) {
-        p.now += 16;
-        p.net.set_now(double(p.now));
-        p.host.update(p.now);
+TEST(vs_race, one_at_the_goal_waits_for_those_still_before_that_frame) {
+    Race r;
+    r.begin(3);
+    r.goal(0, 700);
+    r.left(1);
+    CHECK(!r.decided());
+    r.ran(2, 650);
+    CHECK(!r.decided());
+    r.lost(2, Race::Loss::Surrender, 660);
+    CHECK(r.decided());
+    CHECK(r.end() == Race::End::Goal);
+    CHECK_EQ(r.winner(), 0);
+}
+
+TEST(vs_race, the_order_things_become_known_in_does_not_matter) {
+    // Every order of the same facts gives the same end.
+    std::vector<int> order = {0, 1, 2, 3, 4, 5, 6};
+    std::string want;
+    uint32_t seed = 5;
+    for (int round = 0; round < 500; ++round) {
+        for (size_t i = order.size() - 1; i > 0; --i) {
+            seed = seed * 1664525u + 1013904223u;
+            std::swap(order[i], order[(seed >> 16) % (i + 1)]);
+        }
+        Race r;
+        r.begin(4);
+        for (int what : order) switch (what) {
+            case 0: r.goal(0, 800); break;
+            case 1: r.lost(1, Race::Loss::Surrender, 300); break;
+            case 2: r.goal(2, 790); break;
+            case 3: r.out(3, 400); break;
+            case 4: r.time(0, 700); break;
+            case 5: r.time(2, 690); break;
+            case 6: r.lost(3, Race::Loss::NoRings, 390); break;
+            }
+        const std::string got = ranks(r) + " " + std::to_string(r.winner()) + " " + end_name(r.end());
+        if (want.empty()) want = got;
+        CHECK_STR(got, want);
     }
-    CHECK(p.host.phase() == net::VsLink::Phase::Ended);
-    CHECK(p.host.end() == net::VsLink::End::Lost);
+    CHECK_STR(want, std::string("2=1 0=2 3=3 1=4 2 goal"));
 }
 
-TEST(vs_link, two_versions_say_which_they_are) {
-    net::Identity older = identity();
-    older.protocol = 1;
-    older.game_version = "0.18.3";
-    const std::string why = net::vs_mismatch(identity(), older);
-    CHECK(why.find("different versions") != std::string::npos);
-    CHECK(why.find("0.18.3") != std::string::npos);
-    CHECK(net::vs_mismatch(identity(), identity()).empty());
-    // Over the network: a HELLO as version 1 sends it (the protocol is the
-    // first thing after the header) is answered with those words, in a REJECT
-    // version 1 can read, and the host waits on.
-    net::LoopbackNetwork::Conditions c;
-    net::LoopbackNetwork net(c, 1);
-    net::VsLink host;
-    stage_select::Request st;
-    st.level = 1;
-    host.host(net.make(0), identity(), st, net::VsTeam{}, net::VsLink::Options{}, 1);
-    net::VsMessage hello;
-    hello.type = net::VsMsg::Hello;
-    hello.identity = older;
-    std::vector<uint8_t> b = net::encode(hello);
-    const size_t at = 4 + 1 + 4;   // magic, type, session
-    CHECK_EQ(int(b[at]) + int(b[at + 1]), int(net::kVsProtocolVersion));
-    (b[at] ? b[at] : b[at + 1]) = 1;
-    std::unique_ptr<net::Transport> guest = net.make(1);
-    guest->send(net::LoopbackNetwork::endpoint(0), b.data(), b.size());
-    std::string answer;
-    for (uint32_t now = 1; now < 1000; now += 16) {
-        net.set_now(double(now));
-        host.update(now);
-        net::Endpoint from;
-        std::vector<uint8_t> got;
-        net::VsMessage d;
-        if (guest->receive(from, got) && net::decode(got.data(), got.size(), d) && d.type == net::VsMsg::Reject)
-            answer = d.reason;
+TEST(vs_race, everyone_out_at_once_has_no_winner) {
+    Race r;
+    r.begin(3);
+    for (int p = 0; p < 3; ++p) r.lost(p, Race::Loss::NoRings, 500);
+    CHECK(r.end() == Race::End::NoWinner);
+    CHECK_EQ(r.winner(), -1);
+    CHECK_STR(ranks(r), std::string("0=0 1=0 2=0"));
+    // The last one in it was the last one out.
+    Race s;
+    s.begin(3);
+    s.lost(1, Race::Loss::NoRings, 510);
+    s.lost(0, Race::Loss::NoRings, 500);
+    s.out(2, 400);
+    CHECK(s.end() == Race::End::LastIn);
+    CHECK_EQ(s.winner(), 1);
+}
+
+TEST(vs_race, the_end_rules_with_more_than_two) {
+    vs_race::Rules after, first, all;
+    first.end = vs_race::EndRule::FirstFinishes;
+    all.end = vs_race::EndRule::BothFinish;
+    Race r;
+    r.begin(4);
+    r.goal(1, 800);
+    for (int p : {0, 2, 3}) r.ran(p, 900);
+    CHECK(!r.finished(first, 60000));   // the winner's time first
+    r.time(1, 700);
+    CHECK(r.finished(first, 0));
+    CHECK(!r.finished(after, 9000));
+    CHECK(r.finished(after, 10500));
+    CHECK(!r.finished(all, 600000));
+    CHECK_STR(ranks(r), std::string("1=1 0=2 2=2 3=2"));   // on the way: all level
+    r.goal(0, 1000);
+    r.time(0, 900);
+    r.lost(2, Race::Loss::Surrender, 1000);
+    CHECK(!r.finished(all, 600000));
+    r.left(3);
+    CHECK(r.finished(all, 4000));
+    CHECK_STR(ranks(r), std::string("1=1 0=2 2=3 3=4"));
+}
+
+TEST(vs_race, a_race_taken_over_is_as_it_was) {
+    Race r;
+    r.begin(3);
+    r.goal(1, 800);
+    r.ran(0, 820);
+    r.lost(2, Race::Loss::NoRings, 300);
+    std::vector<Race::Player> facts;
+    for (int p = 0; p < 3; ++p) facts.push_back(r.player(p));
+    Race t;
+    t.take(facts, r.end(), r.winner());
+    CHECK_STR(ranks(t), ranks(r));
+    CHECK_STR(t.headline(), r.headline());
+    for (int p = 0; p < 3; ++p) CHECK_STR(t.time_text(p), r.time_text(p));
+}
+
+TEST(vs_race, a_pause_by_several_is_held_until_the_last_lets_go) {
+    vs_race::Rules r;
+    vs_race::Pause p;
+    p.begin();
+    p.hold(3, true, r);
+    p.hold(1, true, r);
+    p.hold(2, true, r);
+    CHECK_EQ(p.by(), 3);
+    p.hold(3, false, r);
+    CHECK_EQ(p.by(), 1);
+    p.hold(1, false, r);
+    p.hold(99, true, r);   // nobody
+    p.hold(-1, true, r);
+    CHECK_EQ(p.by(), 2);
+    p.hold(2, false, r);
+    CHECK(!p.frozen());
+}
+
+TEST(vs_race, three_and_four_players_share_the_window_in_a_grid) {
+    std::vector<vs_race::Rect> c;
+    vs_race::cells(vs_race::Layout::Auto, 1, 1920, 1080, 1.78f, 4, c);
+    CHECK_EQ(c.size(), size_t(1));
+    CHECK_EQ(int(c[0].w), 1920);
+    vs_race::Rect two[2];
+    const vs_race::Layout l = vs_race::split(vs_race::Layout::Auto, 1920, 1080, 2.0f, 4, two);
+    CHECK(vs_race::cells(vs_race::Layout::Auto, 2, 1920, 1080, 2.0f, 4, c) == l);
+    CHECK_EQ(c.size(), size_t(2));
+    CHECK_EQ(int(c[1].y), int(two[1].y));
+    for (int n : {3, 4}) {   // three leave the fourth cell for the standings
+        vs_race::cells(vs_race::Layout::SideBySide, n, 1920, 1080, 2.0f, 4, c);
+        CHECK_EQ(c.size(), size_t(4));
+        for (const vs_race::Rect& r : c) {
+            CHECK_EQ(int(r.w), 958);
+            CHECK_EQ(int(r.h), 538);
+        }
+        CHECK_EQ(int(c[1].x), 962);
+        CHECK_EQ(int(c[1].y), 0);
+        CHECK_EQ(int(c[2].x), 0);
+        CHECK_EQ(int(c[2].y), 542);
     }
-    CHECK_STR(answer, why);
-    CHECK(host.phase() == net::VsLink::Phase::Waiting);
-}
-
-TEST(vs_link, a_start_larger_than_any_save_state_is_not_taken) {
-    // A peer cannot make this side set aside more than kVsMaxStateSize.
-    net::LoopbackNetwork::Conditions c;
-    Pair p(c, 3);
-    for (int i = 0; i < 200 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
-    CHECK(p.guest.phase() == net::VsLink::Phase::Racing);
-    p.host.set_start(fake_state(net::kVsMaxStateSize + 1, 1));
-    for (int i = 0; i < 200; ++i) p.step();
-    CHECK(!p.guest.their_start_ready());
-    CHECK(p.guest.their_start().empty() || p.guest.their_start().size() <= net::kVsMaxStateSize);
-}
-
-TEST(vs_link, a_player_who_leaves_is_heard_at_once) {
-    net::LoopbackNetwork::Conditions c;
-    c.latency_ms = 20;
-    Pair p(c, 3);
-    for (int i = 0; i < 100 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
-    CHECK(p.guest.phase() == net::VsLink::Phase::Racing);
-    p.guest.leave(p.now);
-    CHECK(p.guest.end() == net::VsLink::End::Left);
-    for (int i = 0; i < 10; ++i) p.step();
-    CHECK(p.host.phase() == net::VsLink::Phase::Ended);
-    CHECK(p.host.end() == net::VsLink::End::OtherLeft);
-}
-
-TEST(vs_link, silence_ends_the_race) {
-    net::LoopbackNetwork::Conditions c;
-    c.latency_ms = 20;
-    Pair p(c, 5);
-    for (int i = 0; i < 100 && p.guest.phase() != net::VsLink::Phase::Racing; ++i) p.step();
-    CHECK(p.host.phase() == net::VsLink::Phase::Racing);
-    // The guest is gone without a word (its cable pulled): only the host
-    // runs from here.
-    for (int i = 0; i < 400; ++i) {
-        p.now += 16;
-        p.net.set_now(double(p.now));
-        p.host.update(p.now);
-    }
-    CHECK(p.host.phase() == net::VsLink::Phase::Ended);
-    CHECK(p.host.end() == net::VsLink::End::Lost);
-}
-
-TEST(vs_link, another_rom_is_turned_away) {
-    net::LoopbackNetwork::Conditions c;
-    Pair p(c, 9, "another rom");
-    for (int i = 0; i < 100 && p.guest.phase() == net::VsLink::Phase::Connecting; ++i) p.step();
-    CHECK(p.guest.phase() == net::VsLink::Phase::Ended);
-    CHECK(p.guest.end() == net::VsLink::End::Rejected);
-    CHECK(!p.guest.end_reason().empty());
-    CHECK(p.host.phase() == net::VsLink::Phase::Waiting);  // still there for the right player
-}
-
-TEST(vs_link, a_host_that_never_answers) {
-    net::LoopbackNetwork::Conditions c;
-    net::LoopbackNetwork net(c, 1);
-    net::VsLink guest;
-    guest.join(net.make(1), net::LoopbackNetwork::endpoint(0), identity(), net::VsTeam{}, net::VsLink::Options{}, 1);
-    for (uint32_t now = 1; now < 20000; now += 16) {
-        net.set_now(double(now));
-        guest.update(now);
-    }
-    CHECK(guest.phase() == net::VsLink::Phase::Ended);
-    CHECK(guest.end() == net::VsLink::End::Lost);
+    std::vector<std::vector<uint32_t>> px;
+    std::vector<const uint32_t*> pics;
+    for (uint32_t i = 1; i <= 4; ++i) px.emplace_back(size_t(kScreenWidth) * kScreenHeight, i * 0x111111u);
+    for (auto& x : px) pics.push_back(x.data());
+    std::vector<uint32_t> out;
+    int w = 0, h = 0;
+    vs_race::join(pics, {320, 320, 320, 320}, {224, 224, 224, 224}, 4, out, w, h);
+    CHECK_EQ(w, 644);
+    CHECK_EQ(h, 452);
+    CHECK_EQ(out[0] & 0xFFFFFFu, 0x111111u);
+    CHECK_EQ(out[size_t(w - 1)] & 0xFFFFFFu, 0x222222u);
+    CHECK_EQ(out[size_t(h - 1) * size_t(w)] & 0xFFFFFFu, 0x333333u);
+    CHECK_EQ(out.back() & 0xFFFFFFu, 0x444444u);
 }

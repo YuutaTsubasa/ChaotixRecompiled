@@ -1693,7 +1693,7 @@ TEST(menu, vs_rules_and_names_page_and_its_settings) {
     CHECK(select_row(m, "RACE ENDS"));
     m.on_key(SDLK_RIGHT);
     m.on_key(SDLK_RIGHT);
-    CHECK_STR(m.selected_value(), "BOTH FINISH");
+    CHECK_STR(m.selected_value(), "ALL FINISH");
     CHECK(select_row(m, "1P NAME"));
     CHECK_STR(m.selected_value(), "TYPE ONE");
     m.on_key(SDLK_RETURN);
