@@ -3139,6 +3139,46 @@ void vs_leave(App& app) {
     vs_finish(app);
 }
 
+// An autotest runs as fast as it goes, each program at its own speed, and its
+// script counts this program's frames. For the scripts of an online race
+// (--vs-ready) to mean the same moment on every side, no frames go by in the
+// lobby until the race starts, nor far ahead of the slowest one still racing
+// or before their start has come. Somebody who stands still is not waited for
+// long.
+bool vs_autotest_waits(App& app) {
+    App::Vs& v = app.vs;
+    if (!app.autotest_frames || !app.cli_vs_ready || !v.on || !v.online) return false;
+    constexpr uint32_t kAhead = 30, kStartBy = 300;
+    constexpr uint64_t kStandsStillMs = 3000, kLobbyMs = 60000;
+    static uint64_t since = 0;      // what is waited for last changed then
+    static uint64_t seen = 0;
+    const uint64_t now = SDL_GetTicks();
+    const net::VsLink::Phase p = v.link.phase();
+    uint64_t key = 0, limit = kStandsStillMs;
+    bool wait = false;
+    if (p == net::VsLink::Phase::Racing && v.games && v.game[0].follow.active() && !v.pause.frozen()) {
+        const uint32_t mine = v.game[0].follow.frames();
+        for (int n = 0; n < v.players; ++n) {
+            const App::Vs::Racer& r = v.racer[n];
+            if (r.here >= 0) continue;
+            const net::VsProgress& g = v.link.progress(n);
+            if (g.left) continue;
+            if (!r.ghost_on && !r.ghost_refused && mine > kStartBy) wait = true;
+            if (!g.out && !g.goal && g.loss == vs_race::Race::Loss::None && mine > g.frames + kAhead) wait = true;
+            key = key * 1000003 + g.frames + uint64_t(v.link.start_progress(n) * 1000.0f);
+        }
+    } else if (p != net::VsLink::Phase::Racing && p != net::VsLink::Phase::Ended && (v.race_seen == 0 || v.link.is_ready())) {
+        wait = true;
+        key = 1 + v.link.devices().size();
+        limit = kLobbyMs;
+    }
+    if (!wait || key != seen) {
+        seen = key;
+        since = now;
+    }
+    return wait && now - since < limit;
+}
+
 // Once a pass round the main loop, after the frames: the referee.
 void vs_pass(App& app) {
     App::Vs& v = app.vs;
@@ -5567,7 +5607,12 @@ int main(int argc, char** argv) {
                 if (autotest && !app.fast_forward) accumulator -= frame_ticks * std::max(plan.frames, 1);
             }
         }
-        while (!netplay_owns(app) && steps < (autotest ? autotest_batch : plan.frames)) {
+        const bool vs_waits = vs_autotest_waits(app);
+        if (vs_waits) {
+            accumulator = 0;
+            SDL_Delay(1);
+        }
+        while (!netplay_owns(app) && !vs_waits && steps < (autotest ? autotest_batch : plan.frames)) {
             if (autotest && app.m->frame_count + app.held_frames >= app.autotest_frames) break;
             if (app.jukebox_open) {
                 // The music player's frame instead of the game's.
