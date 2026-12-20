@@ -139,7 +139,7 @@ def main():
             check(re.search(r"^vs: result: PLAYER 2 WINS$", out, re.M) is not None,
                   "%s: the bonus stage is not leaving the race (player 2 wins at the goal)" % mode, out)
             goals = re.findall(r"^vs: player (\d) \(.*\): goal at frame (\d+), (\S+)$", out, re.M)
-            check(goals == [("1", "4527", "0'48\"63"), ("2", "4516", "0'34\"60")],
+            check(goals == [("1", "4527", "0'48\"63"), ("2", "4516", "0'34\"58")],
                   "%s: both reach the goal; player 1's time is the HUD's, the bonus stage counted" % mode, out)
             trip = re.search(r"^vs: player 1: 1 trip\(s\) into the bonus stage, 1 back; drawn for the other while "
                              r"there on (\d+) frames, the other drawn over it there on (\d+); the other drew it on "

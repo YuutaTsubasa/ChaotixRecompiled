@@ -1,6 +1,7 @@
 // User settings (Config/chaotix.ini). Plain "key = value" lines grouped in
 // [Sections]; unknown keys are preserved on save.
 #pragma once
+#include "frontend/vs_limits.h"
 #include "frontend/fast_forward.h"
 #include "renderer/viewport.h"
 #include "runtime/mod_packs.h"
@@ -128,7 +129,9 @@ struct Config {
     int rumble = 0;
     // What drives each player: "auto" (the keyboard and every gamepad the
     // other player has not claimed), "keyboard", "pad1".."padN", or "none".
-    std::string device[2] = {"auto", "none"};
+    // Players 3 and on play only in a VS RACE on one screen (issue #203), where
+    // several on "auto" share the gamepads out (input/device_assign.h).
+    std::string device[kVsMaxPlayers];
     // The gamepad button that opens this menu (Escape's counterpart). Only
     // buttons the emulated 6-button pad does not use are offered, so binding
     // one never costs the game a button. SDL gamepad button name, "back"
@@ -166,6 +169,14 @@ struct Config {
     std::map<std::string, std::string> keys2;
     std::map<std::string, std::string> pads;
     std::map<std::string, std::string> pads2;
+    // Player 3's and on (VS RACE): player 1's keys to begin with.
+    std::map<std::string, std::string> more_keys[kVsMaxPlayers];
+    std::map<std::string, std::string> more_pads[kVsMaxPlayers];
+    // A player's, from 0.
+    std::map<std::string, std::string>& keys_of(int p) { return p <= 0 ? keys : p == 1 ? keys2 : more_keys[p]; }
+    std::map<std::string, std::string>& pads_of(int p) { return p <= 0 ? pads : p == 1 ? pads2 : more_pads[p]; }
+    const std::map<std::string, std::string>& keys_of(int p) const { return p <= 0 ? keys : p == 1 ? keys2 : more_keys[p]; }
+    const std::map<std::string, std::string>& pads_of(int p) const { return p <= 0 ? pads : p == 1 ? pads2 : more_pads[p]; }
     // [TimeAttack] The selection the front end offers next time, so a run can
     // be repeated without setting it all up again. Values are the game's own
     // (runtime/stage_select.h).
@@ -257,8 +268,13 @@ struct Config {
     int vs_place = 0;
     int vs_level = 1;
     int vs_time = 0;
-    int vs_player[2] = {2, 0};   // KNUCKLES, MIGHTY
-    int vs_combi[2] = {7, 3};    // ESPIO, CHARMY BEE
+    int vs_player[kVsMaxPlayers];   // set_defaults: KNUCKLES, MIGHTY, VECTOR, ESPIO
+    int vs_combi[kVsMaxPlayers];    // ESPIO, CHARMY BEE, MIGHTY, KNUCKLES
+    // How many play on one screen; online, how many this device brings, and
+    // for how many the host opens the race.
+    int vs_players = 2;
+    int vs_here = 1;
+    int vs_up_to = kVsMaxPlayers;
     int vs_layout = 0;
     // Its rules (online, the host's; vs_race::Rules), the players' names
     // (online, player 1's is this side's; vs_race::clean_name), and whether
@@ -267,7 +283,7 @@ struct Config {
     int vs_end = 0;              // vs_race::EndRule
     bool vs_bosses = true;
     bool vs_ringless = false;
-    std::string vs_name[2];
+    std::string vs_name[kVsMaxPlayers];
     bool vs_show_names = true;
     // [Debug]
     bool debug_overlay = false;

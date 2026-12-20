@@ -47,16 +47,24 @@ struct Sh2Entry {
 };
 
 // Native call depth guard: guest calls become native calls; past this depth
-// control returns to the dispatcher instead.
-extern int g_depth;
+// control returns to the dispatcher instead. Counted per CPU (`c` is the state
+// every generated function is given), so that several machines can run
+// generated code at the same time, each on its own thread (issue #203). The
+// generated code names it g_depth, and the cycles below g_idle_skipped.
+inline int& depth_of(m68k::State* c) { return c->depth; }
+SH2_INLINE int& depth_of(sh2::State* c) { return c->depth; }
+#define g_depth depth_of(c)
 constexpr int kMaxDepth = 64;
 
 // Wait loops are fast-forwarded in closed form (the default). Off, generated
 // code runs every iteration, as the interpreter does: the same result, more
 // slowly (chaotix_headless --no-idle-skip, for comparison; issue #62).
 extern bool g_idle_skip;
-// Cycles charged that way, per CPU (0 = 68K, 1/2 = master/slave SH-2).
-extern uint64_t g_idle_skipped[3];
+// Cycles charged that way in the machine `c` belongs to, per CPU (0 = 68K,
+// 1/2 = master/slave SH-2).
+uint64_t* idle_skipped_of(const m68k::State* c);
+uint64_t* idle_skipped_of(const sh2::State* c);
+#define g_idle_skipped idle_skipped_of(c)
 
 inline bool m68k_ok(const m68k::State* c) {
     return c->cycles > 0 && !c->stopped && !(c->irq_level && (c->irq_level > c->imask || c->irq_level == 7));

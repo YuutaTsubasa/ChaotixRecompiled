@@ -234,7 +234,18 @@ a run's clock steps by the counter's change less that one, frame by frame as
 differences, because `FFAEEC` starts near 65535 and wraps within a few seconds
 of stopped time.
 
-The lesson is the one the attract-demo mistake taught as well, twice over: a
+And that was not the whole of it either. In eight levels (BOTANIC BASE 5,
+AMAZING ARENA 3 and 4, TECHNO TOWER 5, MARINA MADNESS 2, 4 and 5, TRAINING 3)
+`FFAEEC` holds something else: it jumps by tens of thousands as the level
+starts, and in some of them all through play. The time came out below zero,
+shown as `0'00"00`, in VS RACE, TIME ATTACK and the speedrun timer alike
+(found with a VS RACE on BOTANIC BASE 5, issue #203). None of this
+reconstruction is needed: the game keeps the time it draws in `FFE010`,
+minutes, seconds and frames, stopped in a pause and at the goal. Compared over
+every level, the two agreed wherever the old way worked, and the run's clock is
+now `FFE010`. `FFE052` only says that play has begun.
+
+The lesson is the one the attract-demo mistake taught as well, three times over: a
 variable that matches in every run you tried can still be the wrong variable,
 if every run you tried was the same kind of run. `src/frontend/time_attack.cpp`
 is where this now lives, and the frontend's TIME ATTACK records the result.

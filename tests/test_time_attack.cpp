@@ -30,23 +30,21 @@ void put_scene(Machine& m, unsigned place, unsigned level) {
     wr16(m, 0xDFF2, place);
     wr16(m, 0xDFF4, level);
 }
-// A level counting from `base`: the engine's counter at `counter`, FFE052
-// holding the frames since the clock started, and `stopped` frames of stopped
-// clock behind it.
-void put_clock(Machine& m, uint32_t counter, unsigned base, unsigned stopped) {
-    wr32(m, stage_select::kFrameCounter, counter);
-    wr16(m, stage_select::kSinceStart, counter > base ? unsigned(counter - base) : 0u);
-    wr16(m, stage_select::kStoppedFrames, stopped);
+// A level in play: FFE052 at `since`, and the game's own timer, as the HUD
+// draws it (minutes, seconds, frames), at `frames`.
+void put_clock(Machine& m, unsigned since, unsigned frames) {
+    wr16(m, stage_select::kSinceStart, since);
+    wr16(m, time_attack::kHudClock, (frames / 3600) << 12 | (frames / 60 % 60) << 6 | frames % 60);
 }
 
-// Enough frames of a steadily climbing clock for the start to be worked out.
-void settle_start(Machine& m, time_attack::Run& run, uint32_t counter, unsigned base,
-                  unsigned stopped) {
-    for (int i = 0; i <= stage_select::kCalibrationFrames; ++i) {
-        put_clock(m, counter + uint32_t(i), base, stopped);
+// Enough frames of play for the run to know that the clock is running.
+void settle_start(Machine& m, time_attack::Run& run) {
+    for (unsigned i = 0; i <= unsigned(stage_select::kCalibrationFrames); ++i) {
+        put_clock(m, 1 + i, i);
         run.update(m);
     }
 }
+constexpr int kLag = stage_select::kHudLag;
 
 } // namespace
 
@@ -64,28 +62,28 @@ TEST(time_attack, the_time_is_what_the_level_counts_from) {
     CHECK(!run.update(m));
     CHECK(!run.started);
 
-    // Taken, and the level's entry sequence is playing: the engine's counter
-    // is already running but the level has not begun counting yet.
+    // Taken, and the level's entry sequence is playing: FFE052 and the timer
+    // hold what the scene before left in them, and nothing counts yet.
     m.stage_pending = false;
     put_scene(m, 4, 3);
-    put_clock(m, 1000, 1004, 0xFF00);
+    put_clock(m, 77, 1234);
     CHECK(!run.update(m));
     CHECK(run.started);
-    CHECK_EQ(run.time, 0);       // never negative
+    CHECK(!run.timed());
+    CHECK_EQ(run.time, 0);
 
-    // Play. Once the clock has been climbing steadily the start is known, and
-    // the time is the counter less it.
-    settle_start(m, run, 1005, 1004, 0xFF00);
-    put_clock(m, 1300, 1004, 0xFF00);
+    // Play: the time is the game's own, the HUD's lag added for format_time.
+    settle_start(m, run);
+    CHECK(run.timed());
+    put_clock(m, 1, 296);   // a press puts FFE052 back, not the timer
     CHECK(!run.update(m));
-    CHECK_EQ(run.time, 296);
+    CHECK_EQ(run.time, 296 + kLag);
 }
 
-TEST(time_attack, frames_the_game_was_stopped_for_are_not_the_players_time) {
-    // The engine's counter runs on while the game's own clock is stopped --
-    // pause it and the HUD holds still while the counter does not. The game
-    // counts those frames, and so must a run, or a record would include the
-    // pause (measured: 600 frames of pause, 600 frames of counter).
+TEST(time_attack, a_level_that_uses_the_stopped_frames_word_for_itself_is_still_timed) {
+    // FFAEEC was taken for the frames the clock was stopped. In eight levels
+    // (BOTANIC BASE 5 and AMAZING ARENA 3 of them) the game keeps something
+    // else there, and the time came out as 0'00"00.
     auto mp = std::make_unique<Machine>();
     Machine& m = *mp;
     stage_select::Request r;
@@ -93,25 +91,15 @@ TEST(time_attack, frames_the_game_was_stopped_for_are_not_the_players_time) {
     run.begin(r);
     m.stage_pending = false;
     put_scene(m, r.place, r.level);
-    put_clock(m, 1000, 1000, 0xFF00);
     CHECK(!run.update(m));
-    settle_start(m, run, 1001, 1000, 0xFF00);
-
-    put_clock(m, 1100, 1000, 0xFF00);
-    CHECK(!run.update(m));
-    CHECK_EQ(run.time, 100);
-
-    // Six hundred frames during which the game was stopped: the counter moves
-    // and so does the count of stopped frames, which wraps past 65535 on the
-    // way (it starts near the top).
-    put_clock(m, 1700, 1000, uint16_t(0xFF00 + 600));
-    CHECK(!run.update(m));
-    CHECK_EQ(run.time, 100);
-
-    // And playing again.
-    put_clock(m, 1750, 1000, uint16_t(0xFF00 + 600));
-    CHECK(!run.update(m));
-    CHECK_EQ(run.time, 150);
+    settle_start(m, run);
+    for (unsigned i = 3; i < 600; ++i) {
+        wr32(m, 0xE002, 100000 + i);
+        wr16(m, 0xAEEC, i % 7 * 9001);
+        put_clock(m, i, i);
+        CHECK(!run.update(m));
+        CHECK_EQ(run.time, int(i) + kLag);
+    }
 }
 
 TEST(time_attack, a_run_ends_when_the_game_moves_the_player_on) {
@@ -122,19 +110,18 @@ TEST(time_attack, a_run_ends_when_the_game_moves_the_player_on) {
     run.begin(r);
     m.stage_pending = false;
     put_scene(m, r.place, r.level);
-    put_clock(m, 1000, 1000, 0);
     CHECK(!run.update(m));
-    settle_start(m, run, 1001, 1000, 0);
-    put_clock(m, 1600, 1000, 0);
+    settle_start(m, run);
+    put_clock(m, 600, 600);
     CHECK(!run.update(m));
-    CHECK_EQ(run.time, 600);
+    CHECK_EQ(run.time, 600 + kLag);
 
     // The game sends the player to its lobby, which is how a run ends however
     // it ended.
     put_scene(m, stage_select::kLobbyPlace, 0);
     CHECK(run.update(m));
     CHECK(!run.running);
-    CHECK_EQ(run.time, 600);     // the time it had, not the lobby's
+    CHECK_EQ(run.time, 600 + kLag);     // the time it had, not the lobby's
     CHECK(!run.timed_out());
     CHECK(!run.update(m));       // and it only ends once
 }
@@ -147,10 +134,9 @@ TEST(time_attack, a_run_that_hit_the_levels_own_limit_is_not_a_time) {
     run.begin(r);
     m.stage_pending = false;
     put_scene(m, r.place, r.level);
-    put_clock(m, 100, 100, 0);
     run.update(m);
-    settle_start(m, run, 101, 100, 0);
-    put_clock(m, uint32_t(100 + stage_select::kTimeLimit), 100, 0);
+    settle_start(m, run);
+    put_clock(m, 1, unsigned(stage_select::kTimeLimit));   // $A000, ten minutes
     run.update(m);
     put_scene(m, stage_select::kLobbyPlace, 0);
     CHECK(run.update(m));
@@ -158,8 +144,8 @@ TEST(time_attack, a_run_that_hit_the_levels_own_limit_is_not_a_time) {
 }
 
 TEST(time_attack, the_tally_after_the_goal_is_not_the_players_time) {
-    // Reaching the goal stops the game's clock while its frame counter runs on
-    // through twenty-odd seconds of tally. A player's run showed 0'34"66 and
+    // Reaching the goal stops the game's clock through twenty-odd seconds of
+    // tally. A player's run showed 0'34"66 and
     // was recorded as 0'53"26 until this was noticed.
     auto mp = std::make_unique<Machine>();
     Machine& m = *mp;
@@ -168,65 +154,55 @@ TEST(time_attack, the_tally_after_the_goal_is_not_the_players_time) {
     run.begin(r);
     m.stage_pending = false;
     put_scene(m, r.place, r.level);
-    put_clock(m, 1000, 1000, 0);
     CHECK(!run.update(m));
-    settle_start(m, run, 1001, 1000, 0);
-    put_clock(m, 1500, 1000, 0);
+    settle_start(m, run);
+    put_clock(m, 500, 500);
     CHECK(!run.update(m));
-    CHECK_EQ(run.time, 500);
+    CHECK_EQ(run.time, 500 + kLag);
 
-    // The goal. The clock settles a few frames later, then holds.
+    // The goal. The clock settles within a few frames, then holds.
     m.wram[stage_select::kReachedGoal] = 0xFF;
-    for (int i = 1; i <= stage_select::kGoalSettle; ++i) {
-        put_clock(m, uint32_t(1500 + i), 1000, 0);
-        CHECK(!run.update(m));
-    }
+    put_clock(m, 501, 501);
+    for (int i = 1; i <= stage_select::kGoalSettle; ++i) CHECK(!run.update(m));
     CHECK(run.finished);
-    CHECK_EQ(run.time, 500 + stage_select::kGoalSettle);
+    CHECK_EQ(run.time, 501 + kLag);
 
-    // Everything after that is the tally, however long the game takes.
-    for (int i = 0; i < 1200; ++i) {
-        put_clock(m, uint32_t(1500 + stage_select::kGoalSettle + i), 1000, 0);
+    // Everything after that is the tally, however long the game takes and
+    // whatever it does with its timer.
+    for (unsigned i = 0; i < 1200; ++i) {
+        put_clock(m, 502 + i, i);
         CHECK(!run.update(m));
     }
-    CHECK_EQ(run.time, 500 + stage_select::kGoalSettle);
+    CHECK_EQ(run.time, 501 + kLag);
 
     put_scene(m, stage_select::kLobbyPlace, 0);
     CHECK(run.update(m));
-    CHECK_EQ(run.time, 500 + stage_select::kGoalSettle);
+    CHECK_EQ(run.time, 501 + kLag);
 }
 
 // The level engine's routine (FFC032): a level being played, or the bonus
 // stage from the moment its ring is touched until the player is back.
 void put_routine(Machine& m, uint32_t routine) { wr32(m, time_attack::kSceneRoutine, routine); }
 constexpr uint32_t kLevelRoutine = 0x884D58;
-// The HUD's clock (FFE010): minutes, seconds, frames.
-void put_hud(Machine& m, unsigned frames) {
-    wr16(m, time_attack::kHudClock, (frames / 3600) << 12 | (frames / 60 % 60) << 6 | frames % 60);
-}
 
 // A run through a level that the player leaves for the bonus stage (issue
-// #203) at counter 1600, HUD 596: the routine turns to the bonus stage's, the
+// #203) with the timer at 596: the routine turns to the bonus stage's, the
 // stage loads as WORLD ENTRANCE 3 for a moment and then reads the level's
-// zone again, and the counter runs on (900 frames) while the HUD counts 400
-// (the stage runs at half rate, and its way in and out stands still). Back in
+// zone again, and 900 frames pass while the timer counts 400 (the stage runs
+// at half rate, and its way in and out stands still). Back in
 // the level, FFE052 starts again from zero.
 void through_a_bonus_stage(Machine& m, time_attack::Run& run, bool& ended) {
     stage_select::Request r = run.request;
     m.stage_pending = false;
     put_routine(m, kLevelRoutine);
     put_scene(m, r.place, r.level);
-    put_clock(m, 1000, 1000, 0);
     run.update(m);
-    settle_start(m, run, 1001, 1000, 0);
-    put_clock(m, 1600, 1000, 0);
-    put_hud(m, 596);
+    settle_start(m, run);
+    put_clock(m, 596, 596);
     ended = run.update(m);
     put_routine(m, time_attack::kBonusRoutine);
     for (int i = 1; i <= 900 && !ended; ++i) {
-        put_clock(m, uint32_t(1600 + i), 1000, 0);
-        wr16(m, stage_select::kSinceStart, unsigned(i % 30));
-        put_hud(m, 596 + std::min(400u, unsigned(std::max(0, i - 50)) * 400 / 800));
+        put_clock(m, unsigned(i % 30), 596 + std::min(400u, unsigned(std::max(0, i - 50)) * 400 / 800));
         put_scene(m, i >= 30 && i < 60 ? stage_select::kLobbyPlace : r.place, i >= 30 && i < 60 ? 3 : r.level);
         ended = run.update(m);
     }
@@ -257,25 +233,18 @@ TEST(time_attack, a_race_goes_on_through_the_bonus_stage_on_the_levels_own_clock
     CHECK(!ended);
     CHECK(run.running);
     CHECK(run.away);          // still in the bonus stage
-    CHECK(run.been_away);
-    // Back in the level (the HUD stood still on the way back).
+    // Back in the level (the timer stood still on the way back).
     put_routine(m, kLevelRoutine);
     put_scene(m, r.place, r.level);
     for (int i = 1; i <= 300; ++i) {
-        put_clock(m, uint32_t(2500 + i), 1000, 0);
-        wr16(m, stage_select::kSinceStart, unsigned(i));   // from zero again: not the level's start
-        put_hud(m, 996 + unsigned(i));
+        put_clock(m, unsigned(i), 996 + unsigned(i));   // FFE052 from zero again, the timer not
         CHECK(!run.update(m));
     }
     CHECK(!run.away);
-    CHECK_EQ(run.start_at, 1000u);
     // The goal: the HUD stops there; the time is what it shows, 0'21"60
-    // (1296 frames), not the counter's 1800 (the bonus stage counted in full).
+    // (1296 frames), not the 1800 frames that passed.
     m.wram[stage_select::kReachedGoal] = 0xFF;
-    for (int i = 1; i <= stage_select::kGoalSettle + 10; ++i) {
-        put_clock(m, uint32_t(2800 + i), 1000, 0);
-        CHECK(!run.update(m));
-    }
+    for (int i = 1; i <= stage_select::kGoalSettle + 10; ++i) CHECK(!run.update(m));
     CHECK(run.finished);
     CHECK_STR(stage_select::format_time(run.time), std::string("0'21\"60"));
     CHECK_EQ(run.time, 1296 + stage_select::kHudLag);
@@ -303,17 +272,16 @@ TEST(time_attack, a_goal_flag_left_set_by_whatever_came_before_is_ignored) {
     m.stage_pending = false;
     put_scene(m, r.place, r.level);
     m.wram[stage_select::kReachedGoal] = 0xFF;   // already set as the run starts
-    put_clock(m, 1000, 1000, 0);
     CHECK(!run.update(m));
-    settle_start(m, run, 1001, 1000, 0);
-    for (int i = 1; i <= 600; ++i) {
-        put_clock(m, uint32_t(1000 + i), 1000, 0);
+    settle_start(m, run);
+    for (unsigned i = 3; i <= 600; ++i) {
+        put_clock(m, i, i);
         CHECK(!run.update(m));
     }
     // It only counts as the goal once it is seen to arrive, so this run is
     // still going and still being timed.
     CHECK(!run.finished);
-    CHECK_EQ(run.time, 600);
+    CHECK_EQ(run.time, 600 + kLag);
 }
 
 TEST(time_attack, records_keep_only_the_quickest) {

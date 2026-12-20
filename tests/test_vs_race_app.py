@@ -31,6 +31,8 @@ import zlib
 from pathlib import Path
 
 EXE, ROM = (Path(p).resolve() for p in sys.argv[1:3])
+# A real gamepad connected to this PC is not read for any player.
+NOBODY = "[Achievements]\nEnabled = false\n[Input]\n" + "".join("Device%d = none\n" % p for p in range(1, 5))
 
 
 def read_png(path):
@@ -97,7 +99,7 @@ def main():
         (store / "Config").mkdir(parents=True)
         # Device1 = none: a real gamepad connected to this PC is not read, so one
         # in use does not walk player 1 away from where the test needs it.
-        (store / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[Input]\nDevice1 = none\n", encoding="utf-8")
+        (store / "Config" / "chaotix.ini").write_text(NOBODY, encoding="utf-8")
         env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_AUDIODRIVER="dummy",
                    SDL_RENDER_DRIVER="software")
         for window, layout in (("1280x720", "stacked"), ("1440x405", "side")):
@@ -150,7 +152,7 @@ def main():
         def settings(name, text):
             d = Path(tmp) / name
             (d / "Config").mkdir(parents=True)
-            (d / "Config" / "chaotix.ini").write_text("[Achievements]\nEnabled = false\n[Input]\nDevice1 = none\n[VsRace]\n" + text,
+            (d / "Config" / "chaotix.ini").write_text(NOBODY + "[VsRace]\n" + text,
                                                       encoding="utf-8")
             return [str(EXE), "--user-dir", str(d), "--windowed", "--window-size", "1280x720", "--vs-race",
                     "100:0:1:0:2:7:0:3"]
@@ -184,14 +186,14 @@ def main():
             s.bind(("", 0))
             port = s.getsockname()[1]
         host = subprocess.Popen(settings("host", "Name1 = KNUX\nHitWithNoRingsLoses = true\n") +
-                                ["--autotest", "7000", "--vs-host", str(port), "--keys",
+                                ["--autotest", "7000", "--vs-ready", "2", "--vs-host", str(port), "--keys",
                                  "700:escape,950:escape,5200:return", str(ROM)],
                                 cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 errors="replace")
         try:
             code, guest = vs_lines(settings("guest", "Name1 = RGX-203\nPausing = false\n") +
-                                   ["--autotest", "7000", "--vs-join", "127.0.0.1:%d" % port, "--keys",
-                                    "1500:escape,1520:down,1540:return,1560:return,5400:return"])
+                                   ["--autotest", "7000", "--vs-ready", "2", "--vs-join", "127.0.0.1:%d" % port, "--keys",
+                                    "1500:escape,1800:down,1820:return,1840:return,5400:return"])
             out, _ = host.communicate(timeout=300)
         finally:
             if host.poll() is None:
@@ -209,13 +211,13 @@ def main():
             s.bind(("", 0))
             port = s.getsockname()[1]
         host = subprocess.Popen(settings("host2", "Name1 = KNUX\n") +
-                                ["--autotest", "5000", "--vs-host", str(port), "--press", "2000:start:4", "--keys",
+                                ["--autotest", "5000", "--vs-ready", "2", "--vs-host", str(port), "--press", "2000:start:4", "--keys",
                                  "2040:down,2060:return,2080:return", str(ROM)],
                                 cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 errors="replace")
         try:
             code, guest = vs_lines(settings("guest2", "Name1 = RGX-203\n") +
-                                   ["--autotest", "5000", "--vs-join", "127.0.0.1:%d" % port, "--keys",
+                                   ["--autotest", "5000", "--vs-ready", "2", "--vs-join", "127.0.0.1:%d" % port, "--keys",
                                     "940:escape"])
             out, _ = host.communicate(timeout=300)
         finally:
@@ -224,25 +226,68 @@ def main():
         check(re.search(r"paused by RGX-203 at race frame (\d+)[\s\S]*YOU surrendered at race frame \1\b", out) is not None
               and "YOU WIN - KNUX SURRENDERED" in guest,
               "START opens the page while the other side has it paused, and giving up works", out + guest)
-        # Between races one side starts a game of its own, and the other goes
-        # away: the game goes on, only the connection is over.
+        # Between races a player who joined starts a game of their own, and the
+        # host goes away: the game goes on, only the connection is over.
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.bind(("", 0))
             port = s.getsockname()[1]
         host = subprocess.Popen(settings("host3", "Name1 = KNUX\n") +
-                                ["--autotest", "6000", "--vs-host", str(port), "--press", "1500:start:4", "--keys",
-                                 "1540:down,1560:return,1580:return,2600:escape,2640:return,2680:return", str(ROM)],
+                                ["--autotest", "4000", "--vs-ready", "2", "--vs-host", str(port), str(ROM)],
                                 cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 errors="replace")
         try:
             code, guest = vs_lines(settings("guest3", "Name1 = RGX-203\n") +
-                                   ["--autotest", "4000", "--vs-join", "127.0.0.1:%d" % port])
+                                   ["--autotest", "6000", "--vs-ready", "2", "--vs-join", "127.0.0.1:%d" % port,
+                                    "--press", "1500:start:4", "--keys",
+                                    "1540:down,1560:return,1580:return,2600:escape,2640:return,2680:return"])
             out, _ = host.communicate(timeout=300)
         finally:
             if host.poll() is None:
                 host.kill()
-        check("still connected: race 1 over" in out and "this side's own game goes on" in out,
-              "a game of one's own between races goes on when the other side leaves", out + guest)
+        check("still connected: race 1 over" in guest and "this side's own game goes on" in guest,
+              "a game of one's own between races goes on when the host leaves", guest)
+        # Three programs, two players on the host and one each on the others.
+        # All but one give up, one after the other; the ranking is the same
+        # everywhere, and the first out sees the rest of the race.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("", 0))
+            port = s.getsockname()[1]
+        join = ["--vs-join", "127.0.0.1:%d" % port, "--vs-ready", "4"]
+        give_up = lambda f: "%d:escape,%d:down,%d:return,%d:return" % (f, f + 60, f + 80, f + 100)
+        runs = {
+            "host": settings("four_a", "Name1 = KNUX\nName2 = RGX-203\nHostForUpTo = 4\n") +
+            ["--vs-host", str(port), "--vs-here", "2", "--vs-ready", "4", "--keys", give_up(3000), "--autotest", "4400"],
+            "thor": settings("four_b", "Name1 = THOR\n") + join + ["--keys", give_up(1500), "--autotest", "4100"],
+            "mac": settings("four_c", "Name1 = MAC\n") + join + ["--keys", give_up(2200), "--autotest", "4100"],
+        }
+        logs = {name: open(Path(tmp) / (name + ".log"), "w+", encoding="utf-8", errors="replace") for name in runs}
+        procs = {}
+        try:
+            for name, args in runs.items():
+                procs[name] = subprocess.Popen(args + [str(ROM)], cwd=tmp, env=env, stdout=logs[name],
+                                               stderr=subprocess.STDOUT)
+            for p in procs.values():
+                p.wait(timeout=300)
+        finally:
+            for p in procs.values():
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+        outs = {}
+        for name, f in logs.items():
+            f.seek(0)
+            outs[name] = f.read()
+            f.close()
+        # (The only player of a device is YOU to them.)
+        own = {"host": "", "thor": "THOR", "mac": "MAC"}
+        for name, out in outs.items():
+            ranked = [who if who != "YOU" else own[name] for who in
+                      re.findall(r"\[vs\] ranking: \S+ (\S+) ", out)]
+            check(re.search(r"race 1: .*, 4 players", out) is not None and
+                  len(re.findall(r"player \d's start arrived", out)) == (2 if name == "host" else 3),
+                  "2+1+1, %s: a race of four, with everyone else's ghost" % name, out)
+            check(ranked == ["RGX-203", "KNUX", "MAC", "THOR"], "2+1+1, %s: ranked %s" % (name, ranked), out)
+            check("still connected: race 1 over" in out, "2+1+1, %s: back in the lobby" % name, out)
     if failed:
         print("%d check(s) failed" % len(failed))
         return 1

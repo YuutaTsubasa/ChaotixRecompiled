@@ -1693,7 +1693,7 @@ TEST(menu, vs_rules_and_names_page_and_its_settings) {
     CHECK(select_row(m, "RACE ENDS"));
     m.on_key(SDLK_RIGHT);
     m.on_key(SDLK_RIGHT);
-    CHECK_STR(m.selected_value(), "BOTH FINISH");
+    CHECK_STR(m.selected_value(), "ALL FINISH");
     CHECK(select_row(m, "1P NAME"));
     CHECK_STR(m.selected_value(), "TYPE ONE");
     m.on_key(SDLK_RETURN);
@@ -1780,7 +1780,7 @@ TEST(menu, vs_race_page_between_two_races) {
     Menu::Hooks h;
     bool ready = false, hosting = false, between = true, again = false;
     h.vs_active = [&] { return between; };
-    h.vs_between = [&] { return between; };
+    h.vs_in_lobby = [&] { return between; };
     h.vs_hosting = [&] { return hosting; };
     h.vs_offer = [] { return std::vector<std::string>{"SPEED SLIDER 2, NOON", "NO BOSSES"}; };
     h.vs_ready = [&] { return ready; };
@@ -1790,7 +1790,7 @@ TEST(menu, vs_race_page_between_two_races) {
     m.set_hooks(h);
     m.open_front();
     m.show_page("vsrace");
-    CHECK_STR(m.selected_label(), "RACE AGAIN");
+    CHECK_STR(m.selected_label(), "READY TO RACE");
     m.on_key(SDLK_RETURN);
     CHECK(ready);
     CHECK_STR(m.selected_value(), "READY");
@@ -1808,6 +1808,145 @@ TEST(menu, vs_race_page_between_two_races) {
     m.show_page("vsrace");
     m.select_row("REMATCH");
     CHECK_STR(m.selected_label(), "REMATCH");
+}
+
+TEST(menu, vs_race_page_for_up_to_four) {
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    h.pad_count = [] { return 2; };
+    m.set_hooks(h);
+    m.open_front();
+    m.show_page("vsrace");
+    CHECK(select_row(m, "PLAYERS"));
+    CHECK_STR(m.selected_value(), "2");
+    CHECK(select_row(m, "2P PLAYER"));
+    CHECK(select_row(m, "PLAYERS"));
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_players, 3);
+    CHECK_STR(m.selected_label(), "PLAYERS");
+    CHECK(!select_row(m, "2P PLAYER"));     // more than two have a page of their own
+    CHECK(select_row(m, "CONTROLLERS"));
+    CHECK_STR(m.selected_value(), "2P HAS NONE");   // NONE to begin with; 1P and 3P are on AUTO
+    cfg.device[1] = "auto";
+    CHECK_STR(m.selected_value(), "ALL SET");
+    CHECK(select_row(m, "TEAMS"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "vsteams");
+    CHECK(!select_row(m, "4P PLAYER"));
+    CHECK(select_row(m, "3P PARTNER"));
+    const int before = cfg.vs_combi[2];
+    m.on_key(SDLK_LEFT);
+    CHECK(cfg.vs_combi[2] != before);
+    m.on_key(SDLK_ESCAPE);
+    CHECK_STR(m.page_name(), "vsrace");
+    CHECK(select_row(m, "PLAYERS"));
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_players, kVsMaxPlayers);
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_players, 2);            // round again
+    m.on_key(SDLK_LEFT);
+    CHECK_EQ(cfg.vs_players, kVsMaxPlayers);
+    CHECK(select_row(m, "RULES AND NAMES"));
+    m.on_key(SDLK_RETURN);
+    CHECK(select_row(m, "4P NAME"));
+    m.on_key(SDLK_ESCAPE);
+
+    // Online: how many are here, and for how many it is opened.
+    CHECK(select_row(m, "MODE"));
+    m.on_key(SDLK_RIGHT);
+    CHECK(select_row(m, "PLAYERS HERE"));
+    CHECK_STR(m.selected_value(), "1");
+    CHECK(select_row(m, "YOUR PLAYER"));
+    CHECK(select_row(m, "OPEN FOR UP TO"));
+    CHECK_STR(m.selected_value(), std::to_string(kVsMaxPlayers) + " PLAYERS");
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_up_to, 2);
+    CHECK(select_row(m, "PLAYERS HERE"));
+    m.on_key(SDLK_RIGHT);
+    CHECK_EQ(cfg.vs_here, 2);
+    CHECK(select_row(m, "OPEN FOR UP TO"));
+    CHECK_STR(m.selected_value(), "3 PLAYERS");   // room for one more at least
+    CHECK(select_row(m, "2P PLAYER"));
+}
+
+TEST(menu, vs_lobby_shows_who_is_there_and_the_host_can_take_one_out) {
+    Config cfg;
+    cfg.set_defaults();
+    cfg.vs_online = true;
+    Menu m;
+    m.bind(cfg);
+    Menu::Hooks h;
+    std::vector<Menu::VsDeviceRow> lobby(2);
+    lobby[0] = {0, "THIS DEVICE", "KNUX, RGX-203", "NOT READY", 2, false};
+    lobby[1] = {1, "DEVICE 2", "THOR", "READY", 1, true};
+    std::vector<std::pair<std::string, std::string>> last;
+    int removed = -1;
+    h.vs_active = [] { return true; };
+    h.vs_in_lobby = [] { return true; };
+    h.vs_hosting = [] { return true; };
+    h.vs_lobby = [&] { return lobby; };
+    h.vs_places = [] { return std::pair<int, int>(3, 4); };
+    h.vs_remove = [&](int id) { removed = id; };
+    h.vs_standings = [&] { return last; };
+    m.set_hooks(h);
+    m.open_front();
+    m.show_page("vsrace");
+    CHECK_STR(m.selected_label(), "READY TO RACE");
+    CHECK(!select_row(m, "PLAYERS"));                // shown, not chosen
+    CHECK(!select_row(m, "THIS DEVICE  2P"));
+    CHECK(!select_row(m, "PLAYERS HERE"));           // connected with so many
+    CHECK(select_row(m, "DEVICE 2"));
+    CHECK_STR(m.selected_value(), "THOR - READY");
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(removed, -1);
+    CHECK_STR(m.selected_value(), "REMOVE? PRESS AGAIN");
+    m.on_key(SDLK_UP);
+    m.on_key(SDLK_DOWN);
+    CHECK_STR(m.selected_value(), "THOR - READY");   // looking elsewhere takes it back
+    m.on_key(SDLK_RETURN);
+    m.on_key(SDLK_RETURN);
+    CHECK_EQ(removed, 1);
+    // Someone else comes: the page follows, where it was.
+    lobby.push_back({2, "DEVICE 3", "MAC", "NOT READY", 1, true});
+    m.vs_changed();
+    CHECK_STR(m.selected_label(), "DEVICE 2");
+    CHECK(select_row(m, "DEVICE 3"));
+    // After a race its ranking is there.
+    last = {{"1ST  THOR", "0'34\"66"}, {"2ND  KNUX", "0'35\"00"}};
+    m.show_page("vsrace");
+    CHECK_STR(m.selected_label(), "RACE AGAIN");
+}
+
+TEST(menu, controls_of_players_3_and_4) {
+    Config cfg;
+    cfg.set_defaults();
+    Menu m;
+    m.bind(cfg);
+    m.set_hooks({});
+    m.open_front();
+    m.show_page("controls");
+    CHECK(select_row(m, "PLAYERS 3 AND UP"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "morecontrols");
+    CHECK(select_row(m, "4P DEVICE"));
+    CHECK_STR(m.selected_value(), "AUTO");
+    m.on_key(SDLK_RIGHT);
+    CHECK_STR(cfg.device[3], "keyboard");
+    CHECK(select_row(m, "4P KEYBOARD"));
+    m.on_key(SDLK_RETURN);
+    CHECK_STR(m.page_name(), "keys");
+    CHECK(select_row(m, "A"));
+    m.on_key(SDLK_RETURN);
+    m.on_key(SDLK_K);
+    CHECK_STR(cfg.more_keys[3]["a"], "K");
+    CHECK(cfg.keys["a"] != "K" && cfg.more_keys[2]["a"] != "K");
+    m.on_key(SDLK_ESCAPE);
+    CHECK_STR(m.page_name(), "morecontrols");
+    m.on_key(SDLK_ESCAPE);
+    CHECK_STR(m.page_name(), "controls");
 }
 
 TEST(menu, netplay_page_hosts_joins_and_takes_an_address) {

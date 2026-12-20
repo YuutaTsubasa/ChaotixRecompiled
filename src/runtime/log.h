@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 
@@ -17,12 +18,12 @@ void log_msg(LogLevel lvl, const char* category, const char* fmt, ...)
     ;
 
 // Rate-limited logging for unimplemented hardware accesses: prints the first
-// few occurrences per call site.
+// few occurrences per call site. (Machines run on several threads at once.)
 #define CHAOTIX_LOG_LIMITED(lvl, cat, max, ...)                          \
     do {                                                                 \
-        static int chaotix_log_count_ = 0;                               \
-        if (chaotix_log_count_ < (max)) {                                \
-            ++chaotix_log_count_;                                        \
+        static std::atomic<int> chaotix_log_count_{0};                   \
+        if (chaotix_log_count_.load(std::memory_order_relaxed) < (max)) { \
+            chaotix_log_count_.fetch_add(1, std::memory_order_relaxed);  \
             ::chaotix::log_msg(lvl, cat, __VA_ARGS__);                   \
         }                                                                \
     } while (0)

@@ -105,45 +105,23 @@ struct Request {
     bool new_game = false;
 };
 
-// The level clock.
+// The level clock is the game's own timer, FFE010 (time_attack::kHudClock):
+// what the HUD draws, standing still in a pause, at the goal and on the way in
+// and out of a bonus stage. It used to be worked out from the level engine's
+// frame counter (FFE002) less the frames the clock was stopped (FFAEEC), but
+// FFAEEC is not that in every level: eight of them keep something else there,
+// and their times came out as 0'00"00 (docs/ACHIEVEMENTS.md).
 //
-// FFE052 looks like it, and it does start at zero when play begins -- but the
-// player resets it by pressing anything, while the HUD carries on (measured:
-// one jump sent FFE052 from 888 back to 1 with the HUD going 0'14"58 ->
-// 0'16"41). It was only ever checked against the HUD in runs with no input
-// after the level loaded, which is why it passed.
-//
-// What the HUD draws is the level engine's own frame counter, the long at
-// FFE002, less whatever it held when the clock started. FFE052 is still what
-// marks that moment: it reads zero through the level's entry sequence, and the
-// player cannot press anything to reset it before play begins. So the base is
-// taken on the first frame FFE052 is non-zero and FFE052 is not used again.
-inline constexpr uint32_t kFrameCounter = 0xE002;   // long
-// Where a level's clock started, which is what the elapsed time is measured
-// from. Nothing holds it: FFAEFE looked like it and is not (it kept a previous
-// level's value through a whole run of Techno Tower). What there is, is
-// FFE052, which counts one per frame from the moment play begins -- so while
-// it is running untouched it *is* the elapsed time, and the counter less it is
-// where the level started.
-//
-// It cannot simply be read, for two reasons. It arrives holding whatever the
-// scene before left in it (77, in that same run) and is only zeroed part way
-// through the level's entry; and it blips to 1 for a single frame during that
-// entry before settling. So a reading counts only after it has climbed by one
-// on each of several consecutive frames, and the earliest start any such
-// reading implies is the true one -- the player pressing something puts it
-// back to zero, which can only make a later reading imply a later start.
+// FFE052 counts frames since the player last pressed anything, so it is not a
+// clock, but it reads zero through a level's entry sequence and only climbs
+// once play has begun. INTRODUCTION's never does: nothing there is timed. It
+// arrives holding whatever the scene before left in it, and blips to 1 for a
+// single frame during the entry, so it counts only after it has climbed by one
+// on each of several consecutive frames.
 inline constexpr uint32_t kSinceStart = 0xE052;     // word
 inline constexpr int kCalibrationFrames = 2;
-// FFE002 keeps going while the game's clock is stopped -- pause it and the HUD
-// holds still while FFE002 does not, and the base above does not move either.
-// The frames it was stopped for are counted in FFAEEC, which advances by
-// exactly the length of a pause across one (measured: +600 for a pause of 600
-// frames) and is otherwise still. It wraps, so it is taken as differences.
-inline constexpr uint32_t kStoppedFrames = 0xAEEC;  // word, wraps
-// Reaching the goal stops the clock too, and that is not a stop FFAEEC counts:
-// the game holds the finished time on its results screen while the counter
-// runs on through the twenty-odd seconds of tally. FFFDC5 goes from 0 to 0xFF
+// Reaching the goal stops the clock: the game holds the finished time on its
+// results screen through the twenty-odd seconds of tally. FFFDC5 goes from 0 to 0xFF
 // on exactly the frame the drawn time stops, stays 0 through ordinary play,
 // and stays 0 when a level ends by running out of time instead (found by
 // replaying a session somebody finished and taking the addresses that changed
