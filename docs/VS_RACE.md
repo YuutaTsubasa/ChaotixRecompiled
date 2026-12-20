@@ -1,17 +1,20 @@
 # VS RACE (issue #203)
 
-Two players race through a level, each with the team they pick; the first to
-the goal wins. On one screen the window is split between the two games; online
-each player sees their own game with the other drawn in it as a ghost, as a
-TIME ATTACK ghost is.
+Two to four players race through a level, each with the team they pick; the
+first to the goal wins. They can be on one screen, each on a device of their
+own, or any mix of the two: a PC with two players, a handheld with one and a
+Mac with one, say. A device's window is split between its own players' games
+only, and everybody sees all the others as ghosts, as a TIME ATTACK ghost is.
 
-The two can race again without starting over, pause together, give up, and
+They can race again without starting over, pause together, give up, and
 pick the rules; see [Rules and names](#rules-and-names) and
 [During a race](#during-a-race).
 
 This is the race only. Item boxes, random monitors, speed changes, swapping
 characters and the like (the issue's "modifiers") are not part of it yet; see
 [Phase two](#phase-two-modifiers).
+
+![Four players on one screen, the lobby and the ranking](images/issue-203-four-players.png)
 
 ![VS RACE on one screen](images/issue-203-vs-race.png)
 
@@ -20,14 +23,20 @@ characters and the like (the issue's "modifiers") are not part of it yet; see
 **VS RACE** is on the front menu, after NETPLAY.
 
 * **MODE**: LOCAL (one screen, two controllers) or ONLINE.
+* **PLAYERS** (LOCAL, 2 to 4) or **PLAYERS HERE** (ONLINE, 1 to 4: how many
+  play on this device).
 * **ZONE**, **ACT**, **TIME OF DAY**: the stage. Every zone with a clock can
   be raced (not INTRODUCTION). Online the host's stage is raced.
 * **RULES AND NAMES**: below.
 * **1P / 2P PLAYER** and **PARTNER** (online: **YOUR PLAYER** / **PARTNER**):
-  each player's team. Both may pick the same characters.
-* **SPLIT SCREEN** (LOCAL): AUTO, TOP / BOTTOM or SIDE BY SIDE.
-* **START RACE** (LOCAL), or **HOST A RACE** / **JOIN A RACE** (ONLINE, on
-  NETPLAY's **PORT** and **ADDRESS**, which this page shows too).
+  each player's team; with more than two here they are on a page of their
+  own, **TEAMS**. All may pick the same characters.
+* **SPLIT SCREEN** (two players here): AUTO, TOP / BOTTOM or SIDE BY SIDE.
+* **CONTROLLERS** (more than one player here): whether everyone has something
+  to play with; it opens CONTROLS.
+* **START RACE** (LOCAL), or **HOST A RACE** (**OPEN FOR UP TO** so many
+  players) / **JOIN A RACE** (ONLINE, on NETPLAY's **PORT** and **ADDRESS**,
+  which this page shows too).
 * **STATUS**: what the race is doing (once it is over, the last race's
   result and times); **LEAVE THE RACE** ends it (online, leaving is losing).
 
@@ -46,9 +55,41 @@ result. A winner who is still on the way, because the other left or ran out
 of level, is not cut short: the race goes on until they reach the goal, so
 the result has their time.
 
+### The lobby (ONLINE)
+
+Hosting and joining lead to the lobby, on the same page. It lists every device
+with its players and whether it is ready, and how many of the places are
+taken. Everyone presses **READY TO RACE**; the race starts once all devices
+are ready and there are two at least (the host with two players of its own
+waits for somebody to join as well). Meanwhile the host can change the stage and the rules, which
+everybody sees and has to be ready for again, and can take a device out (press
+its row twice). Teams and names can be changed too; how many players a device
+brings is fixed while it is connected.
+
+A device that does not fit is told so ("the race has room for 1 more, and you
+bring 2 players"). One that joins while a race is on is let into the lobby, sees that a
+race is on, and is in the next one.
+
+### The result
+
+With two players: who won and both times, as before. With more: a ranking.
+Those at the goal come first, by the frame they reached it (the same frame is
+the same place); then those still on the way when the race ended; then those
+who gave up, were hit with no rings (if that loses) or ran out of level,
+the last to go ahead of the first; last, those who left. The ranking is the host's, so it is the
+same on every device.
+
+With more than two, whoever goes out or leaves is out of the race alone, and it goes on
+while two are still in it. The last one left in has won.
+
 * A player whose level ends without the goal (the ten-minute limit) loses.
-* Online, a player who leaves, closes the program or is not heard from for
-  five seconds loses.
+* Online, a device that leaves, closes the program or is not heard from for
+  five seconds takes its own players out. If it is the host, the race is over
+  for everybody, with no result ("NO RESULT - THE HOST LEFT"); nobody takes
+  over as host. (With two players the one who is left has won, as before.)
+* A device whose game stands still for 20 seconds with nobody pausing, or
+  which is not where the first one finished two minutes after they did, is
+  taken out by the host.
 * A bonus ring is part of the race (below).
 
 ### Rules and names
@@ -59,19 +100,20 @@ except that a pause now holds both players.
 
 | | | |
 | --- | --- | --- |
-| **PAUSING** | ON (default), OFF | whether a player can pause; a pause holds both |
-| **RACE ENDS** | 10 S AFTER THE FIRST (default) | once both are done, or ten seconds after it was decided |
+| **PAUSING** | ON (default), OFF | whether a player can pause; a pause holds everyone |
+| **RACE ENDS** | 10 S AFTER THE FIRST (default) | once all are done, or ten seconds after it was decided |
 | | THE FIRST FINISHES | as soon as the winner has their time |
-| | BOTH FINISH | once both are done, however long it takes: both times show |
+| | ALL FINISH | once all are done, however long it takes: all times show |
 | **BOSSES** | ON (default), OFF | off: act 5 ends where its boss would begin ([below](#bosses-off)) |
 | **HIT WITH NO RINGS** | AS IN THE GAME (default), LOSES | a hit on the player's own character (not the partner) with no rings loses the race; a shield or invincibility protects as ever |
-| **1P / 2P NAME** (online **YOUR NAME**) | none by default | up to 12 letters, digits, spaces and `- . ! ?` |
+| **1P / 2P / 3P / 4P NAME** (online **YOUR NAME**) | none by default | up to 12 letters, digits, spaces and `- . ! ?` |
 | **SHOW NAMES** | ON (default), OFF | the names over the characters' heads, small and yellow on a translucent black box; this is each player's own choice, not the host's |
 
 A name is typed on the keyboard, or with a controller as NETPLAY's address is
 (up and down step the last letter, right adds one, left deletes). A player
 with no name has nothing over their head and is PLAYER 1, PLAYER 2 or YOUR
-RIVAL in the results.
+RIVAL in the results; in a race of more than two they have P1 to P4 over their
+head. The boxes of names close together are moved clear of each other.
 
 ![Names, the race's pause page, and the rules](images/issue-203-vs-features.png)
 
@@ -81,27 +123,25 @@ RIVAL in the results.
 **SURRENDER** and **LEAVE THE RACE**. (START does not reach the games: their
 own pause would stop one player only.)
 
-* With **PAUSING** on, both games stand still while it is open, and both
-  players see who paused; online the other player can open their own page
-  meanwhile, and the race goes on when both have closed theirs. No frame of
-  either game is run, so a pause, however long, changes nothing: not the race's
+* With **PAUSING** on, every game stands still while it is open, and everyone
+  sees who paused; online the others can open their own page meanwhile, and the
+  race goes on when all have closed theirs. No frame of
+  any game is run, so a pause, however long, changes nothing: not the race's
   frames, the times, the ghosts, nor the ten seconds at the end.
-* With it off the race goes on behind the page. On one screen the other
-  player plays on with their own controls.
-* **SURRENDER** has to be pressed twice. The other player wins, and the race
-  ends for both three seconds later. On one screen each player has a row of
-  their own. A player already at the goal cannot give up.
+* With it off the race goes on behind the page. On one screen the others
+  play on with their own controls.
+* **SURRENDER** has to be pressed twice. With two players the other one wins;
+  with more, the race goes on without the one who gave up, whose game runs on
+  in their picture. On one screen each player has a row of their own. A player already at the goal cannot give up.
 
 ### Another race
 
 On one screen the page has **REMATCH** after a race, selected.
 
-Online the two stay connected. The page has **RACE AGAIN**: the next race
-starts when both players have pressed it. Until then the host can change the
-stage and the rules, and the other player sees them as they change (a change
-asks them again whether they are ready); each can pick another team. LEAVE THE
-RACE, or five seconds without a word, ends the connection, and the other
-player is told.
+Online everyone stays connected, back in the lobby: its first row is now
+**RACE AGAIN**, and the last race's ranking is listed. LEAVE THE RACE, or five
+seconds without a word, ends that device's connection, and the others are
+told; they can race on without it, and others can join.
 
 ### Bonus rings
 
@@ -125,33 +165,47 @@ race is decided by then.
 
 ### On one screen (LOCAL)
 
-Player 1 plays with player 1's controls and player 2 with player 2's, as
-OPTIONS > CONTROLS has them (with AUTO, each takes a pad the other has not
-claimed). Each has their own rumble: player 2's controller feels player 2's
-game.
+Each player plays with their own controls, as OPTIONS > CONTROLS has them;
+players 3 and 4 are under its **PLAYERS 3 AND UP** (device, keyboard and
+gamepad bindings each). AUTO is the default but for player 2, who has NONE
+until something is chosen: one player on AUTO has the keyboard and every pad
+nobody chose by number, as ever; several share those pads out, one each in
+order, and if there is one too few the first goes without and has the
+keyboard. The keyboard can be anyone's. The VS RACE page and a notice at the
+start say who has nothing to play with. Each has their own rumble: player 2's controller feels player
+2's game.
 
-**Layout.** AUTO puts the two pictures one over the other unless side by side
+These are settings of the program, in `chaotix.ini`: `Device1` to `Device4`,
+`Key.` / `Key2.` / `Key3.` / `Key4.` and `Pad.` to `Pad4.` under `[Input]`,
+and `Player3`, `Partner3`, `Name3`, ..., `PlayersOnOneScreen`,
+`PlayersHereOnline` and `HostForUpTo` under `[VsRace]`. Files from before mean
+what they did.
+
+**Layout.** Three or four pictures are a grid, two by two; with three the
+fourth cell lists how the race stands. With two, AUTO puts the two pictures one over the other unless side by side
 would show them clearly larger (by more than 15%). In a 16:9 window with
 widescreen on (the usual case) one over the other is the larger: each half is
 a very wide window, so each game gets the widest view ahead, which is what a
 race is run by; in a tall or very wide window side by side wins. Either can be
 chosen. With widescreen on, each game's margins follow its half of the window.
 
-**Sound.** Player 1's music and both players' sound effects. Player 2's music
-is muted: the two games play the same stage's tune slightly apart, which
+**Sound.** Player 1's music and every player's sound effects, mixed so that
+they cannot clip (the loudest parts are pressed down, not cut). The others' music
+is muted: the games play the same stage's tune slightly apart, which
 sounds like an echo. Sound effects replaced by sample mods are heard from
-player 1's game only; player 2's are the originals.
+player 1's game only; the others' are the originals.
 
 ### Online
 
-Both players need the same release, ROM and game-changing mods, as for
-NETPLAY (the host turns away a player whose game differs, saying why; a
-release whose races do not fit together, as 0.18.3 and earlier with this one,
+All devices need the same release, ROM and game-changing mods, as for
+NETPLAY (the host turns away a device whose game differs, saying why; a
+release whose races do not fit together, as 0.19.0 and earlier with this one,
 is told so with both versions). The
-host forwards UDP port 7845 or both use a VPN, as for NETPLAY.
+host forwards UDP port 7845 or all use a VPN, as for NETPLAY. Only the host
+has to be reachable: what the others send each other goes through it.
 
-Each side runs only its own game. Nothing waits for the other: a slow link
-never holds your game up. The other player is a ghost played from what the
+Each device runs only its own players' games. Nothing waits for another: a slow link
+never holds your game up. Every other player is a ghost played from what the
 link brings: their start (their game the moment it took the stage, about
 120-145 KB) and then their pads frame by frame. Until their start has arrived
 (a second or so) there is no ghost; after that, if their pads are late the
@@ -160,7 +214,7 @@ anywhere the other player was not.
 
 ## What does not change
 
-A race is two ordinary games and a referee watching them. Nothing in the game
+A race is two to four ordinary games and a referee watching them. Nothing in the game
 is changed (but for act 5 when BOSSES is off, in that race only): the stage is asked for the way LEVEL SELECT asks for it, and each
 game runs exactly as it would on its own. Normal play, TIME ATTACK, LEVEL
 SELECT, netplay, saves and lockstep are as they were (the full test suite and
@@ -192,12 +246,12 @@ During a race, as during a TIME ATTACK run:
   `FFE010` (minutes, seconds and frames), plus the HUD's lag, which is what
   the counter-based time gives without one; the counter itself runs on
   through the bonus stage at full rate.
-* **`Race`** is the referee. It is told each player's progress (on one screen
-  by both followers, online by this side's and by the link) and decides as
-  soon as the result is certain: a player at the goal on frame N wins once the
-  other is known to have run frame N without reaching it. It is put away
-  once both are done, or once the winner is done and ten seconds have passed
-  (`Race::winner_done`).
+* **`Race`** is the referee, for any number up to `kVsMaxPlayers`
+  (`frontend/vs_limits.h`, the one place that says four). It is told each
+  player's progress (on one screen by the followers, online by this device's and by the link) and decides as
+  soon as the result is certain: a player at the goal on frame N wins once every
+  other still in the race is known to have run frame N without reaching it.
+  `ranking()` and `place()` are the order, `finished()` the end rule.
 * **`Characters`** keeps what a game's characters looked like each frame (the
   32X sprites the game drew, recorded by the sprite recorder) and the camera,
   with TIME ATTACK's one-frame lag so a picture and its characters match.
@@ -205,14 +259,15 @@ During a race, as during a TIME ATTACK run:
   world (`ghost::compose`), so they appear where they really are relative to
   you, and only when that is on screen.
 
-* **`Pause`**: who holds the race. While either does, the app runs no frame of
-  any game in it, online on both sides (each says in RUN whether it holds). A
-  side hears of the other's pause a moment late, so the two stop a few frames
+* **`Pause`**: who holds the race. While anyone does, the app runs no frame of
+  any game in it, online on every device (each says in RUN whether its players hold). A
+  device hears of another's pause a moment late, so they stop a few frames
   apart; each ghost just waits for pads as it does on a slow link, and the race
   is decided by frame numbers, not by when they were run.
 * **Surrender, a hit with no rings and a level that ended without the goal**
-  are a loss on a frame of that player's race. Online both can lose before either hears of the other: the earlier
-  frame lost, the same on both sides; the same frame is no winner. The hit is
+  are a loss on a frame of that player's race. Online several can lose before
+  any hears of the others: the earlier frame lost, the same on every device; with two
+  players the same frame is no winner. The hit is
   read where the game decides what a hit does (`$88FC32`, after shields,
   invincibility and flashing have been ruled out) by a hook that only counts.
 
@@ -234,41 +289,72 @@ lights still off has no fight in the original either, and is as it was. Other ac
 are not touched. It is part of `ghost::Settings`, so the other side's ghost
 plays by it too.
 
-**On one screen** the app runs a second `Machine`: a copy of player 1's game
-at the title (through a save state), asked for the same stage with player 2's
-team. Each frame player 1's game runs, then player 2's, the recompiled code
-bound to each in turn (`bind_recompiled_code`, as netplay's tests and the
-music player already do on one thread). Player 2's game takes player 1's
-settings (widescreen, six-button pad, ...), player 2's pad and its own
-sprite recorder.
+**On one screen** the app runs a `Machine` more for each further player: a
+copy of player 1's game at the title (through a save state), asked for the
+same stage with that player's team. Each frame player 1's game runs on the
+app's thread and each of the others on one of its own (`frontend/vs_crew.h`),
+at the same time; the frame goes on when all are done. The recompiled code's
+dispatch tables belong to the machine, so any number can run side by side, and
+each further game has copies of what changes as it draws (tile mods,
+character palettes), so one cannot affect another: the race is the same as
+with the games in turn, bit for bit. They take player 1's settings
+(widescreen, six-button pad, ...), and each its own pad and sprite recorder.
 
 **Online** (`net/vs_link.h`) reuses netplay's UDP socket, its address and
-port, and its check that both games are the same (`Identity`), but not its
-lockstep: there is nothing to keep in step. The link ("CXVS", protocol 2;
-0.18.0 to 0.18.3 spoke protocol 1):
+port, and its check that the games are the same (`Identity`), but not its
+lockstep: there is nothing to keep in step. The link ("CXVS") speaks protocol
+3; 0.18.0 to 0.18.3 spoke 1, 0.19.0 spoke 2. The devices form a star: each
+talks to the host only, which keeps what they send for its own ghosts, passes
+it on to the others, and is the referee.
 
-* **HELLO / WELCOME / REJECT**: the joiner's identity, team and name; the
-  host's stage, rules, team and name, or why not. HELLO and REJECT are laid out
-  as in protocol 1, so either version can tell the other that they differ.
-* **RUN**, every 15 ms at most: the sender's progress (frames run, goal and
-  its frame, time, out, whether it holds the pause, a loss or the end of its level and that frame),
-  which race it is about, its start state's size and CRC, and its pads (up to
-  240 a message, from the first the other side does not yet hold, with any
-  settings changes among them), the other side's pads it holds (an
-  acknowledgement), and send / echo times for the ping. Lost messages need
-  nothing more: the next one carries the same pads again.
-* **STATE_REQUEST / STATE_CHUNK**: the start state in 1 KB chunks, asked for
-  by number until all have come and the CRC matches.
-* **LOBBY**, between races: the host's offer (stage and rules, numbered: a
-  change is a new one), each side's team and name, and whether it is ready for
-  that offer. **START**: the host, once both are ready for the same one. What
-  is still on the way from the race before carries its number and is dropped.
+* **HELLO / WELCOME / REJECT**: the joiner's identity and how many players it
+  brings; a session number, or why not. They are laid out as in protocols 1
+  and 2 as far as those read, so either version can tell the other that they
+  differ, and which each is.
+* **LOBBY**, ten times a second: from a device its players' teams and names, and whether it
+  is ready for the host's offer it has seen; from the host its offer (stage
+  and rules, numbered: a change is a new one), the places, and everyone who is
+  there. **START**: the host, once all are ready for the same offer: the
+  race's number and its players, each with their device.
+* **RUN**, every 15 ms at most: for each player the receiver does not run
+  itself, their progress (frames run, goal and its frame, time, out, whether
+  they hold the pause, a loss and its frame, gone), their start state's size
+  and CRC, and their pads (up to 240 a message, from the first the receiver
+  does not yet hold, with any settings changes among them); then how many pads
+  of the others the sender holds (an acknowledgement), and send / echo times
+  for the ping. Lost messages need nothing more: the next one carries the same
+  pads again.
+* **STATE_REQUEST / STATE_CHUNK**: a start state in 1 KB chunks, asked for
+  by number until all have come and the CRC matches. The host asks a device
+  once and serves all the others from its copy.
+* **RESULT**: the race as the host judged it, every player's goal, loss and
+  time. A device takes it as it is, so all show the same ranking, and is back
+  in the lobby.
 * **BYE**: leaving (sent twice). Five seconds of silence is the same.
 
-Nothing received is trusted: lengths, counts and the state's size are bounded,
-stages, teams, rules, frames and margins outside what the game has are
-refused, and names and reasons are cut to length and to the characters allowed
-before they are kept or shown.
+Nothing received is trusted. Lengths and counts are bounded, and stages,
+teams, rules, frames and margins outside what the game has are refused; names
+and reasons are cut to length and to the characters allowed before they are
+kept or shown. On top of that the host
+
+* hears a device only about its own players (it cannot speak for another's, nor
+  end the race), and only with the session number it was given;
+* gives an unknown address one short answer to a HELLO and keeps nothing of
+  it: the session number is made from the address with a secret, and only a
+  device that sends it back has a place. So a forged sender address gets
+  nobody much traffic, and cannot fill the lobby;
+* keeps at most 1 MB of start state, an hour of pads and 65,536 settings
+  changes for a player (taking more is refused), for at most four players;
+* looks at 64 messages from a device and 16 from strangers each pass, and
+  sends at most 96 chunks of start states in 100 ms, to all devices together,
+  so one device cannot use up the host's time or its upload;
+* takes out a device that stands still or never arrives (above).
+
+For the host's upload: in a race of four devices it sends each of the other
+three the pads of three players about 60 times a second, some 300 bytes each
+time, so about 60 KB/s in all; and at the start some 1.3 MB of start states,
+at most about 1 MB/s. On a slower upload part of that is lost and asked for
+again, so the ghosts appear later.
 
 The ghost is a `ghost::Player` in live mode, on a machine of its own on its
 own thread (the interpreters, as TIME ATTACK's ghost): fed the pads as they
@@ -276,26 +362,24 @@ arrive, it runs no further than it has pads for.
 
 ## Cost
 
-Measured on the development PC (`chaotix_headless --vs-race`, BOTANIC BASE 1,
-the recorded run on both sides, recompiled code):
+Measured on the development PC (`chaotix_headless`, BOTANIC BASE 1, the
+recorded run for every player, 2525 frames, the recompiled code), all games of
+a frame together:
 
-| | ms a frame |
-| --- | --- |
-| one game, recompiled code, with the sprite recorder | 0.61-0.63 |
-| both games of a race on one screen, the rebinding included | 1.25 average, 2.26 worst |
-| for comparison: one game without the recorder | about 0.43 |
+| | in turn, on one thread | each on a thread (the program) |
+| --- | --- | --- |
+| two games | 2.1 ms average, 6.7 worst | 1.1 ms average, 3.6 worst |
+| four games | 4.2 ms average, 9.7 worst | 1.1 ms average, 3.2 worst |
 
-So a race on one screen costs about three times one game's emulation (two
-games plus the sprite recorders). On a PC that is nothing (16.7 ms a frame).
-A phone is roughly 3-10 times slower than the PC (MENU_ART.md), so both games
-together would take some 4-13 ms a frame, and the split picture is drawn
-twice: a recent phone keeps up, an older or 32-bit one may not (SHOW FPS's
-EMU says, 60.0 is full speed).
+A frame is 16.7 ms. This is the emulation alone; drawing the pictures comes on
+top. On an AYN Thor (Snapdragon 8 Gen 2), measured before this with 0.19.0's
+code, two games in turn took 1.5 to 2.5 ms, and four on two threads the same.
+SHOW FPS's EMU says how a device does, 60.0 is full speed.
 
-Online costs one game plus its ghost on another core, exactly as a TIME ATTACK
-run with a ghost (GHOSTS.md: some 12-40 ms a frame for the ghost on a phone's
-core). Your own game is not held up by it; on a slow phone the ghost lags
-behind instead.
+Online costs a device its own players' games plus a ghost for every other
+player, each on a thread of its own, as in a TIME ATTACK run with a ghost
+(GHOSTS.md: some 12-40 ms a frame for the ghost on a phone's core). The games
+here are not held up by them; on a slow phone the ghosts lag behind instead.
 
 ## Testing it
 
@@ -322,17 +406,31 @@ behind instead.
   one connection, the second on another stage, and a player lost while paused
   or between races, through 5% loss; every ghost the other game frame for
   frame and both sides' results the same; and two processes over real UDP.
-  `tests/test_vs_race.cpp` and `tests/test_menu.cpp` have the rules, names,
-  link and pages without the ROM.
+  `tests/test_vs_race.cpp` and `tests/test_menu.cpp` have the rules, names
+  and pages without the ROM.
+* `tests/test_vs_link.cpp` (no ROM): the link with two to four devices in
+  every mix of players, through latency, jitter and loss: the lobby, the race,
+  pauses, giving up, a device leaving or cut off at each stage, the host going,
+  further races, a late joiner, one that does not fit, both directions of a
+  version mismatch, and hostile messages (another's players, floods, garbage,
+  oversized and damaged start states, goals in the past).
+* `tests/test_vs_players.cpp` (no ROM): who has which controller, the threads,
+  the mix of sounds, and the settings of four players and of a 0.19.0 file.
+* `tests/test_vs_four.py` (`vs_race_four`): the real game with three and four
+  players: on one screen, in turn and on threads, the same to the last line;
+  online as 2+1+1, 2+2, 3+1, 1+1+1 and 1+1+1+1 through latency and loss, every
+  ghost its owner's game frame for frame and every device with the same
+  ranking; pauses, giving up, a device leaving and one cut off, the host
+  going, a second race; and three processes (2+1+1) over UDP.
 * `tests/test_time_attack.cpp`: TIME ATTACK's run still ends in the bonus
   stage; a race's goes on through it on the level's own clock.
 * `tests/test_vs_race_app.py` (`vs_race_split_screen`): the program itself,
   split one over the other in 16:9 and side by side in 32:9; pausing,
-  surrendering and a rematch on one screen, and two programs racing twice on
-  one connection over UDP.
+  surrendering and a rematch on one screen, two programs racing twice on
+  one connection over UDP, and three (2+1+1) with a ranking.
 
-By hand: `chaotix_headless --vs-race FRAME:PLACE:LEVEL:TIME:P1:P1C:P2:P2C`
-(or `--vs-ghost1 / --vs-ghost2 FILE` to play recorded runs), with
+By hand: `chaotix_headless --vs-race FRAME:PLACE:LEVEL:TIME:P1:P1C:P2:P2C[:P3:P3C[:P4:P4C]]`
+(or `--vs-ghost1 FILE` to `--vs-ghost4` to play recorded runs), with
 `--vs-press P:FRAME:BUTTON[:DUR]`, `--vs-fuzz P:SEED`, `--vs-pause P:FRAME:N`,
 `--vs-delay P:N[:FROM]`, `--vs-poke P:FRAME:ADDR:VALUE`,
 `--vs-layout`, `--vs-shot FRAME:PNG`, `--vs-loopback MS:MS:PCT`,
@@ -341,10 +439,26 @@ By hand: `chaotix_headless --vs-race FRAME:PLACE:LEVEL:TIME:P1:P1C:P2:P2C`
 `--vs-hold P:FRAME:N` (the race's pause; `--vs-pause` is the game's own),
 `--vs-surrender P:FRAME`, `--vs-races N`, `--vs-next PLACE:LEVEL:TIME[:RULES]`,
 `--vs-leave-between P`, `--vs-cut-between P` (a frame may be `RACE/FRAME`).
-`--no-boss` is BOSSES OFF for a single game.
+`--no-boss` is BOSSES OFF for a single game. `--vs-together` runs a device's
+games on threads, as the program does. With `--vs-loopback`, `--vs-devices
+2+1+1` says who is on which device. Over UDP, `--vs-here N` players are here,
+whose options are those of player `--vs-first P` and on, and the device is
+ready once `--vs-wait N` are in the lobby.
+
+A race between a PC with two players, a handheld and a Mac, each playing a
+recorded run (`--ghost-record`; two of them set off 60 and 90 frames late):
+
+```
+PC:       chaotix_headless --rom ROM --vs-host 7845 --vs-here 2 --vs-wait 4 --vs-ghost1 run.ghost --vs-ghost2 run.ghost --vs-delay 2:60 --vs-threaded --vs-together --vs-name 1:PC1 --vs-name 2:PC2
+Handheld: chaotix_headless --rom ROM --vs-join PC-ADDRESS:7845 --vs-first 3 --vs-wait 4 --vs-ghost3 run.ghost --vs-threaded --vs-name 3:THOR
+Mac:      chaotix_headless --rom ROM --vs-join PC-ADDRESS:7845 --vs-first 4 --vs-wait 4 --vs-ghost4 run.ghost --vs-delay 4:90 --vs-threaded --vs-name 4:MAC
+```
+
 The program takes `--vs-race` (the same spec, started at FRAME),
-`--vs-press FRAME:BUTTON:DUR` for player 2, `--vs-layout`, and
-`--vs-host PORT` / `--vs-join ADDR` (the stage and team from `--vs-race`).
+`--vs-press [P3:]FRAME:BUTTON:DUR` for player 2 (or P), `--vs-layout`, and
+`--vs-host PORT` / `--vs-join ADDR` (the stage and team from `--vs-race`) with
+`--vs-here N`, `--vs-up-to N`, `--vs-names A,B,...`, and `--vs-ready N`: ready
+for the first race once N players are in the lobby.
 
 ## Phase two: modifiers
 
