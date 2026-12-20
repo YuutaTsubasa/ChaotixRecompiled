@@ -26,10 +26,6 @@ void wr16(Machine& m, uint32_t off, unsigned v) {
     m.wram[off] = uint8_t(v >> 8);
     m.wram[off + 1] = uint8_t(v);
 }
-void wr32(Machine& m, uint32_t off, uint32_t v) {
-    wr16(m, off, v >> 16);
-    wr16(m, off + 2, v & 0xFFFF);
-}
 void put_scene(Machine& m, unsigned mode, unsigned place, unsigned level) {
     wr16(m, 0xDFDE, mode);
     wr16(m, 0xDFF2, place);
@@ -41,15 +37,15 @@ struct Driver {
     std::unique_ptr<Machine> mp = std::make_unique<Machine>();
     Machine& m = *mp;
     speedrun::Tracker run;
-    uint32_t counter = 100000;   // the level engine's frame counter
-    unsigned since = 0;          // FFE052: frames since the clock started
+    unsigned since = 0;          // FFE052: frames since play began, 0 before
+    unsigned hud = 0;            // the level's own timer, stopped at the goal
 
     unsigned frame() {
         ++m.frame_count;
-        ++counter;
-        wr32(m, stage_select::kFrameCounter, counter);
         wr16(m, stage_select::kSinceStart, since);
-        if (since) ++since;
+        if (!since) hud = 0;
+        else if (++since; !m.wram[stage_select::kReachedGoal]) ++hud;
+        wr16(m, time_attack::kHudClock, (hud / 3600) << 12 | (hud / 60 % 60) << 6 | hud % 60);
         return run.update(m, double(m.frame_count) / 60.0);
     }
     // Frames until one of them has `event`; returns how many were run, or -1.

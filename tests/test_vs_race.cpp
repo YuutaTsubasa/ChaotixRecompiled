@@ -243,10 +243,7 @@ TEST(vs_race, a_bonus_ring_is_part_of_the_race) {
     wr16(m, 0xDFF2, 0);
     wr16(m, 0xDFF4, 1);
     wr32(m, time_attack::kSceneRoutine, 0x884D58);
-    uint32_t counter = 500;
     auto frame = [&](unsigned since) {
-        ++counter;
-        wr32(m, stage_select::kFrameCounter, counter);
         wr16(m, stage_select::kSinceStart, since);
         f.after_frame(m);
     };
@@ -443,9 +440,7 @@ TEST(vs_race, only_the_players_own_hit_without_rings_counts_and_only_in_the_race
     wr16(m, 0xDFF2, 0);
     wr16(m, 0xDFF4, 1);
     wr32(m, time_attack::kSceneRoutine, 0x884D58);
-    uint32_t counter = 500;
     auto frame = [&](unsigned since) {
-        wr32(m, stage_select::kFrameCounter, ++counter);
         wr16(m, stage_select::kSinceStart, since);
         f.after_frame(m);
     };

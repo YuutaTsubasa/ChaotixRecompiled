@@ -1646,6 +1646,18 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     set_tests_properties(time_attack_does_not_count_a_pause PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "at frame 2400 the run clock reads 0'18\"06.*at frame 2700 the run clock reads 0'18\"06")
 
+    # Eight levels keep something of their own in FFAEEC, which was taken for
+    # the frames the clock was stopped: their times came out as 0'00"00. One
+    # of each kind: a jump as the level starts, and jumps all through play.
+    foreach(_level 2:3 3:5)
+        string(REPLACE ":" "_" _name ${_level})
+        add_test(NAME time_attack_times_level_${_name}
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2500
+                    --stage 600:${_level}:0:2:7:0 --fuzz 7:1400:2500 --shot 2400)
+        set_tests_properties(time_attack_times_level_${_name} PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "at frame 2400 the run clock reads 0'1[0-9]\"")
+    endforeach()
+
     # A real run, finished at the goal, recorded by the frontend and replayed
     # here. The game holds the finished time on its results screen while its
     # frame counter runs on through twenty-odd seconds of tally, so a run used

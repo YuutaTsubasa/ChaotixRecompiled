@@ -23,17 +23,14 @@ int hud_frames(unsigned hud) {
 void Run::begin(const stage_select::Request& r, bool through) {
     running = true;
     through_bonus = through;
-    away = been_away = false;
+    away = false;
     request = r;
     time = 0;
     started = false;
     finished = false;
     settling = 0;
     goal_was_set = false;
-    stopped_total = 0;
-    last_stopped = 0;
     have_start = false;
-    start_at = 0;
     climbing = 0;
     last_since = 0;
 }
@@ -46,40 +43,20 @@ bool Run::update(const Machine& m) {
         // In the bonus stage (the WORLD ENTRANCE 3 of its load included):
         // nothing to follow until the player is back in the level.
         away = (rd32(m, kSceneRoutine) & 0xFFFFFF) == kBonusRoutine;
-        if (away) {
-            been_away = true;
-            return false;
-        }
+        if (away) return false;
     }
     if (rd16(m, 0xDFF2) == request.place && rd16(m, 0xDFF4) == request.level) {
-        const uint32_t counter = rd32(m, stage_select::kFrameCounter);
+        // Whether this level has a clock: FFE052 climbing steadily says that
+        // play has begun (a single reading can be left over, see
+        // stage_select.h).
         const unsigned since = rd16(m, stage_select::kSinceStart);
-        const unsigned stopped = rd16(m, stage_select::kStoppedFrames);
-
-        // Where this level's clock started. Only a reading that has been
-        // climbing steadily counts, and the earliest start any of them implies
-        // is the one to keep.
         climbing = (since && since == last_since + 1) ? climbing + 1 : 0;
         last_since = since;
-        // Back from the bonus stage FFE052 starts again from zero, which
-        // says nothing about where this level's clock started.
-        if (climbing >= stage_select::kCalibrationFrames && !been_away) {
-            const uint32_t implied = counter - since;
-            if (!have_start || implied < start_at) {
-                have_start = true;
-                start_at = implied;
-            }
-        }
+        if (climbing >= stage_select::kCalibrationFrames) have_start = true;
 
         if (!started) {
             started = true;
-            last_stopped = stopped;
             goal_was_set = m.wram[stage_select::kReachedGoal] != 0;
-        } else {
-            // As differences, because it wraps: it starts near the top, so a
-            // few seconds of stopped time takes it past 65535.
-            stopped_total += uint16_t(stopped - last_stopped);
-            last_stopped = stopped;
         }
 
         if (finished && settling <= 0) return false;   // the time is settled
@@ -93,10 +70,8 @@ bool Run::update(const Machine& m) {
         if (finished) --settling;
 
         if (!have_start) return false;   // the level has not begun counting
-        const int elapsed = int(counter - start_at) - int(stopped_total);
-        // The level's own clock from the bonus stage on (see through_bonus).
-        if (been_away) time = hud_frames(rd16(m, kHudClock)) + stage_select::kHudLag;
-        else time = elapsed > 0 ? elapsed : 0;
+        // The game's own clock. It stands still in a pause and at the goal.
+        time = hud_frames(rd16(m, kHudClock)) + stage_select::kHudLag;
         return false;
     }
     if (!started) return false;   // still on its way in
