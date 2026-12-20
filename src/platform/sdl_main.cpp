@@ -4766,8 +4766,8 @@ int main(int argc, char** argv) {
                 app.cfg.vs_level = n[2];
                 app.cfg.vs_time = n[3];
                 for (int p = 0; p < players; ++p) {
-                    app.cfg.vs_player[p] = n[size_t(4 + 2 * p)];
-                    app.cfg.vs_combi[p] = n[size_t(5 + 2 * p)];
+                    app.cfg.vs_player[p] = std::clamp(n[size_t(4 + 2 * p)], 0, stage_select::kCharacterCount - 1);
+                    app.cfg.vs_combi[p] = std::clamp(n[size_t(5 + 2 * p)], 0, stage_select::kCharacterCount - 1);
                 }
             }
         } else if (a == "--vs-here" && i + 1 < argc) {

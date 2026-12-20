@@ -6,6 +6,7 @@
 #include "frontend/speedrun.h"
 #include "frontend/vs_race.h"
 #include "runtime/lobby.h"
+#include "runtime/stage_select.h"
 #include "runtime/tether.h"
 #include <algorithm>
 #include <cctype>
@@ -134,6 +135,12 @@ int player_key(const std::string& key, const char* what) {
         if (key[i] < '0' || key[i] > '9') return -1;
     const int p = std::atoi(key.c_str() + n);
     return p >= 1 && p <= kVsMaxPlayers ? p - 1 : -1;
+}
+
+// A character by the game's number; one there is not leaves it as it was.
+int character_of(const std::string& v, int was) {
+    const int c = std::atoi(v.c_str());
+    return c >= 0 && c < stage_select::kCharacterCount ? c : was;
 }
 } // namespace
 
@@ -299,8 +306,8 @@ bool Config::load(const std::string& path) {
             else if (k == "Place") vs_place = std::atoi(v.c_str());
             else if (k == "Level") vs_level = std::atoi(v.c_str());
             else if (k == "Time") vs_time = std::atoi(v.c_str());
-            else if (const int p = player_key(k, "Player"); p >= 0) vs_player[p] = std::atoi(v.c_str());
-            else if (const int q = player_key(k, "Partner"); q >= 0) vs_combi[q] = std::atoi(v.c_str());
+            else if (const int p = player_key(k, "Player"); p >= 0) vs_player[p] = character_of(v, vs_player[p]);
+            else if (const int q = player_key(k, "Partner"); q >= 0) vs_combi[q] = character_of(v, vs_combi[q]);
             else if (const int n = player_key(k, "Name"); n >= 0) vs_name[n] = vs_race::clean_name(v);
             else if (k == "PlayersOnOneScreen") vs_players = std::clamp(std::atoi(v.c_str()), 2, kVsMaxPlayers);
             else if (k == "PlayersHereOnline") vs_here = std::clamp(std::atoi(v.c_str()), 1, kVsMaxPlayers);

@@ -75,6 +75,7 @@ if(CHAOTIX_BUILD_FRONTEND)
         test_music_menu.cpp
         test_pad_input.cpp
         test_time_attack.cpp
+        test_vs_settings.cpp
         ${CMAKE_SOURCE_DIR}/src/platform/menu.cpp
         ${CMAKE_SOURCE_DIR}/src/platform/pad_input.cpp
         ${CMAKE_SOURCE_DIR}/src/platform/ui.cpp
