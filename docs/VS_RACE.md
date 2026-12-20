@@ -242,10 +242,8 @@ During a race, as during a TIME ATTACK run:
   it loads, which ended the run (issue #203: the player lost). What tells it
   apart is the routine the level engine runs each frame, the long at
   `FFC032`: `$884D58` in play, `$8BE27A` from the touch of the bonus ring
-  until the player is back. The time after a trip is the HUD's clock,
-  `FFE010` (minutes, seconds and frames), plus the HUD's lag, which is what
-  the counter-based time gives without one; the counter itself runs on
-  through the bonus stage at full rate.
+  until the player is back. The time is the game's own timer, `FFE010`
+  (minutes, seconds and frames), which counts the bonus stage at half rate.
 * **`Race`** is the referee, for any number up to `kVsMaxPlayers`
   (`frontend/vs_limits.h`, the one place that says four). It is told each
   player's progress (on one screen by the followers, online by this device's and by the link) and decides as

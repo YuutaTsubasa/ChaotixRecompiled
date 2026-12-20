@@ -47,10 +47,8 @@ with the overlays off.
 - **RTA** (real time) runs from the start of the run on the computer's clock,
   like a stopwatch: through pauses, menus, loading and fast-forward.
 - **Level time** is what the level's own clock shows on its HUD and its results
-  screen: the level engine's frame counter `FFE002` from where the level began
-  counting, less the frames the game's clock was stopped (`FFAEEC`), less the
-  HUD's six frames of lag — exactly what TIME ATTACK measures (see
-  `runtime/stage_select.h`). In frames at 60 Hz, written the game's way,
+  screen: the game's own timer, `FFE010` — exactly what TIME ATTACK measures
+  (see `runtime/stage_select.h`). In frames at 60 Hz, written the game's way,
   `0'34"66`.
 - **IGT** (game time) is the sum of the level times of the levels finished in
   the run, plus the running clock of the level being played. A level left
@@ -149,13 +147,13 @@ longs are big-endian.
 | `FFDFF4` | word | level (0 the lobby / a scene, 1-5 the attraction's levels) |
 | `FFDFF6` | word | time of day: bits 1-2 MORNING / DAY / SUNSET / NIGHT, bit 0 a half step |
 | `FFDFFE + place` | byte | progress: the level of attraction `place` (0-4) the game is up to |
-| `FFE002` | long | the level engine's frame counter (the level clock counts from it) |
-| `FFE010` | word | the game's own level timer in 1/64 s: high nibble minutes, low 12 bits ticks (`$A000`, ten minutes, is the time over) |
+| `FFE002` | long | the level engine's frame counter |
+| `FFE010` | word | the game's own level timer, the level clock: minutes in the top four bits, seconds in the next six, frames in the low six (`$A000`, ten minutes, is the time over) |
 | `FFE016` | long | the game's play time, the level timers added up at each level's end (`$890FA8`) |
 | `FFE01C` | word | the DATA slot a finished level is saved to (`FFFF` NO SAVE) |
 | `FFE038` / `FFE03A` | word | player's / partner's character x 4 |
 | `FFE052` | word | frames since play began in the level (reset by the player's input; see `stage_select.h`) |
-| `FFAEEC` | word | frames the clock was stopped (pause), wrapping |
+| `FFAEEC` | word | frames the clock was stopped (pause), wrapping, but something else in eight levels (see `ACHIEVEMENTS.md`) |
 | `FFFDC5` | byte | `FF` from the frame the level's goal is reached |
 
 The level end (`$890EFC`): INTRODUCTION sets the progress of every attraction

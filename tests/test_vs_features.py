@@ -212,6 +212,8 @@ def main():
             check(re.search(r"race 1: A DEAD HEAT", results(out)) is not None and
                   len(re.findall(r"^vs: player \d \(.*\): goal at frame \d+", out, re.M)) == 2,
                   "%s act 5 reaches its goal without the boss" % name, out)
+            times = re.findall(r"goal at frame \d+, (\d+'\d\d\"\d\d)", out)
+            check(len(times) == 2 and "0'00\"00" not in times, "%s act 5 has a time" % name, out)
         out = job("boss on")
         check("goal at frame" not in out, "with bosses on the fight is still there", out)
         check("race 1: NO WINNER" in results(out), "both beaten by it on the same frame is no winner, on both sides", out)
