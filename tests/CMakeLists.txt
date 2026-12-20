@@ -1638,24 +1638,27 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
     # Frames the game was stopped for are not the player's time. Pausing is
     # the one such stop a script can reach; the other is the tally at the end
     # of a level, which is what made a run come out 25 seconds long. The clock
-    # must read the same before and after 600 frames of pause.
+    # must read the same before and after 600 frames of pause, and what the
+    # picture shows.
     add_test(NAME time_attack_does_not_count_a_pause
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 3400
                 --stage 600:0:1:0:2:7:0 --press 1400:right:600
                 --press 2200:start:6 --press 2800:start:6 --shot 2400,2700)
     set_tests_properties(time_attack_does_not_count_a_pause PROPERTIES TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "at frame 2400 the run clock reads 0'18\"06.*at frame 2700 the run clock reads 0'18\"06")
+        PASS_REGULAR_EXPRESSION "at frame 2400 the run clock reads 0'18\"11.*at frame 2700 the run clock reads 0'18\"11")
 
     # Eight levels keep something of their own in FFAEEC, which was taken for
     # the frames the clock was stopped: their times came out as 0'00"00. One
     # of each kind: a jump as the level starts, and jumps all through play.
-    foreach(_level 2:3 3:5)
+    foreach(_run "2:3=21\\\"30" "3:5=20\\\"60")
+        string(REGEX REPLACE "=.*" "" _level "${_run}")
+        string(REGEX REPLACE ".*=" "" _time "${_run}")
         string(REPLACE ":" "_" _name ${_level})
         add_test(NAME time_attack_times_level_${_name}
             COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2500
                     --stage 600:${_level}:0:2:7:0 --fuzz 7:1400:2500 --shot 2400)
         set_tests_properties(time_attack_times_level_${_name} PROPERTIES TIMEOUT 600
-            PASS_REGULAR_EXPRESSION "at frame 2400 the run clock reads 0'1[0-9]\"")
+            PASS_REGULAR_EXPRESSION "at frame 2400 the run clock reads 0'${_time} ")
     endforeach()
 
     # A real run, finished at the goal, recorded by the frontend and replayed
