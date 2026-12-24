@@ -107,10 +107,10 @@ int plane_of(const std::string& name, const char* stem) {
     return -1;
 }
 
-// The ROM's object types: those of the game's own lists, read once from the
-// ROM's table of them ($88536A: one list per zone, level and time of day).
-// Anything else is refused (a handler for another type may expect what
-// only its own scene sets up, or be no handler at all).
+// An object type the dispatcher ($891D2A) has a handler for: a multiple of
+// 4 within its table. Anything else would jump outside the table. (Whether
+// an object works in another zone's level is up to the mod's maker: it may
+// need graphics that level does not load.)
 bool known_type(uint16_t type) { return type % 4 == 0 && type > 0 && type <= kMaxObjectType; }
 
 } // namespace
