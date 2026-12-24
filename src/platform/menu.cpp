@@ -2,6 +2,7 @@
 #include "platform/menu.h"
 #include "frontend/vs_race.h"
 #include "platform/award_art.h"
+#include "runtime/physics.h"
 #include "runtime/tether.h"
 #include "runtime/lobby.h"
 
@@ -1567,8 +1568,10 @@ void Menu::build_lobby() {
 
 // OPTIONS > GAMEPLAY. Issue #43 (runtime/tether.h, docs/RING_TETHER.md): the
 // Combi Ring's strength and what the partner does, in the five attractions'
-// levels. Off in TIME ATTACK. Reachable from the pause menu too, so it can be
-// tried out in a level; a change applies from the next frame.
+// levels; issue #223 (runtime/physics.h, docs/PHYSICS.md): the characters'
+// physics, the game's or Sonic 3 & Knuckles'. Off in TIME ATTACK. Reachable
+// from the pause menu too, so it can be tried out in a level; a change
+// applies from the next frame.
 void Menu::build_tether() {
     items_.clear();
     Config* c = cfg_;
@@ -1584,6 +1587,11 @@ void Menu::build_tether() {
                       [c, name] { return name(tether::kPartnerNames, tether::kPartnerCount, c->tether_partner); },
                       [c](int s) { if (s) c->tether_partner = (c->tether_partner + s + tether::kPartnerCount) % tether::kPartnerCount; },
                       "1 player. SOLO: hold CALL to bring back"});
+    // Issue #223 (runtime/physics.h, docs/PHYSICS.md).
+    items_.push_back({"PHYSICS",
+                      [c, name] { return name(physics::kModeNames, physics::kModeCount, c->physics); },
+                      [c](int s) { if (s) c->physics = (c->physics + s + physics::kModeCount) % physics::kModeCount; },
+                      "S3K: run, jump and roll as in Sonic 3 and Knuckles"});
     items_.push_back({"BACK", {}, [this](int) { set_page(Page::Options); }});
 }
 

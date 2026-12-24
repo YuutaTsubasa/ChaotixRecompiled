@@ -35,6 +35,7 @@ struct NetSettings {
     int lobby_partner = -1, lobby_time = -1;
     int tether_strength = 0, tether_partner = 0;  // runtime/tether.h
     bool chaos_forms = false;                     // runtime/chaos_forms.h (issue #146)
+    int physics = 0;                              // runtime/physics.h (issue #223)
     static NetSettings of(const Machine& m);
     void apply(Machine& m) const;
     std::string encode() const;

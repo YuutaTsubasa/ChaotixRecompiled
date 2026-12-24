@@ -7,6 +7,7 @@
 #include "frontend/vs_race.h"
 #include "runtime/lobby.h"
 #include "runtime/stage_select.h"
+#include "runtime/physics.h"
 #include "runtime/tether.h"
 #include <algorithm>
 #include <cctype>
@@ -284,6 +285,11 @@ bool Config::load(const std::string& path) {
             };
             if (k == "Strength") tether_strength = pick(tether::kStrengthNames, tether::kStrengthCount, tether_strength);
             else if (k == "Partner") tether_partner = pick(tether::kPartnerNames, tether::kPartnerCount, tether_partner);
+        } else if (section == "Physics") {
+            if (k == "Mode") {
+                const int p = physics::parse_mode(v.c_str());
+                if (p >= 0) physics = p;
+            }
         } else if (section == "MusicPlayer") {
             if (k == "Repeat") music_repeat = std::clamp(std::atoi(v.c_str()), 0, 2);
             else if (k == "FadeAfter") music_fade_after = std::clamp(std::atoi(v.c_str()), 0, 3600);
@@ -490,6 +496,9 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "Strength = %s\nPartner = %s\n",
                  tether::kStrengthNames[std::clamp(tether_strength, 0, tether::kStrengthCount - 1)],
                  tether::kPartnerNames[std::clamp(tether_partner, 0, tether::kPartnerCount - 1)]);
+    std::fprintf(f, "\n[Physics]\n# How the characters run, jump and roll, in the five attractions' levels\n");
+    std::fprintf(f, "# (not TIME ATTACK or VS RACE): Original, or S3K (Sonic 3 & Knuckles' rules).\n");
+    std::fprintf(f, "Mode = %s\n", physics == int(physics::Mode::S3K) ? "S3K" : "Original");
     std::fprintf(f, "\n[MusicPlayer]\n# When a track ends: 0 play it again, 1 stop, 2 the next track.\n");
     std::fprintf(f, "# FadeAfter: seconds a track plays before it fades out when Repeat is 1 or 2 (0: never).\n");
     std::fprintf(f, "Repeat = %d\nFadeAfter = %d\n", music_repeat, music_fade_after);

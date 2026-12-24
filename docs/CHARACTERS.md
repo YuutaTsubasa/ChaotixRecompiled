@@ -284,6 +284,11 @@ pressing C to jump at 850):
   0x0200; Y velocity 0x8000.
 - 38 (Vector): air dash (state 0x2E, 8 frames) at 0x60000; 0x30000 with
   0x0300.
+- 1C: never takes effect. The sound request for each press (`$88A910`)
+  overwrites the charge in `d0` before `$88A918` adds the step, so the charge
+  becomes 0x16C and the next frame puts it back to the minimum (field 18): the
+  spin dash is always released at 0x800. Measured, and what PHYSICS: S3K
+  changes, in [PHYSICS.md](PHYSICS.md).
 
 **Character-specific code.** Two more tables indexed by `FFE038`: `$889CEE`
 (Mighty `$88C07E`, Knuckles `$88C6A4`, Charmy `$88CC9E`, Vector `$88D25C`,

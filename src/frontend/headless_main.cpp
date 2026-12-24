@@ -43,6 +43,7 @@
 #include "runtime/save_state.h"
 #include "runtime/sprite_record.h"
 #include "runtime/sprite_replace.h"
+#include "runtime/physics.h"
 #include "runtime/tether.h"
 #include "runtime/tile_replace.h"
 #include "runtime/title_hold.h"
@@ -602,6 +603,11 @@ int main(int argc, char** argv) {
     int tether_strength = 0, tether_partner = 0;
     bool no_boss = false;  // --no-boss: VS RACE's bosses off (runtime/boss_skip.h)
     std::map<uint64_t, std::pair<int, int>> tether_events;
+    // GAMEPLAY > PHYSICS (issue #223, runtime/physics.h): --physics MODE, and
+    // a recorded session's "physics FRAME MODE" lines, or --physics-at
+    // FRAME:MODE, for each change.
+    int physics_mode = 0;
+    std::map<uint64_t, int> physics_events;
     // The title held while the front end is on it (issue #3,
     // runtime/title_hold.h): --hold-title FROM:TO holds it for those frames,
     // as the frontend does while its front menu is open; a recorded session's
@@ -825,6 +831,16 @@ int main(int argc, char** argv) {
             (strength ? tether_strength : tether_partner) = k;
         }
         else if (a == "--no-boss") no_boss = true;
+        else if (a == "--physics") {
+            physics_mode = physics::parse_mode(next().c_str());
+            if (physics_mode < 0) { std::fprintf(stderr, "bad --physics\n"); return 2; }
+        }
+        else if (a == "--physics-at") {
+            auto parts = split(next(), ':');
+            const int pm = parts.size() == 2 ? physics::parse_mode(parts[1].c_str()) : -1;
+            if (pm < 0) { std::fprintf(stderr, "bad --physics-at\n"); return 2; }
+            physics_events[std::strtoull(parts[0].c_str(), nullptr, 10)] = pm;
+        }
         else if (a == "--tether-at") {
             auto parts = split(next(), ':');
             const int ts = parts.size() == 3 ? tether_value(parts[1], tether::kStrengthNames, tether::kStrengthCount) : -1;
@@ -929,6 +945,10 @@ int main(int argc, char** argv) {
                     }
                     if (std::sscanf(line, "tether %llu %d %d", &lf, &lp, &lt) == 3) {
                         tether_events[lf] = {lp, lt};
+                        continue;
+                    }
+                    if (std::sscanf(line, "physics %llu %d", &lf, &lp) == 2) {
+                        physics_events[lf] = lp;
                         continue;
                     }
                     unsigned chaos = 0, score = 0;
@@ -1334,6 +1354,11 @@ int main(int argc, char** argv) {
             if (x) { x->tether_strength = uint8_t(strength); x->tether_partner = uint8_t(partner); }
     };
     set_tether(tether_strength, tether_partner);
+    auto set_physics = [&](int mode) {
+        for (Machine* x : {m.get(), ref.get(), nat.get()})
+            if (x) x->physics = uint8_t(mode);
+    };
+    set_physics(physics_mode);
     for (Machine* x : {m.get(), ref.get(), nat.get()})
         if (x) x->bosses_off = no_boss;
     auto partner_in_force = [&](uint64_t frame) {
@@ -1520,6 +1545,8 @@ int main(int argc, char** argv) {
         {
             auto te = tether_events.find(f);
             if (te != tether_events.end()) set_tether(te->second.first, te->second.second);
+            auto pe = physics_events.find(f);
+            if (pe != physics_events.end()) set_physics(pe->second);
         }
         if (!replay.empty()) {
             // A recorded session drives everything: its pads replace the

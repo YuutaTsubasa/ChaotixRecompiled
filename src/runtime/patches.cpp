@@ -6,6 +6,7 @@
 #include "runtime/intro_exit.h"
 #include "runtime/chaos_forms.h"
 #include "runtime/lobby.h"
+#include "runtime/physics.h"
 #include "runtime/sprite_record.h"
 #include "runtime/system.h"
 #include "runtime/tether.h"
@@ -192,6 +193,14 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
     case tether::kArenaBothObjects[0].pc: case tether::kArenaBothObjects[1].pc:
     case tether::kArenaBothObjects[2].pc: case tether::kArenaBothObjects[3].pc: case tether::kLendSites[0]:
         tether::on_arena_site(*m, c, pc);
+        return;
+    // Issue #223: GAMEPLAY > PHYSICS (runtime/physics.h).
+    case physics::kGroundAccel: case physics::kGroundStore: case physics::kRollFriction:
+    case physics::kRollFrictionCmp: case physics::kRollStore: case physics::kHoldAccel: case physics::kHoldStore:
+    case physics::kJumpAirAdd: case physics::kJumpRelease: case physics::kAirAdd: case physics::kHoldAirAdd:
+    case physics::kSpinDecay: case physics::kSpinPress: case physics::kSpinStep: case physics::kSpinRelease:
+    case physics::kLandTrig: case physics::kLandStore: case physics::kSlopeSin: case physics::kSlopeAdd:
+        physics::on_hook(*m, c, pc);
         return;
     // VS RACE's bosses off (runtime/boss_skip.h).
     case boss_skip::kMakeSites[0]: case boss_skip::kMakeSites[1]: case boss_skip::kMakeSites[2]:

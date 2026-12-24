@@ -540,6 +540,17 @@ SOLO. TIME ATTACK always plays the original tether, and achievements are not
 earned while any of these is changed (NONE included). See
 [docs/RING_TETHER.md](docs/RING_TETHER.md) for how the tether works.
 
+## Physics
+
+OPTIONS > GAMEPLAY > PHYSICS: ORIGINAL (the game as it is) or S3K, the rules
+of Sonic 3 & Knuckles, in the five attractions' levels: running tops out at
+6 px a frame instead of speeding up for ever, the air has S3&K's control and
+drag and no longer brakes you, landings, rolling down slopes and the spin
+dash (whose charge Chaotix loses) work as in S3&K. Each character keeps its
+own acceleration, jump and moves, and the slow ones a lower top speed. TIME
+ATTACK and VS RACE always play the original, and achievements are not earned
+with S3K. See [docs/PHYSICS.md](docs/PHYSICS.md).
+
 ## Chaos Forms
 
 With all six Chaos Rings, 50 rings and a jump pressed again in the air, both

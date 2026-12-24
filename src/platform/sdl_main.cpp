@@ -49,6 +49,7 @@
 #include "game/achievements.h"
 #include "game/cheats.h"
 #include "runtime/lobby.h"
+#include "runtime/physics.h"
 #include "runtime/tether.h"
 #include "runtime/title_hold.h"
 #include "game/recomp_dispatch.h"
@@ -345,6 +346,12 @@ struct App {
         int strength, partner;
     };
     std::vector<TetherEvent> recorded_tether;
+    // And so does GAMEPLAY > PHYSICS (issue #223).
+    struct PhysicsEvent {
+        uint64_t frame;
+        int mode;
+    };
+    std::vector<PhysicsEvent> recorded_physics;
     // And so does the title held while the front end is on it (issue #3,
     // runtime/title_hold.h): when the hold began and ended.
     struct TitleHoldEvent {
@@ -592,6 +599,8 @@ void write_recording(const App& app, const std::string& path, int result_frames 
         std::fprintf(f, "lobby %llu %d %d\n", (unsigned long long)e.frame, e.partner, e.time);
     for (const auto& e : app.recorded_tether)
         std::fprintf(f, "tether %llu %d %d\n", (unsigned long long)e.frame, e.strength, e.partner);
+    for (const auto& e : app.recorded_physics)
+        std::fprintf(f, "physics %llu %d\n", (unsigned long long)e.frame, e.mode);
     for (const auto& e : app.recorded_title_hold)
         std::fprintf(f, "title_hold %llu %d\n", (unsigned long long)e.frame, int(e.on));
     for (uint32_t v : app.recorded) std::fprintf(f, "%X\n", v);
@@ -1424,6 +1433,16 @@ void apply_tether(App& app) {
     app.recorded_tether.push_back({app.m->frame_count, strength, partner});
 }
 
+// Issue #223: GAMEPLAY > PHYSICS, given before each frame like the tether
+// options, and off where they are: TIME ATTACK (times and ghosts compare like
+// with like) and VS RACE (the online ghost plays the other game without it).
+void apply_physics(App& app) {
+    const int mode = int(physics::in_force(app.cfg.physics, app.ta.running, app.vs.on));
+    if (mode == app.m->physics) return;
+    app.m->physics = uint8_t(mode);
+    app.recorded_physics.push_back({app.m->frame_count, mode});
+}
+
 // Chaos Forms (runtime/chaos_forms.h, issue #146), a built-in mod: the
 // setting, given before each frame. Off for TIME ATTACK runs, whose times and
 // ghosts compare like with like.
@@ -1964,6 +1983,7 @@ std::string ra_pause_reason(const App& app) {
     retro::Situation s;
     s.cheats = app.cheating;
     s.tether = tether::any(*app.m);
+    s.physics = app.m->physics != 0;
     s.chaos_forms = app.m->chaos_forms;
     s.lobby_shortcuts = app.cfg.lobby_shortcuts;
     s.rom_changed = !app.m->rom.patched.empty();
@@ -3626,7 +3646,8 @@ void speedrun_reset(App& app) {
 void follow_speedrun(App& app) {
     // A run with a cheat, a changed ring tether (issue #43) or Chaos Forms on
     // (issue #146) is not kept as a best.
-    const bool assisted = app.cheating || tether::any(*app.m) || app.m->chaos_forms;
+    // Nor one with GAMEPLAY > PHYSICS changed (issue #223).
+    const bool assisted = app.cheating || tether::any(*app.m) || app.m->physics || app.m->chaos_forms;
     if (assisted) app.run.mark_cheated();
     const unsigned ev = app.run.update(*app.m, host_seconds());
     if (assisted) app.run.mark_cheated();
@@ -5711,6 +5732,7 @@ int main(int argc, char** argv) {
             apply_cheats(app);
             apply_lobby_shortcuts(app);
             apply_tether(app);
+            apply_physics(app);
             apply_chaos_forms(app);
             apply_title_hold(app);
             audio::set_music_and_effect_levels(*app.m, float(app.cfg.music_volume) / 100.0f,
@@ -5761,7 +5783,8 @@ int main(int argc, char** argv) {
                 rewind_push(app);
             // Not with the ring tether changed either (issue #43): the game
             // plays differently.
-            if (app.achievements_on && !app.cheating && !tether::any(*app.m) && !app.m->chaos_forms && !app.ls.running &&
+            if (app.achievements_on && !app.cheating && !tether::any(*app.m) && !app.m->physics && !app.m->chaos_forms &&
+                !app.ls.running &&
                 !app.vs.on) {
                 app.achievements_paused = false;
                 app.achievements.update(*app.m, [&](const achievements::Achievement& a) {

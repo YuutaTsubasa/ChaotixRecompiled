@@ -164,6 +164,8 @@ void Settings::apply(Machine& m) const {
     m.lobby_partner = m.lobby_time = -1;
     // Nor ring tether options (runtime/tether.h): TIME ATTACK plays the original.
     m.tether_strength = m.tether_partner = 0;
+    // Nor GAMEPLAY > PHYSICS (runtime/physics.h, issue #223).
+    m.physics = 0;
     m.bosses_off = bosses_off;
 }
 
