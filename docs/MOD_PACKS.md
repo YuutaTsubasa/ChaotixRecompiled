@@ -26,6 +26,7 @@ Mods/
     Patches/                   *.ips, *.bps
     Touch/                     dpad.bmp, a.bmp, ...
     Samples/                   <NN>.wav (the music's PWM drums)
+    Levels/                    a folder per level, each with a level.ini (docs/LEVEL_MODS.md)
   FasterKnuckles/
     mod.ini
     Characters/knuckles.ini
@@ -141,6 +142,7 @@ The higher pack in the list wins, for every kind:
 | Characters | the same `<name>.ini` | the higher pack's file, whole: a lower file's `[Stats]` do not survive under a higher file with only `[Palette]` |
 | Music | the same `<id>.wav` | the higher pack's (with its own `.loop`) |
 | Touch images | the same image (`a.bmp`, `a_pressed.bmp`) | the higher pack's |
+| Levels | the same zone, level and time of day | the higher pack's folder, whole (a folder for one time of day beats one for every time of day) |
 | ROM patches | the same bytes | all enabled packs' patches are applied, the lowest pack's first and each pack's in name order, so the highest pack's bytes are the ones left |
 
 A disabled pack has no effect at all: none of its files are read and its

@@ -112,6 +112,7 @@ std::string pause_reason(const Situation& s) {
     if (s.cheats) return "CHEATS ON";
     if (s.rom_changed) return "ROM PATCHES ON";
     if (s.chaos_forms) return "CHAOS FORMS ON";
+    if (s.level_mod) return "LEVEL MODS ON";
     if (s.tether) return "RING TETHER CHANGED";
     if (s.physics) return "PHYSICS CHANGED";
     if (s.lobby_shortcuts) return "LOBBY SHORTCUTS ON";

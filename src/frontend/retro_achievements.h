@@ -75,6 +75,7 @@ struct Situation {
     bool tether = false;          // the ring tether options changed
     bool physics = false;         // GAMEPLAY > PHYSICS not ORIGINAL (issue #223)
     bool chaos_forms = false;     // the Chaos Forms built-in mod
+    bool level_mod = false;       // a level mod changed the level played (issue #229)
     bool lobby_shortcuts = false; // partner / time of day chosen by us
     bool rom_changed = false;     // ROM patches or character mods' stats
     bool level_select = false;    // a LEVEL SELECT session

@@ -749,6 +749,15 @@ volume and the level of the sample they replace.
 `chaotix_headless --dump-pwm-samples DIR` writes the game's own; see
 [docs/SAMPLE_MODS.md](docs/SAMPLE_MODS.md).
 
+Levels can be changed too, as plain text files: a pack's `Levels` folder
+holds a folder per level with the level's layout, chunks, blocks, collision
+and objects (rings, monitors, enemies). Turn on OPTIONS > EXTRAS > MODS >
+DUMP LEVELS and play a level: it is written to `Mods/Levels/Dump` in that
+form, ready to edit and copy into a pack. While a level a mod changed is
+played, awards, RetroAchievements and speedrun bests are paused, and TIME
+ATTACK, VS RACE and netplay always play the original levels; see
+[docs/LEVEL_MODS.md](docs/LEVEL_MODS.md).
+
 ## Music player
 
 MUSIC PLAYER (on the front end, and under OPTIONS > SOUND, so from the pause

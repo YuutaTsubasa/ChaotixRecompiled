@@ -33,6 +33,7 @@
 #include "renderer/image_io.h"
 #include "runtime/log.h"
 #include "runtime/character_mods.h"
+#include "runtime/level_mods.h"
 #include "renderer/sprite_pack.h"
 #include "renderer/sprite_sheet.h"
 #include "renderer/tile_pack.h"
@@ -443,6 +444,11 @@ int main(int argc, char** argv) {
     // the ones given on their own (issue #42).
     std::vector<std::string> tile_dirs;
     std::string dump_tiles_dir;
+    // Level mods (issue #229, runtime/level_mods.h): --levels DIR (a Levels
+    // folder, repeatable, later ones winning) and --dump-levels DIR, where
+    // each level is written as it loads.
+    std::vector<std::string> level_dirs;
+    std::string dump_levels_dir;
     std::string export_sheets_dir;  // --export-sheets DIR: every frame of each bank, after the run
     // Issue #8, the menu's art: --backdrop KEY|all DIR renders menu backdrops
     // (frontend/backdrop.h) as PNGs; --game-font PNG writes the font atlas.
@@ -726,6 +732,8 @@ int main(int argc, char** argv) {
         // (--dump-tiles is its older name).
         else if (a == "--tiles") tile_dirs.push_back(next());
         else if (a == "--dump-graphics" || a == "--dump-tiles") dump_tiles_dir = next();
+        else if (a == "--levels") level_dirs.push_back(next());
+        else if (a == "--dump-levels") dump_levels_dir = next();
         // Whole-bank sprite sheets (renderer/sprite_sheet.h): the characters'
         // banks from the ROM, and the banks the scene has loaded at the end of
         // the run.
@@ -1043,6 +1051,7 @@ int main(int argc, char** argv) {
         before(tile_dirs, mod_packs::folders(packs, mod_packs::kTextures));
         before(music_dirs, mod_packs::folders(packs, mod_packs::kMusic));
         before(sample_dirs, mod_packs::folders(packs, mod_packs::kSamples));
+        before(level_dirs, mod_packs::folders(packs, mod_packs::kLevels));
     }
 
     auto m = std::make_unique<Machine>();
@@ -1361,6 +1370,33 @@ int main(int argc, char** argv) {
     set_physics(physics_mode);
     for (Machine* x : {m.get(), ref.get(), nat.get()})
         if (x) x->bosses_off = no_boss;
+    // Level mods change the game: every machine that runs it has them.
+    if (!level_dirs.empty()) {
+        std::vector<std::string> messages;
+        std::shared_ptr<const level_mods::Set> set = level_mods::load(level_dirs, &messages);
+        for (const auto& msg : messages) std::printf("levels: %s\n", msg.c_str());
+        std::printf("levels: %zu level mod(s) from %zu folder(s)\n", set->levels.size(), level_dirs.size());
+        if (set->empty()) set = nullptr;
+        for (Machine* x : {m.get(), ref.get(), nat.get()})
+            if (x) x->level_mods = set;
+    }
+    m->dump_levels = !dump_levels_dir.empty();
+    // What the hooks captured and said, after each frame.
+    auto drain_levels = [&]() {
+        for (const auto& msg : m->level_messages) std::printf("levels: %s\n", msg.c_str());
+        m->level_messages.clear();
+        for (Machine* x : {ref.get(), nat.get()})
+            if (x) x->level_messages.clear();
+        for (const auto& lv : m->level_dumps) {
+            const std::string dir = dump_levels_dir + "/" + level_mods::folder_name(lv.zone, lv.level, lv.time);
+            std::string why;
+            if (level_mods::write_folder(dir, lv, &why))
+                std::printf("levels: dumped %s (%zu objects) at frame %llu\n", dir.c_str(), lv.objects.size(),
+                            (unsigned long long)m->frame_count);
+            else std::printf("levels: %s\n", why.c_str());
+        }
+        m->level_dumps.clear();
+    };
     auto partner_in_force = [&](uint64_t frame) {
         const bool picked_none = ls.solo_now() || (!ls.running && m->lobby_partner == lobby::kPartnerNone);
         const bool tour_none = tour.solo_now() || gameplay_partner == int(tether::Partner::Tour);
@@ -1641,6 +1677,7 @@ int main(int argc, char** argv) {
         const size_t first_sample = m->audio_out.size();
         const auto frame_t0 = std::chrono::steady_clock::now();
         m->run_frame();
+        drain_levels();
         ghost_recorder.after_frame(*m);
         // The app's hint at BOTANIC BASE 5's boss with plain SOLO (issue #206).
         if (call_hint.tick(*m))

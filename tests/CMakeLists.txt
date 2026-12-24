@@ -38,6 +38,7 @@ add_executable(chaotix_tests
     test_portal_ring.cpp
     test_save_state.cpp
     test_mod_packs.cpp
+    test_level_mods.cpp
     test_ghost.cpp
     test_jukebox.cpp
     test_speedrun.cpp
@@ -242,6 +243,14 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_mod_packs.py"
                     $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}")
         set_tests_properties(mod_packs PROPERTIES TIMEOUT 1800)
+        # Level mods (issue #229): a level dumped and put back unchanged is
+        # the original game (RAM, state hashes, lockstep); a ring row added
+        # is collected, a chunk swapped is in memory, a damaged file is
+        # refused, and a save state keeps a mod's objects.
+        add_test(NAME level_mods
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_level_mods.py"
+                    $<TARGET_FILE:chaotix_headless> "${CHAOTIX_ROM}")
+        set_tests_properties(level_mods PROPERTIES TIMEOUT 1800)
         # Save states (issue #40): saved mid-level, in the special stage, in a
         # widescreen level and the widescreen bonus stage, and loaded again,
         # the game carries on with every picture and the whole machine

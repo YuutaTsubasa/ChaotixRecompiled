@@ -144,6 +144,10 @@ TEST(retro, what_pauses_it) {
     s = {};
     s.vs_race = true;
     CHECK_STR(retro::pause_reason(s), std::string("VS RACE"));
+    // A level a level mod changed (issue #229).
+    s = {};
+    s.level_mod = true;
+    CHECK_STR(retro::pause_reason(s), std::string("LEVEL MODS ON"));
 }
 
 #if CHAOTIX_HAVE_RCHEEVOS

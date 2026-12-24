@@ -212,5 +212,22 @@ TEST(mod_menu, no_packs_says_so) {
     CHECK(m.show_page("mods"));
     CHECK_STR(m.selected_label(), "RELOAD MODS");
     m.on_key(SDLK_DOWN);
-    CHECK_STR(m.selected_label(), "BACK");  // the note row is stepped over
+    CHECK_STR(m.selected_label(), "DUMP LEVELS");  // the note row is stepped over
+    m.on_key(SDLK_DOWN);
+    CHECK_STR(m.selected_label(), "BACK");
+}
+
+TEST(mod_menu, dump_levels_is_switched_on_the_mods_page) {
+    // Issue #229: each level as it loads, written to Mods/Levels/Dump.
+    Config cfg;
+    cfg.set_defaults();
+    CHECK(!cfg.dump_levels);
+    Menu m;
+    m.bind(cfg);
+    CHECK(m.show_page("mods"));
+    CHECK(select_label(m, "DUMP LEVELS"));
+    m.on_key(SDLK_RIGHT);
+    CHECK(cfg.dump_levels);
+    m.on_key(SDLK_LEFT);
+    CHECK(!cfg.dump_levels);
 }

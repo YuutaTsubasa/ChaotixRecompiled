@@ -1,4 +1,5 @@
 #include "runtime/save_state.h"
+#include "runtime/level_mods.h"
 
 #include "runtime/lz.h"
 #include "runtime/sprite_record.h"
@@ -245,6 +246,8 @@ bool deserialize(Machine& m, const uint8_t* data, size_t n, unsigned flags, std:
     card_exit::reset(m);
     // And Eggman's walk off the margins (intro_exit.h).
     intro_exit::reset(m);
+    // A level mod's object list lives in the ROM, not the state (level_mods.h).
+    level_mods::after_restore(m);
     return true;
 }
 
