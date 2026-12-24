@@ -122,6 +122,24 @@ TEST(lobby, none_keeps_the_game_partner_and_travels_to_a_netplay_guest) {
     CHECK_EQ(int(g->tether_partner), 2);
 }
 
+TEST(lobby, physics_travels_to_a_netplay_guest) {
+    // Issue #223: a guest plays with the host's physics; a host from before
+    // the option sends none, which is the original.
+    auto m = std::make_unique<Machine>();
+    m->physics = 1;
+    net::NetSettings guest;
+    std::string why;
+    CHECK(guest.decode(net::NetSettings::of(*m).encode(), &why));
+    CHECK_EQ(guest.physics, 1);
+    auto g = std::make_unique<Machine>();
+    guest.apply(*g);
+    CHECK_EQ(int(g->physics), 1);
+    std::string old = net::NetSettings::of(*m).encode();
+    old = old.substr(0, old.find(";physics="));
+    CHECK(guest.decode(old, &why));
+    CHECK_EQ(guest.physics, 0);
+}
+
 TEST(lobby, chaos_forms_travel_to_a_netplay_guest) {
     // Issue #146: Chaos Forms change the game, so a guest plays with the
     // host's setting; a host from before them sends none, which is off.

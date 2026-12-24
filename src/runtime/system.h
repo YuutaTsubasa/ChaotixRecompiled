@@ -301,6 +301,15 @@ public:
     // compared in lockstep must have the same values.
     uint8_t tether_strength = 0;
     uint8_t tether_partner = 0;
+    // GAMEPLAY > PHYSICS (issue #223, runtime/physics.h): physics::Mode, 0
+    // the original game. A setting like the tether's. The rest is what one
+    // hook leaves for the next, a few instructions on in the same routine:
+    // never across frames, so not in save states.
+    uint8_t physics = 0;
+    bool physics_accel = false;
+    int16_t physics_land_sin = 0;
+    int16_t physics_slope_sin = 0;
+    uint16_t physics_charge = 0;
     // Bosses off (VS RACE's rule, issue #203, runtime/boss_skip.h): an
     // attraction's level 5 ends where its boss would begin. Given before
     // every frame like the tether's; false is the original game.

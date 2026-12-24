@@ -235,6 +235,9 @@ struct Config {
     // (tether::Partner), 0 the original game. Not in TIME ATTACK runs.
     int tether_strength = 0;
     int tether_partner = 0;
+    // [Physics] GAMEPLAY > PHYSICS (issue #223, runtime/physics.h):
+    // physics::Mode, 0 the original game. Not in TIME ATTACK or VS RACE.
+    int physics = 0;
     // [MusicPlayer] (issue #48, frontend/jukebox.h): what happens when a
     // track ends or has played FadeAfter seconds (0: never fades): 0 LOOP
     // (the track again, for ever), 1 ONCE (stop), 2 ALL (the next one).

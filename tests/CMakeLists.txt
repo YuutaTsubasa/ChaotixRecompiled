@@ -1841,6 +1841,80 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
         COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 2400 ${_bb5_arena} --tether-partner solo)
     set_tests_properties(tether_solo_hints_hold_call_at_botanic_base_boss PROPERTIES TIMEOUT 600
         PASS_REGULAR_EXPRESSION "tether: hint \"HOLD CALL [(]A[)] TO BRING YOUR PARTNER BACK\" at frame 1402\ntether: hint [^\n]* at frame 2302\n")
+    # GAMEPLAY > PHYSICS (issue #223, runtime/physics.h, docs/PHYSICS.md).
+    # ORIGINAL is the game: BOTANIC BASE 1 with random input gives the golden
+    # frames of the build before the option.
+    add_test(NAME physics_original_leaves_botanic_base_as_it_was
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 6000 --stage 300:0:1:0:2:7:0 --fuzz 43:700:6000
+                --physics original --expect-hashes ${CMAKE_CURRENT_SOURCE_DIR}/golden/tether_off_bb1_fuzz_every50.txt)
+    set_tests_properties(physics_original_leaves_botanic_base_as_it_was
+        PROPERTIES TIMEOUT 600 PASS_REGULAR_EXPRESSION "matches golden" FAIL_REGULAR_EXPRESSION "DOES NOT MATCH")
+    # S3K with random input: the interpreter and the
+    # recompiled code agree (the hooks depend on machine state only).
+    add_test(NAME physics_s3k_lockstep_botanic_base
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4000 --lockstep --stage 300:0:1:0:2:7:0
+                --fuzz 43:700:4000 --physics s3k)
+    add_test(NAME physics_s3k_lockstep_techno_tower
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4000 --lockstep --stage 300:3:2:0:4:3:0
+                --fuzz 11:700:4000 --physics s3k)
+    set_tests_properties(physics_s3k_lockstep_botanic_base physics_s3k_lockstep_techno_tower PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "lockstep: 4000 frames bit-identical")
+    # Mighty in BOTANIC BASE 1 (alone, so the tether does not pull), each
+    # measurement with both settings (docs/PHYSICS.md, section 1):
+    #  - ground speed ($2C) after holding right for 160 frames: Chaotix has no
+    #    top speed (0x780 and rising), S3&K stops at 6 px (0x600);
+    #  - X velocity 12 frames into a jump with right held: 0xC00 from the
+    #    ground, then 0x1000 a frame (Chaotix) or 0x1800 (S3&K);
+    #  - Y velocity on the 3rd frame after a 3-frame tap of jump: cut to
+    #    -3.5 px (Chaotix) or -4 px (S3&K);
+    #  - the spin dash with four more presses, the frame after its release:
+    #    8 px less a frame's rolling friction (Chaotix loses every press) or
+    #    11 px less S3&K's friction.
+    set(PHYSICS_MIGHTY --lockstep --stage 300:0:1:0:0:7:0 --tether-partner solo)
+    foreach(_m original:0780:0000BC00:FFFC8000:07FC s3k:0600:00011400:FFFC0000:0AFA)
+        string(REPLACE ":" ";" _p "${_m}")
+        list(GET _p 0 _mode)
+        list(GET _p 1 _top)
+        list(GET _p 2 _air)
+        list(GET _p 3 _hop)
+        list(GET _p 4 _dash)
+        add_test(NAME physics_${_mode}_top_speed
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 990 ${PHYSICS_MIGHTY} --physics ${_mode}
+                    --press 830:right:160 --peek-every 990:AD74:2)
+        set_tests_properties(physics_${_mode}_top_speed PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 990 AD74 ${_top}\n.*lockstep: 990 frames bit-identical")
+        add_test(NAME physics_${_mode}_air_acceleration
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 912 ${PHYSICS_MIGHTY} --physics ${_mode}
+                    --press 900:c:40 --press 900:right:12 --peek-every 912:AD60:4)
+        set_tests_properties(physics_${_mode}_air_acceleration PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 912 AD60 ${_air}\n.*lockstep: 912 frames bit-identical")
+        add_test(NAME physics_${_mode}_jump_release
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 904 ${PHYSICS_MIGHTY} --physics ${_mode}
+                    --press 900:c:3 --peek-every 904:AD64:4)
+        set_tests_properties(physics_${_mode}_jump_release PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 904 AD64 ${_hop}\n.*lockstep: 904 frames bit-identical")
+        add_test(NAME physics_${_mode}_spin_dash
+            COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 922 ${PHYSICS_MIGHTY} --physics ${_mode}
+                    --press 900:down:20 --press 905:c:2 --press 908:c:2 --press 911:c:2 --press 914:c:2
+                    --press 917:c:2 --peek-every 922:AD74:2 --peek-every 922:AD4F:1)
+        set_tests_properties(physics_${_mode}_spin_dash PROPERTIES TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "peek 922 AD74 ${_dash}\npeek 922 AD4F 06\n.*lockstep: 922 frames bit-identical")
+    endforeach()
+    # A whole level with S3K: Knuckles and Espio, the tether
+    # as the game has it, play BOTANIC BASE 1 from a scripted input to its
+    # goal, and the game hands over to the lobby (zone 7) by frame 4890. The
+    # same input with ORIGINAL physics does not get there.
+    add_test(NAME physics_s3k_finishes_botanic_base
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4900 --lockstep --stage 300:0:1:0:2:7:0 --physics s3k
+                --script ${CMAKE_CURRENT_SOURCE_DIR}/recordings/s3k_physics_bb1.txt --peek-every 4900:DFF2:4)
+    set_tests_properties(physics_s3k_finishes_botanic_base PROPERTIES TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "peek 4900 DFF2 00070000\n.*lockstep: 4900 frames bit-identical")
+    add_test(NAME physics_original_does_not_finish_with_that_input
+        COMMAND chaotix_headless --rom "${CHAOTIX_ROM}" --frames 4900 --stage 300:0:1:0:2:7:0 --physics original
+                --script ${CMAKE_CURRENT_SOURCE_DIR}/recordings/s3k_physics_bb1.txt --peek-every 4900:DFF2:4)
+    set_tests_properties(physics_original_does_not_finish_with_that_input PROPERTIES TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "peek 4900 DFF2 00000001\n")
+
     # Issue #208 ("sometimes the game freezes"): nothing hangs there with
     # SOLO. While the game has the buttons (1167-1385) CALL does nothing, as
     # any button does then (the pad record FFE04E stays 0); held on through

@@ -168,7 +168,11 @@ inline constexpr uint32_t kM68kHooks[] = {
     // kClampBefore, kClampAfter, kPartnerSide, the kBothObjects compares,
     // AMAZING ARENA's kArenaBothObjects (issues #160, #206) and ZONE TOUR's
     // kLendSites (issue #160).
-    0x889C10, kCharacterHit, kShoesTempo, kShoesTempoDone, 0x89138E, 0x891392, 0x8913A2, 0x891494,
+    0x889C10,
+    // GAMEPLAY > PHYSICS (runtime/physics.h, issue #223).
+    0x88A006, 0x88A01A, 0x88A226, 0x88A234, 0x88A2A4, 0x88A446, 0x88A44E, 0x88A63C, 0x88A64E, 0x88A778,
+    0x88A802, 0x88A8FE, 0x88A908, 0x88A918, 0x88A940, 0x88F3E8, 0x88F400, 0x88F4E0, 0x88F4EE,
+    kCharacterHit, kShoesTempo, kShoesTempoDone, 0x89138E, 0x891392, 0x8913A2, 0x891494,
     0x896566, 0x898C48, 0x898E6C, 0x89A2C8, 0x89DBE2, 0x89DC46, 0x89DE66, 0x89E03A, 0x89FF7A, 0x8A3266,
     0x8B36F8, 0x8B4A6C /* boss_skip::kZoneRead */, kFillSplitX, kSoundRequest, kSoundDone,
 };

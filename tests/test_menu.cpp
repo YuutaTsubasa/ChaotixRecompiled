@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "frontend/config.h"
@@ -24,6 +25,7 @@
 #include "renderer/game_font.h"
 #include "runtime/character_mods.h"
 #include "runtime/lobby.h"
+#include "runtime/physics.h"
 #include "runtime/rom.h"
 #include "runtime/sprite_replace.h"
 #include "runtime/tether.h"
@@ -1035,6 +1037,60 @@ TEST(menu, ring_tether_options_are_set_from_extras_and_kept) {
     CHECK_EQ(bad.tether_strength, 0);  // not a setting: the original
     CHECK_EQ(bad.tether_partner, 0);
     std::filesystem::remove(path);
+}
+
+TEST(menu, physics_is_set_from_gameplay_and_kept) {
+    // Issue #223: OPTIONS > GAMEPLAY > PHYSICS, the original game by default.
+    Config cfg;
+    cfg.set_defaults();
+    CHECK_EQ(cfg.physics, 0);
+    Menu m;
+    m.bind(cfg);
+    open_category(m, "GAMEPLAY");
+    CHECK(select_row(m, "PHYSICS"));
+    CHECK_STR(m.selected_value(), "ORIGINAL");
+    CHECK(m.on_key(SDLK_RIGHT));
+    CHECK_STR(m.selected_value(), "S3K");
+    CHECK_EQ(cfg.physics, 1);
+    CHECK(m.on_key(SDLK_RIGHT));  // wraps
+    CHECK_STR(m.selected_value(), "ORIGINAL");
+    CHECK(m.on_key(SDLK_LEFT));
+    CHECK_EQ(cfg.physics, 1);
+    const std::string path = (std::filesystem::temp_directory_path() / "chaotix_physics_test.ini").string();
+    CHECK(cfg.save(path));
+    Config back;
+    CHECK(back.load(path));
+    CHECK_EQ(back.physics, 1);
+    // By name, any case, or number; 7 is not a setting: the original.
+    const std::pair<const char*, int> files[] = {
+        {"[Physics]\nMode = original\n", 0}, {"[Physics]\nMode = s3k\n", 1},
+        {"[Physics]\nMode = 7\n", 0}};
+    for (const auto& [text, want] : files) {
+        FILE* f = std::fopen(path.c_str(), "w");
+        CHECK(f != nullptr);
+        if (f) {
+            std::fputs(text, f);
+            std::fclose(f);
+        }
+        Config other;
+        CHECK(other.load(path));
+        CHECK_EQ(other.physics, want);
+    }
+    std::filesystem::remove(path);
+    // Not in TIME ATTACK or a VS RACE.
+    CHECK(physics::in_force(1, false, false) == physics::Mode::S3K);
+    CHECK(physics::in_force(1, true, false) == physics::Mode::Original);
+    CHECK(physics::in_force(1, false, true) == physics::Mode::Original);
+    CHECK(physics::in_force(0, false, false) == physics::Mode::Original);
+    CHECK_EQ(physics::parse_mode("S3K"), 1);
+    CHECK_EQ(physics::parse_mode("bogus"), -1);
+    // Each character's numbers (docs/PHYSICS.md, "Each character").
+    CHECK_EQ(physics::top_speed(0x1000), 0x600);
+    CHECK_EQ(physics::top_speed(0x0600), 0x240);
+    CHECK_EQ(physics::jump_release(0x680), 0x400);
+    CHECK_EQ(physics::jump_release(0x380), 0x255);
+    CHECK_EQ(physics::roll_friction(0x0C), 6);
+    CHECK_EQ(physics::roll_friction(0x01), 1);
 }
 
 TEST(menu, speedrun_tools_are_set_from_extras_and_kept) {

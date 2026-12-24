@@ -73,6 +73,7 @@ std::string user_agent(const std::string& version);
 struct Situation {
     bool cheats = false;          // CHEATS (built-in or codes)
     bool tether = false;          // the ring tether options changed
+    bool physics = false;         // GAMEPLAY > PHYSICS not ORIGINAL (issue #223)
     bool chaos_forms = false;     // the Chaos Forms built-in mod
     bool lobby_shortcuts = false; // partner / time of day chosen by us
     bool rom_changed = false;     // ROM patches or character mods' stats
