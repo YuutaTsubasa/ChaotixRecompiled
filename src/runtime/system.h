@@ -15,6 +15,7 @@
 #include "input/input.h"
 #include "runtime/card_exit.h"
 #include "runtime/intro_exit.h"
+#include "runtime/level_mods.h"
 #include "runtime/rom.h"
 #include "runtime/stage_select.h"
 #include "runtime/vdp.h"
@@ -403,6 +404,22 @@ public:
     // render_line32x shows, with modded characters' entries substituted.
     // Output only: CRAM itself is never changed. Copies of a machine share it.
     std::shared_ptr<CharacterPalettes> characters;
+    // Level mods (runtime/level_mods.h, issue #229): the mods to put in
+    // place as a level loads (null: none, the original game) and whether to
+    // capture each level as it loads for the dump. Settings the host gives;
+    // copies of a machine share the set. The rest is the hooks' bookkeeping:
+    // the scene a mod changed (packed zone, level, time; -1 none) and the
+    // one whose objects it placed, the game's object list captured for the
+    // dump, the captured levels and messages for the host to drain. Not in
+    // save states: level_mods::after_restore works them out again.
+    std::shared_ptr<const level_mods::Set> level_mods;
+    bool dump_levels = false;
+    int level_mod_scene = -1;
+    int level_mod_objects = -1;
+    int level_objects_key = -1;
+    std::vector<level_mods::Object> level_objects;
+    std::vector<level_mods::Level> level_dumps;
+    std::vector<std::string> level_messages;
     // Output only: the palette render_line32x last encoded, for the priority
     // bit in enc32x_pri (-1: none yet), and its encoded entries.
     uint16_t enc32x_pal[256] = {};

@@ -205,6 +205,7 @@ bool Config::load(const std::string& path) {
         } else if (section == "Mods") {
             // DumpTiles is its name from before the 32X sprites were dumped too.
             if (k == "DumpGraphics" || k == "DumpTiles") dump_graphics = parse_bool(v, dump_graphics);
+            if (k == "DumpLevels") dump_levels = parse_bool(v, dump_levels);
             else if (k == "Order") mod_order.order = mod_packs::split_list(v);
             else if (k == "Disabled") {
                 const std::vector<std::string> off = mod_packs::split_list(v);
@@ -422,6 +423,7 @@ bool Config::save(const std::string& path) const {
     std::fprintf(f, "PopupCorner = %s\n\n", ra_popup_top_right ? "TopRight" : "BottomLeft");
     std::fprintf(f, "[Mods]\n# Write each graphic the game draws (Mega Drive tiles, 32X sprites) to Mods/Textures/Dump, for replacements\n");
     std::fprintf(f, "DumpGraphics = %s\n", dump_graphics ? "true" : "false");
+    std::fprintf(f, "DumpLevels = %s\n", dump_levels ? "true" : "false");
     std::fprintf(f, "# Mod packs (folders in Mods with a mod.ini, docs/MOD_PACKS.md), by folder name: their order,\n");
     std::fprintf(f, "# highest priority first, and the ones turned off (also OPTIONS > EXTRAS > MODS). LooseFiles:\n");
     std::fprintf(f, "# whether Mods/Textures, Mods/Music, ... are used; they always come before every pack.\n");

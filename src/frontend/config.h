@@ -101,6 +101,9 @@ struct Config {
     // Write each graphic drawn (Mega Drive tiles, 32X sprites) to
     // Mods/Textures/Dump (issue #35).
     bool dump_graphics = false;
+    // OPTIONS > EXTRAS > DUMP LEVELS (issue #229): each level, as it loads,
+    // written to Mods/Levels/Dump as a level mod to edit.
+    bool dump_levels = false;
     // Mod packs (issue #42): their order, highest priority first, the ones
     // turned off and whether the loose files in Mods/ count ([Mods] Order,
     // Disabled, LooseFiles).

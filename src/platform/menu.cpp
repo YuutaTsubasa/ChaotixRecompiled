@@ -2211,6 +2211,7 @@ std::string pack_contents(const mod_packs::Pack& p) {
     if (p.patches) what.push_back("ROM patches");
     if (p.touch) what.push_back("touch controls");
     if (p.samples) what.push_back("drum samples");
+    if (p.levels) what.push_back("levels");
     std::string s;
     for (const auto& w : what) s += (s.empty() ? "" : ", ") + w;
     return s.empty() ? std::string("nothing yet") : s;
@@ -2285,6 +2286,12 @@ void Menu::build_mods() {
         folder.pressed = true;
         items_.push_back(std::move(folder));
     }
+    // Issue #229: each level as it loads, written as a level mod to edit
+    // (EXTRAS is full; this is where mods are made anyway).
+    items_.push_back({"DUMP LEVELS",
+                      [this] { return on_off(cfg_ && cfg_->dump_levels); },
+                      [this](int s) { if (s && cfg_) cfg_->dump_levels = !cfg_->dump_levels; },
+                      "save the levels played to Mods/Levels/Dump"});
     items_.push_back({"BACK", {}, [this](int) { set_page(Page::Extras); }});
 }
 

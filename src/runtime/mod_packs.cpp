@@ -55,12 +55,22 @@ fs::path find_kind(const fs::path& dir, const char* kind) {
     return {};
 }
 
+// Levels holds a folder per level (with its level.ini), not files; its Dump
+// folder, where the game writes, is not a mod.
+bool has_levels(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_directory(ec) && lower(it->path().filename().u8string()) != "dump" && has_content(it->path())) return true;
+    return false;
+}
+
 void scan_kinds(Pack& p) {
     const fs::path dir = fs::u8path(p.dir);
-    bool* flags[] = {&p.textures, &p.characters, &p.music, &p.patches, &p.touch, &p.samples};
+    bool* flags[] = {&p.textures, &p.characters, &p.music, &p.patches, &p.touch, &p.samples, &p.levels};
+    static_assert(std::size(flags) == std::size(kKinds), "a flag for every kind");
     for (size_t i = 0; i < std::size(kKinds); ++i) {
         const fs::path k = find_kind(dir, kKinds[i]);
-        *flags[i] = !k.empty() && has_content(k);
+        *flags[i] = !k.empty() && (std::string(kKinds[i]) == kLevels ? has_levels(k) : has_content(k));
     }
 }
 
@@ -122,6 +132,7 @@ bool Pack::has(const char* kind) const {
     if (k == kPatches) return patches;
     if (k == kTouch) return touch;
     if (k == kSamples) return samples;
+    if (k == kLevels) return levels;
     return false;
 }
 
@@ -160,7 +171,7 @@ std::vector<Pack> discover(const std::string& root_in, const std::string& game_v
         if (!p.has_ini && !any_kind) {
             if (messages)
                 messages->push_back(name + ": not a mod pack (no " + kIniName +
-                                    ", and none of Textures, Characters, Music, Patches or Touch in it)");
+                                    ", and none of Textures, Characters, Music, Patches, Touch, Samples or Levels in it)");
             continue;
         }
         if (p.info.name.empty()) p.info.name = name;
@@ -171,7 +182,7 @@ std::vector<Pack> discover(const std::string& root_in, const std::string& game_v
         packs.push_back(std::move(p));
     }
     std::sort(packs.begin(), packs.end(), [](const Pack& a, const Pack& b) { return a.id < b.id; });
-    if (loose.textures || loose.characters || loose.music || loose.patches || loose.touch)
+    if (loose.textures || loose.characters || loose.music || loose.patches || loose.touch || loose.levels)
         packs.insert(packs.begin(), std::move(loose));
     return packs;
 }

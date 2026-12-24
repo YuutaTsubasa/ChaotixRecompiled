@@ -4,6 +4,7 @@
 #include "runtime/boss_skip.h"
 #include "runtime/card_exit.h"
 #include "runtime/intro_exit.h"
+#include "runtime/level_mods.h"
 #include "runtime/chaos_forms.h"
 #include "runtime/lobby.h"
 #include "runtime/physics.h"
@@ -83,6 +84,9 @@ bool request_sound(Machine& m, uint8_t id) {
         }
     return false;
 }
+
+static_assert(is_m68k_hook(level_mods::kObjectList) && is_m68k_hook(level_mods::kLevelLoaded),
+              "the level mod hooks are in kM68kHooks");
 
 namespace {
 
@@ -212,6 +216,9 @@ void m68k_hook(m68k::State* c, uint32_t pc) {
         boss_skip::on_made(*m, c);
         return;
     case boss_skip::kZoneRead: boss_skip::on_zone_read(*m, c); return;
+    // Issue #229: level mods and the level dump (runtime/level_mods.h).
+    case level_mods::kObjectList: level_mods::on_object_list(*m, c); return;
+    case level_mods::kLevelLoaded: level_mods::on_level_loaded(*m, c); return;
     case kCharacterHit:
         // The player's own character, not the partner (FFE034 is its object).
         if (!(c->d[0] & 8) && (c->a[0] & 0xFFFF) == uint32_t(m->wram[0xE034] << 8 | m->wram[0xE035]))

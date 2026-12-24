@@ -48,6 +48,7 @@
 #include "platform/ui.h"
 #include "game/achievements.h"
 #include "game/cheats.h"
+#include "runtime/level_mods.h"
 #include "runtime/lobby.h"
 #include "runtime/physics.h"
 #include "runtime/tether.h"
@@ -134,6 +135,9 @@ struct App {
     // Character mods' colours (Mods/Characters), null without any. Set on the
     // machine every frame too.
     std::shared_ptr<CharacterPalettes> character_palettes;
+    // Level mods from the packs' Levels folders (issue #229), null without
+    // any; given to the machine before each frame (apply_level_mods).
+    std::shared_ptr<const level_mods::Set> level_mods;
     SDL_AudioStream* audio = nullptr;
     // What apply_sound_setting last made of SOUND (Config::audio).
     bool sound_applied = false;
@@ -1451,6 +1455,20 @@ void apply_chaos_forms(App& app) {
         mod_packs::builtin_enabled(app.cfg.mod_order, mod_packs::kChaosForms) && !app.ta.running && !app.vs.on;
 }
 
+// Level mods (runtime/level_mods.h, issue #229): given before each frame, so
+// they take hold as the next level loads. Off for TIME ATTACK runs (their
+// times and ghosts compare like with like), VS RACE and netplay (every game
+// must play the same levels). The dump runs whenever DUMP LEVELS is on.
+void apply_level_mods(App& app) {
+    const bool on = !app.ta.running && !app.vs.on && !app.net.on;
+    app.m->level_mods = on ? app.level_mods : nullptr;
+    app.m->dump_levels = app.cfg.dump_levels;
+}
+
+// What the level hooks captured and said: the dumps written to
+// Mods/Levels/Dump, the messages to the log.
+void drain_level_mods(App& app);
+
 // Settings and the cartridge save, written now. Android ends an app without
 // a quit event when it is swiped away, so waiting for the exit lost every
 // setting there (issue #26): this runs whenever the menu closes and whenever
@@ -1985,6 +2003,7 @@ std::string ra_pause_reason(const App& app) {
     s.tether = tether::any(*app.m);
     s.physics = app.m->physics != 0;
     s.chaos_forms = app.m->chaos_forms;
+    s.level_mod = level_mods::active(*app.m);
     s.lobby_shortcuts = app.cfg.lobby_shortcuts;
     s.rom_changed = !app.m->rom.patched.empty();
     s.level_select = app.ls.running;
@@ -3646,8 +3665,10 @@ void speedrun_reset(App& app) {
 void follow_speedrun(App& app) {
     // A run with a cheat, a changed ring tether (issue #43) or Chaos Forms on
     // (issue #146) is not kept as a best.
-    // Nor one with GAMEPLAY > PHYSICS changed (issue #223).
-    const bool assisted = app.cheating || tether::any(*app.m) || app.m->physics || app.m->chaos_forms;
+    // Nor one with GAMEPLAY > PHYSICS changed (issue #223), or in a level a
+    // level mod changed (issue #229).
+    const bool assisted = app.cheating || tether::any(*app.m) || app.m->physics || app.m->chaos_forms ||
+                          level_mods::active(*app.m);
     if (assisted) app.run.mark_cheated();
     const unsigned ev = app.run.update(*app.m, host_seconds());
     if (assisted) app.run.mark_cheated();
@@ -4308,6 +4329,16 @@ void load_mods(App& app, bool force = false) {
     if (sample_files) LOGI("samples", "%d drum sample(s) replaced from %zu folder(s)", sample_files, sample_dirs.size());
     app.samples.attach(*app.m);
     load_touch_skin(app, mods + "Touch", mod_folders(app, mod_packs::kTouch));
+    {
+        // Level mods (issue #229): read now, used as each level loads.
+        std::filesystem::create_directories(std::filesystem::u8path(mods + "Levels"), ec);
+        const std::vector<std::string> level_dirs = mod_folders(app, mod_packs::kLevels);
+        std::vector<std::string> messages;
+        std::shared_ptr<level_mods::Set> set = level_mods::load(level_dirs, &messages);
+        for (const auto& msg : messages) LOGW("levels", "%s", msg.c_str());
+        if (!set->empty()) LOGI("levels", "%zu level mod(s) from %zu folder(s)", set->levels.size(), level_dirs.size());
+        app.level_mods = set->empty() ? nullptr : std::shared_ptr<const level_mods::Set>(std::move(set));
+    }
     load_tiles(app);
     // The characters' colours, from the ROM as it runs (patched or not).
     app.portrait_mods = read_character_mods(app);
@@ -4317,6 +4348,24 @@ void load_mods(App& app, bool force = false) {
     app.m->characters = app.character_palettes;
     if (app.character_palettes) LOGI("characters", "character colours from %sCharacters", mods.c_str());
     LOGI("app", "mods folder: %s", mods.c_str());
+}
+
+void drain_level_mods(App& app) {
+    for (const auto& msg : app.m->level_messages) LOGI("levels", "%s", msg.c_str());
+    app.m->level_messages.clear();
+    if (app.m->level_dumps.empty()) return;
+    const std::string mods = mods_root(app);
+    for (const auto& lv : app.m->level_dumps) {
+        const std::string dir = mods + "Levels/Dump/" + level_mods::folder_name(lv.zone, lv.level, lv.time);
+        std::string why;
+        if (level_mods::write_folder(dir, lv, &why)) {
+            LOGI("levels", "level dumped to %s", dir.c_str());
+            notice(app, "DUMP LEVELS", level_mods::folder_name(lv.zone, lv.level, lv.time));
+        } else {
+            LOGW("levels", "%s", why.c_str());
+        }
+    }
+    app.m->level_dumps.clear();
 }
 
 // What the enabled packs change in the game itself: the patch files, in the
@@ -5734,6 +5783,7 @@ int main(int argc, char** argv) {
             apply_tether(app);
             apply_physics(app);
             apply_chaos_forms(app);
+            apply_level_mods(app);
             apply_title_hold(app);
             audio::set_music_and_effect_levels(*app.m, float(app.cfg.music_volume) / 100.0f,
                                                float(app.cfg.effects_volume) / 100.0f);
@@ -5781,11 +5831,11 @@ int main(int argc, char** argv) {
             follow_speedrun(app);
             if (app.cfg.rewind && states_locked(app).empty() && app.m->frame_count % kRewindInterval == 0)
                 rewind_push(app);
+            drain_level_mods(app);
             // Not with the ring tether changed either (issue #43): the game
-            // plays differently.
+            // plays differently. Nor in a level a level mod changed (#229).
             if (app.achievements_on && !app.cheating && !tether::any(*app.m) && !app.m->physics && !app.m->chaos_forms &&
-                !app.ls.running &&
-                !app.vs.on) {
+                !app.ls.running && !app.vs.on && !level_mods::active(*app.m)) {
                 app.achievements_paused = false;
                 app.achievements.update(*app.m, [&](const achievements::Achievement& a) {
                     App::Toast t{a.title, a.description, SDL_GetTicks() + 5000, "AWARD GET!"};
