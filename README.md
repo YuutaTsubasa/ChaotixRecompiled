@@ -903,11 +903,13 @@ people below. Thank you all: every report here led to a fix or a feature.
   [#147](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/147)).
 - **[Abdouxgo](https://github.com/Abdouxgo)**: 32-bit Android, the icon
   suggestion, replaced music starting over when the game asks for it again,
-  and moving saves between devices (OPTIONS > SAVE DATA)
+  moving saves between devices (OPTIONS > SAVE DATA), and Sonic 3 &
+  Knuckles' physics (GAMEPLAY > PHYSICS)
   ([#19](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/19),
   [#22](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/22),
   [#143](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/143),
-  [#157](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/157)).
+  [#157](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/157),
+  [#223](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/223)).
 - **[ZacOnGH](https://github.com/ZacOnGH)**: the Linux build
   ([#23](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/23)).
 - **[CooliKnucx](https://github.com/CooliKnucx)**: touch control images, the
@@ -980,6 +982,8 @@ people below. Thank you all: every report here led to a fix or a feature.
 - **[mechasalesman](https://github.com/mechasalesman)**: ZONE TOUR alone (the partner
   lent where the game needs two) and three levels per zone
   ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
+- **[Aquastub](https://github.com/Aquastub)**: level mods, the first step
+  towards a level editor ([#229](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/229)).
 
 ### Thanks also to
 
