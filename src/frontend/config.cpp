@@ -205,7 +205,7 @@ bool Config::load(const std::string& path) {
         } else if (section == "Mods") {
             // DumpTiles is its name from before the 32X sprites were dumped too.
             if (k == "DumpGraphics" || k == "DumpTiles") dump_graphics = parse_bool(v, dump_graphics);
-            if (k == "DumpLevels") dump_levels = parse_bool(v, dump_levels);
+            else if (k == "DumpLevels") dump_levels = parse_bool(v, dump_levels);
             else if (k == "Order") mod_order.order = mod_packs::split_list(v);
             else if (k == "Disabled") {
                 const std::vector<std::string> off = mod_packs::split_list(v);
