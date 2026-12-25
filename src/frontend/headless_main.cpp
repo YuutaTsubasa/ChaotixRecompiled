@@ -2106,7 +2106,7 @@ int main(int argc, char** argv) {
             else if (!level_editor::save(doc, e.pack, &folder, &why)) std::printf("editor: %s\n", why.c_str());
             else {
                 std::string names;
-                for (const auto& f : level_editor::files_to_save(doc)) names += " " + f.first;
+                for (const auto& file : level_editor::files_to_save(doc)) names += " " + file.first;
                 std::printf("editor: saved %s (%zu objects):%s\n", folder.c_str(), doc.level.objects.size(), names.c_str());
             }
         }

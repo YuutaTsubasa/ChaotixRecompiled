@@ -213,7 +213,7 @@ TEST(LevelEditor, OpensOnlyInALevelItCanEdit) {
     Where n = w; n.netplay = true;
     CHECK(!refusal(*m, n).empty());
     CHECK(!refusal(*m, Where{}).empty());   // the title
-    for (uint16_t zone : {6, 7, 9, 10}) {   // INTRODUCTION, WORLD ENTRANCE, bonus, special
+    for (const uint16_t zone : {uint16_t(6), uint16_t(7), uint16_t(9), uint16_t(10)}) {  // INTRODUCTION, WORLD ENTRANCE, bonus, special
         set16(0xDFF2, zone);
         CHECK(!refusal(*m, w).empty());
     }
