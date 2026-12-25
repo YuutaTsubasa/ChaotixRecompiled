@@ -13,6 +13,7 @@
 //                    [--tether-at FRAME:STRENGTH:PARTNER]   (issue #43, runtime/tether.h)
 //                    [--zone-tour STOP[:TIME:PLAYER:PARTNER:CHAOS[:none]]]   (issue #160, frontend/zone_tour.h)
 //                    [--dump-wram FRAME:FILE]   (the 68K work RAM after that frame)
+//                    [--edit-level FRAME:EDITS:PACKDIR]   (the level editor, issue #229, runtime/level_editor.h)
 //                    [--hold-title FROM:TO]   (the front end's hold, issue #3, runtime/title_hold.h)
 //                    [--mods-dir DIR [--mods-order A,B] [--mods-disable C] [--mods-no-loose]]
 //                                 (mod packs as the app loads them, issue #42, runtime/mod_packs.h)
@@ -33,6 +34,7 @@
 #include "renderer/image_io.h"
 #include "runtime/log.h"
 #include "runtime/character_mods.h"
+#include "runtime/level_editor.h"
 #include "runtime/level_mods.h"
 #include "renderer/sprite_pack.h"
 #include "renderer/sprite_sheet.h"
@@ -493,6 +495,12 @@ int main(int argc, char** argv) {
     // --dump-wram FRAME:FILE writes the 68K's 64 KB of work RAM after that
     // frame (looking through objects, which --peek-every is too narrow for).
     std::vector<std::pair<uint64_t, std::string>> wram_dumps;
+    // --edit-level FRAME:EDITS:PACKDIR (issue #229, runtime/level_editor.h):
+    // after that frame, the level editor opens the level the game is in,
+    // makes the edits (level_editor::run_script, ';' between them) and saves
+    // it into the pack PACKDIR, as its SAVE does.
+    struct EditLevel { uint64_t frame; std::string edits, pack; };
+    std::vector<EditLevel> edit_levels;
     // --sound-log prints every sound the driver is asked for ("sound FRAME
     // ID"); --sound FRAME:ID asks for a sound effect before that frame runs
     // (patches::request_sound); --chaos-sound ID: a transformation's sound.
@@ -883,6 +891,13 @@ int main(int argc, char** argv) {
             const size_t colon = v.find(':');
             if (colon == std::string::npos) { std::fprintf(stderr, "bad --dump-wram\n"); return 2; }
             wram_dumps.push_back({std::strtoull(v.substr(0, colon).c_str(), nullptr, 10), v.substr(colon + 1)});
+        }
+        else if (a == "--edit-level") {
+            const std::string v = next();
+            const size_t c1 = v.find(':'), c2 = c1 == std::string::npos ? c1 : v.find(':', c1 + 1);
+            if (c2 == std::string::npos) { std::fprintf(stderr, "bad --edit-level\n"); return 2; }
+            edit_levels.push_back({std::strtoull(v.substr(0, c1).c_str(), nullptr, 10), v.substr(c1 + 1, c2 - c1 - 1),
+                                   v.substr(c2 + 1)});
         }
         else if (a == "--peek-z80-every") {
             // N:ADDR:BYTES, the same as --peek-every for Z80 RAM.
@@ -2080,6 +2095,21 @@ int main(int argc, char** argv) {
                     std::printf("%02X", p.z80 ? m->zram[(p.addr + i) & 0x1FFF] : m->wram[(p.addr + i) & 0xFFFF]);
                 std::printf("\n");
             }
+        for (const EditLevel& e : edit_levels) {
+            if (m->frame_count != e.frame) continue;
+            level_editor::Doc doc;
+            std::string why, folder;
+            const std::string refused = level_editor::refusal(*m, {true, false, false, false});
+            if (!refused.empty()) std::printf("editor: refused: %s\n", refused.c_str());
+            else if (!level_editor::open(*m, doc, &why)) std::printf("editor: cannot open: %s\n", why.c_str());
+            else if (!level_editor::run_script(doc, e.edits, &why)) std::printf("editor: %s\n", why.c_str());
+            else if (!level_editor::save(doc, e.pack, &folder, &why)) std::printf("editor: %s\n", why.c_str());
+            else {
+                std::string names;
+                for (const auto& f : level_editor::files_to_save(doc)) names += " " + f.first;
+                std::printf("editor: saved %s (%zu objects):%s\n", folder.c_str(), doc.level.objects.size(), names.c_str());
+            }
+        }
         for (const auto& d : wram_dumps)
             if (m->frame_count == d.first)
                 if (FILE* df = std::fopen(d.second.c_str(), "wb")) {

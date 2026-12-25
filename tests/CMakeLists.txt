@@ -39,6 +39,7 @@ add_executable(chaotix_tests
     test_save_state.cpp
     test_mod_packs.cpp
     test_level_mods.cpp
+    test_level_editor.cpp
     test_ghost.cpp
     test_jukebox.cpp
     test_speedrun.cpp
@@ -131,6 +132,15 @@ if(CHAOTIX_ROM AND EXISTS "${CHAOTIX_ROM}")
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
             set_tests_properties(solo_call_hint_in_the_program PROPERTIES TIMEOUT 900
                 PASS_REGULAR_EXPRESSION "solo call hint: OK")
+            # The level editor (issue #229): saved edits are in the game and
+            # an unchanged save is the original game (state hashes,
+            # lockstep); WORLD ENTRANCE and TIME ATTACK refuse it, the pause
+            # menu offers it only in a LEVEL SELECT level, and painting,
+            # SAVE and TEST work in the program.
+            add_test(NAME level_editor
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_level_editor.py"
+                        $<TARGET_FILE:chaotix_headless> $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")
+            set_tests_properties(level_editor PROPERTIES TIMEOUT 1800)
             add_test(NAME zone_tour_goes_on_to_the_next_level
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_zone_tour.py"
                         $<TARGET_FILE:chaotix> "${CHAOTIX_ROM}")

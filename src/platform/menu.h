@@ -203,6 +203,12 @@ public:
         std::function<void()> ra_logout;
         std::function<std::string()> ra_status;
         std::function<void()> ra_changed;
+        // The level editor (issue #229, runtime/level_editor.h): whether the
+        // pause menu offers it now (in a level it can edit: not in TIME
+        // ATTACK, VS RACE, netplay, the lobby, the bonus or special stages),
+        // and opening it.
+        std::function<bool()> level_editor_offered;
+        std::function<void()> open_level_editor;
     };
 
     static constexpr int kPictureMaking = 0, kPictureReady = 1, kPictureNone = 2;
@@ -245,6 +251,8 @@ public:
     // Chooses the row with this label on the open page, if it has one.
     void select_row(const std::string& label);
     std::string page_name() const;
+    // Every entry's label, in order.
+    std::vector<std::string> labels() const;
     // The highlighted entry's label, empty when the page has no entries.
     std::string selected_label() const;
     // The value it shows on the right, empty for an action.

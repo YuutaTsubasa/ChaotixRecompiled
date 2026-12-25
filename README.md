@@ -758,6 +758,11 @@ played, awards, RetroAchievements and speedrun bests are paused, and TIME
 ATTACK, VS RACE and netplay always play the original levels; see
 [docs/LEVEL_MODS.md](docs/LEVEL_MODS.md).
 
+Or edit a level in the program: pause in a level and choose LEVEL EDITOR to
+move, add and delete objects, paint the level's chunks and change its bounds,
+then SAVE it into the `Mods/LevelEditor` pack or TEST it straight away; see
+[docs/LEVEL_EDITOR.md](docs/LEVEL_EDITOR.md).
+
 ## Music player
 
 MUSIC PLAYER (on the front end, and under OPTIONS > SOUND, so from the pause

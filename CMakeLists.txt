@@ -71,6 +71,7 @@ add_library(chaotix_runtime STATIC
     src/runtime/start_glide.cpp
     src/runtime/character_mods.cpp
     src/runtime/level_mods.cpp
+    src/runtime/level_editor.cpp
     src/runtime/mod_packs.cpp
     src/renderer/compositor.cpp
     src/runtime/save.cpp
@@ -262,6 +263,7 @@ if(CHAOTIX_BUILD_FRONTEND)
         src/platform/sdl_setup.cpp
         src/platform/sdl_rom_import.cpp
         src/platform/menu.cpp
+        src/platform/level_editor_view.cpp
         src/platform/pad_input.cpp
         src/platform/http_get.cpp
         src/platform/ui.cpp
