@@ -987,8 +987,8 @@ people below. Thank you all: every report here led to a fix or a feature.
 - **[mechasalesman](https://github.com/mechasalesman)**: ZONE TOUR alone (the partner
   lent where the game needs two) and three levels per zone
   ([#160](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/160)).
-- **[Aquastub](https://github.com/Aquastub)**: level mods, the first step
-  towards a level editor ([#229](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/229)).
+- **[Aquastub](https://github.com/Aquastub)**: level mods and the level editor
+  ([#229](https://github.com/YuutaTsubasa/ChaotixRecompiled/issues/229)).
 
 ### Thanks also to
 
