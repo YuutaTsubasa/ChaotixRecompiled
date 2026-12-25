@@ -420,6 +420,13 @@ public:
     std::vector<level_mods::Object> level_objects;
     std::vector<level_mods::Level> level_dumps;
     std::vector<std::string> level_messages;
+    // Where the level loader's data ends in work RAM, for the scene it last
+    // loaded (packed zone, level, time; -1 none): the level editor reads the
+    // level back with it (level_mods::capture_loaded). Host bookkeeping, read
+    // from the loader's stack at kLevelLoaded and changing nothing the game
+    // sees; not in save states.
+    int level_loaded_key = -1;
+    uint32_t level_loaded_end = 0;
     // Output only: the palette render_line32x last encoded, for the priority
     // bit in enc32x_pri (-1: none yet), and its encoded entries.
     uint16_t enc32x_pal[256] = {};

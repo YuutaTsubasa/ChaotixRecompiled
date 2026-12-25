@@ -780,13 +780,16 @@ void on_object_list(Machine& m, m68k::State* c) {
 }
 
 void on_level_loaded(Machine& m, m68k::State* c) {
-    if (!m.level_mods && !m.dump_levels) return;
     const SceneKey k = scene(m);
     const int key = pack_key(k.zone, k.level, k.time);
-    const Level* mod = m.level_mods ? m.level_mods->find(k.zone, k.level, k.time) : nullptr;
     // The loader pushed the end of what it unpacked ($8B1B94) and has not
-    // taken it back yet.
+    // taken it back yet. Kept for the level editor (capture_loaded), on the
+    // host's side only: a read of the stack, nothing the game sees.
     const uint32_t end = 0xFF0000u | m68k::rd16(c, c->a[7]);
+    m.level_loaded_key = key;
+    m.level_loaded_end = end;
+    if (!m.level_mods && !m.dump_levels) return;
+    const Level* mod = m.level_mods ? m.level_mods->find(k.zone, k.level, k.time) : nullptr;
     // Changed by a mod so far: this scene's objects, if they were placed.
     m.level_mod_scene = m.level_mod_objects == key ? key : -1;
     if (!mod && !m.dump_levels) return;
@@ -812,6 +815,7 @@ void on_level_loaded(Machine& m, m68k::State* c) {
         return;
     }
     put(m, merged);
+    m.level_loaded_end = kArena + arena_size(merged);
     m.level_mod_scene = key;
     say(m, mod->name + ": level replaced (" + std::to_string(arena_size(merged)) + " of " + std::to_string(end - kArena) +
                " bytes of level memory)");
@@ -836,6 +840,52 @@ void after_restore(Machine& m) {
         m.level_mod_objects = -1;
         say(m, "a state saved in a level a mod changed, loaded without that mod: its objects are left out");
     }
+}
+
+void scene_of(const Machine& m, int* zone, int* level, int* time) {
+    const SceneKey k = scene(m);
+    if (zone) *zone = k.zone;
+    if (level) *level = k.level;
+    if (time) *time = k.time;
+}
+
+bool capture_loaded(const Machine& m, Level& out, std::string* why) {
+    const SceneKey k = scene(m);
+    const int key = pack_key(k.zone, k.level, k.time);
+    if (m.level_loaded_key != key || m.level_loaded_end <= kArena) {
+        if (why) *why = "the level was not loaded here (enter it again)";
+        return false;
+    }
+    out = Level{};
+    out.zone = k.zone;
+    out.level = k.level;
+    out.time = k.time;
+    out.name = folder_name(k.zone, k.level, k.time);
+    if (!capture(m, m.level_loaded_end, out, why)) return false;
+    // The object list, read through the 68K's own map (the ROM bank of the
+    // level: $9xxxxx shows bank 2), only where that is plain memory.
+    uint32_t a = rd32(m, kObjectListRam) & 0xFFFFFF;
+    out.objects.clear();
+    for (int i = 0; i <= kMaxObjects; ++i, a += 8) {
+        auto word = [&](uint32_t at, uint16_t& v) {
+            const uint8_t* p = m.m68k.bus.rpage[(at >> 16) & 0xFF];
+            if (!p) return false;
+            const uint32_t o = at & 0xFFFF;
+            if (o > 0xFFFE) return false;
+            v = uint16_t(p[o] << 8 | p[o + 1]);
+            return true;
+        };
+        uint16_t w[4];
+        if (!word(a, w[0])) { if (why) *why = "the object list is not in memory the editor can read"; return false; }
+        if (w[0] == 0xFFFF) break;
+        if (i == kMaxObjects || !word(a + 2, w[1]) || !word(a + 4, w[2]) || !word(a + 6, w[3])) {
+            if (why) *why = "the object list does not end where it should";
+            return false;
+        }
+        out.objects.push_back({w[0], w[1], w[2], w[3]});
+    }
+    out.has_objects = true;
+    return true;
 }
 
 bool active(const Machine& m) {

@@ -40,6 +40,7 @@
 #include "frontend/update_check.h"
 #include "platform/frame_pacing.h"
 #include "platform/http_get.h"
+#include "platform/level_editor_view.h"
 #include "platform/menu.h"
 #include "platform/pad_input.h"
 #include "platform/award_art.h"
@@ -48,6 +49,7 @@
 #include "platform/ui.h"
 #include "game/achievements.h"
 #include "game/cheats.h"
+#include "runtime/level_editor.h"
 #include "runtime/level_mods.h"
 #include "runtime/lobby.h"
 #include "runtime/physics.h"
@@ -138,6 +140,18 @@ struct App {
     // Level mods from the packs' Levels folders (issue #229), null without
     // any; given to the machine before each frame (apply_level_mods).
     std::shared_ptr<const level_mods::Set> level_mods;
+    // The level editor (issue #229, runtime/level_editor.h): the level being
+    // edited (kept after the editor closes while it has unsaved edits, so a
+    // TEST comes back to them), its screen, and while a TEST plays, the level
+    // mods with the edited level on top (given to the machine instead of
+    // level_mods until that practice run is over). --editor FRAME opens it
+    // at that frame as the pause menu would, for tests and screenshots.
+    std::unique_ptr<level_editor::Doc> editor_doc;
+    LevelEditorView editor;
+    std::shared_ptr<const level_mods::Set> editor_test;
+    bool editor_test_started = false;
+    uint64_t cli_editor_frame = 0;
+    uint64_t editor_last_ticks = 0;
     SDL_AudioStream* audio = nullptr;
     // What apply_sound_setting last made of SOUND (Config::audio).
     bool sound_applied = false;
@@ -207,6 +221,11 @@ struct App {
     // menu flows, which scripted pad input cannot reach.
     struct KeyAt { uint64_t frame; SDL_Keycode key; bool done = false; };
     std::vector<KeyAt> key_script;
+    // --mouse FRAME:ACTION:X:Y[,...] (ACTION down, up, right, move, wheelup,
+    // wheeldown; X, Y in window pixels): mouse events at those frames while
+    // the level editor holds the game, the way the mouse would send them.
+    struct MouseAt { uint64_t frame; std::string action; float x, y; bool done = false; };
+    std::vector<MouseAt> mouse_script;
     // --type: text typed at given frames, handed to the menu as the system's
     // text input would (issue #181: a cheat code typed into CHEATS > CODES).
     // Due ones are handed over after the pass's events, so that a key
@@ -661,7 +680,7 @@ std::vector<std::string> rom_search_dirs(const App& app) {
 // not confused with one of them.
 bool option_takes_value(const std::string& a) {
     static const char* with_value[] = {"--aspect", "--autotest", "--autotest-shot", "--window-size",
-                                       "--press", "--user-dir", "--install", "--menu", "--keys", "--type", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
+                                       "--press", "--user-dir", "--install", "--menu", "--keys", "--editor", "--mouse", "--type", "--shots", "--hold", "--record-input", "--mods-dir", "--stage",
                                        "--rewind-hold", "--netplay-host", "--netplay-join", "--menu-size", "--latest-version",
                                        "--save-transfer", "--tour-file", "--poke", "--vs-race", "--vs-press", "--vs-layout",
                                        "--vs-host", "--vs-join", "--vs-here", "--vs-up-to", "--vs-ready", "--vs-names", "--ra-notice", "--ra-popup-size",
@@ -1461,7 +1480,13 @@ void apply_chaos_forms(App& app) {
 // must play the same levels). The dump runs whenever DUMP LEVELS is on.
 void apply_level_mods(App& app) {
     const bool on = !app.ta.running && !app.vs.on && !app.net.on;
-    app.m->level_mods = on ? app.level_mods : nullptr;
+    // A level editor TEST: its practice run plays the edited level; once
+    // the run is over the level mods are the saved ones again.
+    if (app.editor_test) {
+        if (app.ls.running) app.editor_test_started = true;
+        else if (app.editor_test_started || !app.m->stage_pending) app.editor_test = nullptr;
+    }
+    app.m->level_mods = on ? (app.editor_test ? app.editor_test : app.level_mods) : nullptr;
     app.m->dump_levels = app.cfg.dump_levels;
 }
 
@@ -3846,6 +3871,12 @@ bool chord_button(Uint8 button, menu_chord::Button* out) {
 
 void handle_pad_button(App& app, const SDL_GamepadButtonEvent& e) {
     if (vs_pad_elsewhere(app, e.which)) return;
+    // The level editor has the pads while it is open; the menu button opens
+    // its menu, as START does.
+    if (app.editor.open()) {
+        app.editor.on_pad(SDL_GamepadButton(e.button) == menu_pad_button(app) ? Uint8(SDL_GAMEPAD_BUTTON_START) : e.button);
+        return;
+    }
     // SELECT + START opens the menu, or backs out of it as the one-button
     // menu button does, ahead of the menu's own use of the buttons -- unless
     // the menu is waiting for a button to bind, which takes whatever is
@@ -3863,6 +3894,7 @@ void handle_pad_button(App& app, const SDL_GamepadButtonEvent& e) {
 }
 
 void handle_pad_button_up(App& app, const SDL_GamepadButtonEvent& e) {
+    if (app.editor.open()) app.editor.on_pad_up(e.button);
     menu_chord::Button b;
     if (chord_button(e.button, &b)) app.chords[e.which].release(b, SDL_NS_TO_MS(e.timestamp));
 }
@@ -3889,6 +3921,13 @@ void handle_key(App& app, const SDL_KeyboardEvent& key_event) {
     // menu in play and steps back out of it.
     SDL_KeyboardEvent k = key_event;
     if (k.key == SDLK_AC_BACK) k.key = SDLK_ESCAPE;
+    // The level editor has every key while it is open (F12 still takes a
+    // screenshot).
+    if (app.editor.open()) {
+        if (k.key == SDLK_F12) save_screenshot(app);
+        else app.editor.on_key(k.key, SDL_Keymod(k.mod));
+        return;
+    }
     if (app.menu.open()) {
         k.key = vs_menu_key(app, k.key);
         if (!k.key) return;
@@ -4366,6 +4405,140 @@ void drain_level_mods(App& app) {
         }
     }
     app.m->level_dumps.clear();
+}
+
+// -- The level editor (issue #229, runtime/level_editor.h) ------------------
+
+level_editor::Where editor_where(const App& app) {
+    level_editor::Where w;
+    w.in_game = app.handed_over;
+    w.time_attack = app.ta.running;
+    w.vs_race = app.vs.on;
+    w.netplay = app.net.on;
+    return w;
+}
+
+// Why the pause menu's LEVEL EDITOR is not there now; empty when it is.
+std::string editor_refusal(const App& app) {
+    std::string why = level_editor::refusal(*app.m, editor_where(app));
+    if (why.empty() && app.rewinding) why = "NOT WHILE REWINDING";
+    return why;
+}
+
+// Opens the editor on the level the game is in, the game held meanwhile.
+// Unsaved edits of this same level (back from a TEST) are taken up again.
+bool open_level_editor(App& app) {
+    const std::string refused = editor_refusal(app);
+    if (!refused.empty()) {
+        LOGI("editor", "refused: %s", refused.c_str());
+        notice(app, "LEVEL EDITOR", refused);
+        return false;
+    }
+    int zone = -1, level = -1, time = -1;
+    level_mods::scene_of(*app.m, &zone, &level, &time);
+    const bool same = app.editor_doc && app.editor_doc->level.zone == zone && app.editor_doc->level.level == level &&
+                      app.editor_doc->level.time == time && app.editor_doc->dirty();
+    if (!same) {
+        if (app.editor_doc && app.editor_doc->dirty())
+            LOGW("editor", "unsaved edits of %s left for this level", app.editor_doc->level.name.c_str());
+        auto doc = std::make_unique<level_editor::Doc>();
+        std::string why;
+        if (!level_editor::open(*app.m, *doc, &why)) {
+            LOGI("editor", "cannot open: %s", why.c_str());
+            notice(app, "LEVEL EDITOR", "CANNOT OPEN THIS LEVEL", upper_text(why));
+            return false;
+        }
+        app.editor_doc = std::move(doc);
+    }
+    app.menu.close();
+    app.fast_forward = false;
+    // Where the game's camera is: the screen's middle.
+    const int cx = int(int16_t(app.m->wram[level_mods::kPlaneA] << 8 | app.m->wram[level_mods::kPlaneA + 1])) + 160;
+    const int cy = int(int16_t(app.m->wram[level_mods::kPlaneA + 0x10] << 8 | app.m->wram[level_mods::kPlaneA + 0x11])) + 112;
+    app.editor.begin(app.editor_doc.get(), app.renderer, cx, cy);
+    app.editor_last_ticks = SDL_GetTicks();
+    LOGI("editor", "open: %s, %zu objects, %d x %d chunks%s", app.editor_doc->level.name.c_str(),
+         app.editor_doc->level.objects.size(), level_editor::columns(app.editor_doc->level, 0),
+         level_editor::rows(app.editor_doc->level, 0), same ? " (unsaved edits taken up again)" : "");
+    return true;
+}
+
+// SAVE: the level mod written into the editor's pack, which goes to the top
+// of the mod list, and the mods read again so it counts from the level's
+// next load.
+bool editor_save(App& app) {
+    level_editor::Doc& doc = *app.editor_doc;
+    if (app.autotest_frames && app.mods_dir.empty()) {
+        app.editor.say("NOT SAVED: AN AUTOTEST WITHOUT --MODS-DIR");
+        LOGW("editor", "not saved: an autotest leaves the Mods folder alone without --mods-dir");
+        return false;
+    }
+    const std::string pack = mods_root(app) + level_editor::kPackId;
+    std::string folder, why;
+    if (!level_editor::save(doc, pack, &folder, &why)) {
+        LOGW("editor", "not saved: %s", why.c_str());
+        app.editor.say("NOT SAVED: " + upper_text(why));
+        return false;
+    }
+    std::string names;
+    for (const auto& f : level_editor::files_to_save(doc)) names += " " + f.first;
+    LOGI("editor", "saved %s:%s", folder.c_str(), names.c_str());
+    // Its levels are the ones played: first in the list, and on.
+    auto& order = app.cfg.mod_order;
+    order.disabled.erase(level_editor::kPackId);
+    order.order.erase(std::remove(order.order.begin(), order.order.end(), std::string(level_editor::kPackId)), order.order.end());
+    order.order.insert(order.order.begin(), level_editor::kPackId);
+    if (!app.net.on) load_mods(app, true);
+    app.editor.say("SAVED TO MODS/" + std::string(level_editor::kPackId));
+    return true;
+}
+
+void editor_close(App& app, bool keep_unsaved) {
+    app.editor.end();
+    if (!keep_unsaved || !app.editor_doc || !app.editor_doc->dirty()) app.editor_doc.reset();
+    LOGI("editor", "closed");
+}
+
+// TEST: the edited level, saved or not, played from its start as LEVEL
+// SELECT plays a level (a practice run, NO SAVE), with the same characters.
+void editor_test(App& app) {
+    level_editor::Doc& doc = *app.editor_doc;
+    auto set = std::make_shared<level_mods::Set>();
+    if (app.level_mods) *set = *app.level_mods;
+    set->levels.push_back(level_editor::as_mod(doc));
+    stage_select::Request r;
+    r.place = uint16_t(doc.level.zone);
+    r.level = uint16_t(doc.level.level);
+    r.attime = uint16_t(doc.level.time * 2);
+    const int player = (app.m->wram[0xE038] << 8 | app.m->wram[0xE039]) / 4;
+    const int combi = (app.m->wram[0xE03A] << 8 | app.m->wram[0xE03B]) / 4;
+    r.player = uint16_t(player >= 0 && player < stage_select::kCharacterCount ? player : stage_select::kKnuckles);
+    r.combi = uint16_t(combi >= 0 && combi < stage_select::kCharacterCount ? combi : stage_select::kEspio);
+    const bool solo = app.ls.running && app.ls.solo;
+    editor_close(app, true);
+    if (!app.start_level) return;
+    app.start_level(r, solo);
+    app.editor_test = std::shared_ptr<const level_mods::Set>(std::move(set));
+    app.editor_test_started = false;
+    LOGI("editor", "test: place %u level %u time %u", unsigned(r.place), unsigned(r.level), unsigned(r.attime));
+}
+
+void follow_level_editor(App& app) {
+    if (!app.editor.open()) return;
+    switch (app.editor.take_request()) {
+    case LevelEditorView::Request::None: break;
+    case LevelEditorView::Request::Save: editor_save(app); break;
+    case LevelEditorView::Request::SaveExit:
+        if (editor_save(app)) editor_close(app, false);
+        break;
+    case LevelEditorView::Request::Test: editor_test(app); break;
+    case LevelEditorView::Request::Exit: editor_close(app, true); break;
+    case LevelEditorView::Request::Discard:
+        app.editor_doc.reset();
+        app.editor_test = nullptr;
+        editor_close(app, false);
+        break;
+    }
 }
 
 // What the enabled packs change in the game itself: the patch files, in the
@@ -4846,6 +5019,20 @@ int main(int argc, char** argv) {
         else if (a == "--vs-join" && i + 1 < argc) app.cli_vs_join = argv[++i];
         else if (a == "--show-achievements") menu_page = "awards";
         else if (a == "--level-select") app.cli_level_select = true;
+        else if (a == "--mouse" && i + 1 < argc) {
+            std::istringstream in(argv[++i]);
+            for (std::string one; std::getline(in, one, ',');) {
+                char action[16] = {};
+                unsigned long long f = 0;
+                float x = 0, y = 0;
+                if (std::sscanf(one.c_str(), "%llu:%15[a-z]:%f:%f", &f, action, &x, &y) == 4)
+                    app.mouse_script.push_back({uint64_t(f), action, x, y});
+            }
+        }
+        // The level editor opened at this frame, as LEVEL EDITOR in the pause
+        // menu opens it (and refused where it would be), for tests and
+        // screenshots; --keys and --mouse drive it from there.
+        else if (a == "--editor" && i + 1 < argc) app.cli_editor_frame = std::max<uint64_t>(1, std::strtoull(argv[++i], nullptr, 10));
         else if (a == "--window-size" && i + 1 < argc) {
             int w = 0, h = 0;
             if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2) { app.cfg.raw["cli.w"] = std::to_string(w); app.cfg.raw["cli.h"] = std::to_string(h); }
@@ -5235,6 +5422,8 @@ int main(int argc, char** argv) {
             else ra_stop(app);
         };
         hooks.music_replaced = [&app](uint8_t id) { return app.music.has(id); };
+        hooks.level_editor_offered = [&app] { return editor_refusal(app).empty(); };
+        hooks.open_level_editor = [&app] { open_level_editor(app); };
         app.start_stage = hooks.start_stage;
         app.start_level = hooks.start_level;
         hooks.new_version = [&app] { return update_check::display_version(app.new_version); };
@@ -5486,7 +5675,19 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < app.pads.size(); ++i)
                     if (SDL_GetGamepadID(app.pads[i]) == e.gdevice.which) { app.triggers.erase(e.gdevice.which); app.chords.erase(e.gdevice.which); SDL_CloseGamepad(app.pads[i]); app.pads.erase(app.pads.begin() + long(i)); break; }
                 break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_WHEEL:
+                // The level editor's (a touch screen's taps come as these
+                // too); the rest of the program does not use the mouse.
+                if (!app.editor.open()) break;
+                SDL_ConvertEventToRenderCoordinates(app.renderer, &e);
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) app.editor.on_mouse_down(e.button.x, e.button.y, e.button.button);
+                else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) app.editor.on_mouse_up(e.button.x, e.button.y, e.button.button);
+                else if (e.type == SDL_EVENT_MOUSE_MOTION) app.editor.on_mouse_move(e.motion.x, e.motion.y);
+                else app.editor.on_wheel(e.wheel.y, e.wheel.mouse_x, e.wheel.mouse_y);
+                break;
             case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: {
+                if (app.editor.open()) break;  // as the mouse (above)
                 app.touch_enabled = app.cfg.touch != TouchMode::Off;
                 int w = 0, h = 0;
                 SDL_GetRenderOutputSize(app.renderer, &w, &h);
@@ -5543,6 +5744,40 @@ int main(int argc, char** argv) {
         }
         for (const std::string& t : app.text_due) app.menu.on_text(t.c_str());
         app.text_due.clear();
+        // The level editor (issue #229): opened by --editor, what it asks
+        // for carried out, and what is held scrolling it.
+        if (app.cli_editor_frame && app.m->frame_count + app.held_frames >= app.cli_editor_frame) {
+            app.cli_editor_frame = 0;
+            open_level_editor(app);
+        }
+        follow_level_editor(app);
+        if (app.editor.open()) {
+            const uint64_t t = SDL_GetTicks();
+            const double dt = std::min(0.1, double(t - app.editor_last_ticks) / 1000.0);
+            app.editor_last_ticks = t;
+            LevelEditorView::Held held;
+            const bool* keys = SDL_GetKeyboardState(nullptr);
+            const bool ctrl = (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+            if (keys && !ctrl && !app.editor.menu_open()) {
+                held.move_x = float((keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) - (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]));
+                held.move_y = float((keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) - (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]));
+                held.fast = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
+            }
+            for (SDL_Gamepad* pad : app.pads) {
+                auto axis = [&](SDL_GamepadAxis a) {
+                    const float v = float(SDL_GetGamepadAxis(pad, a)) / 32767.0f;
+                    return std::fabs(v) < 0.25f ? 0.0f : std::clamp(v, -1.0f, 1.0f);
+                };
+                held.move_x += axis(SDL_GAMEPAD_AXIS_LEFTX) + float(SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) -
+                               float(SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT));
+                held.move_y += axis(SDL_GAMEPAD_AXIS_LEFTY) + float(SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) -
+                               float(SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP));
+                held.zoom -= axis(SDL_GAMEPAD_AXIS_RIGHTY);
+            }
+            held.move_x = std::clamp(held.move_x, -1.0f, 1.0f);
+            held.move_y = std::clamp(held.move_y, -1.0f, 1.0f);
+            app.editor.update(dt, held);
+        }
         // TOUCH PAD as it is now (issue #124): ON shows the controls at once;
         // OFF hides them and lets go of whatever fingers were on them; AUTO
         // shows them once the screen is touched.
@@ -5561,14 +5796,15 @@ int main(int argc, char** argv) {
         // Fast-forward (issue #45) is never on during a time attack run, so a
         // record is set at the game's own speed, nor under the menu.
         app.fast_forward = app.ff_state.update(fast_forward_held(app, touch_held), app.cfg.ff_mode,
-                                               app.ta.running || app.menu.open() || app.net.on || app.vs.on);
+                                               app.ta.running || app.menu.open() || app.net.on || app.vs.on ||
+                                                   app.editor.open());
         // Rewind (issue #40): never in a time attack run, nor under the menu.
         // Turned off, its memory goes back.
         if (!app.cfg.rewind && app.rewind.snapshots()) {
             app.rewind.clear(true);
             app.rewind_music.clear();
         }
-        const bool rewind_allowed = app.cfg.rewind && !app.menu.open() && states_locked(app).empty();
+        const bool rewind_allowed = app.cfg.rewind && !app.menu.open() && !app.editor.open() && states_locked(app).empty();
         const bool was_rewinding = app.rewinding;
         bool scripted_rewind = false;
         if (app.rewind_script.passes > 0) {
@@ -5587,7 +5823,7 @@ int main(int argc, char** argv) {
         {
             const bool save_down = pad_binding_held(app, app.cfg.state_save_button);
             const bool load_down = pad_binding_held(app, app.cfg.state_load_button);
-            if (!app.menu.open()) {
+            if (!app.menu.open() && !app.editor.open()) {
                 if (save_down && !app.save_button_was) save_state(app, app.cfg.state_slot);
                 if (load_down && !app.load_button_was) load_state(app, app.cfg.state_slot);
             }
@@ -5684,6 +5920,51 @@ int main(int argc, char** argv) {
         }
         while (!netplay_owns(app) && !vs_waits && steps < (autotest ? autotest_batch : plan.frames)) {
             if (autotest && app.m->frame_count + app.held_frames >= app.autotest_frames) break;
+            if (app.editor.open()) {
+                // The level editor holds the game: no frame of it runs, and
+                // time goes by for scripted keys only (as below), a frame's
+                // keys handled each pass.
+                ++app.held_frames;
+                for (auto& mo : app.mouse_script) {
+                    if (mo.done || app.m->frame_count + app.held_frames < mo.frame) continue;
+                    mo.done = true;
+                    SDL_Event me{};
+                    const SDL_WindowID wid = SDL_GetWindowID(app.window);
+                    if (mo.action == "move") {
+                        me.type = SDL_EVENT_MOUSE_MOTION;
+                        me.motion.windowID = wid;
+                        me.motion.x = mo.x;
+                        me.motion.y = mo.y;
+                    } else if (mo.action == "wheelup" || mo.action == "wheeldown") {
+                        me.type = SDL_EVENT_MOUSE_WHEEL;
+                        me.wheel.windowID = wid;
+                        me.wheel.y = mo.action == "wheelup" ? 1.0f : -1.0f;
+                        me.wheel.mouse_x = mo.x;
+                        me.wheel.mouse_y = mo.y;
+                    } else {
+                        me.type = mo.action == "up" ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN;
+                        me.button.windowID = wid;
+                        me.button.button = mo.action == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+                        me.button.down = mo.action != "up";
+                        me.button.x = mo.x;
+                        me.button.y = mo.y;
+                    }
+                    SDL_PushEvent(&me);
+                }
+                for (auto& k : app.key_script) {
+                    if (k.done || app.m->frame_count + app.held_frames < k.frame) continue;
+                    k.done = true;
+                    SDL_Event ke{};
+                    ke.type = SDL_EVENT_KEY_DOWN;
+                    ke.key.key = k.key;
+                    ke.key.down = true;
+                    SDL_PushEvent(&ke);
+                }
+                if (autotest && !app.fast_forward) accumulator -= frame_ticks;
+                ++steps;
+                if (autotest) break;
+                continue;
+            }
             if (app.jukebox_open) {
                 // The music player's frame instead of the game's.
                 app.jukebox.set_levels(float(app.cfg.music_volume) / 100.0f, float(app.cfg.effects_volume) / 100.0f,
@@ -5835,7 +6116,7 @@ int main(int argc, char** argv) {
             // Not with the ring tether changed either (issue #43): the game
             // plays differently. Nor in a level a level mod changed (#229).
             if (app.achievements_on && !app.cheating && !tether::any(*app.m) && !app.m->physics && !app.m->chaos_forms &&
-                !app.ls.running && !app.vs.on && !level_mods::active(*app.m)) {
+                !app.ls.running && !app.vs.on && !level_mods::active(*app.m) && !app.editor.open()) {
                 app.achievements_paused = false;
                 app.achievements.update(*app.m, [&](const achievements::Achievement& a) {
                     App::Toast t{a.title, a.description, SDL_GetTicks() + 5000, "AWARD GET!"};
@@ -5980,9 +6261,9 @@ int main(int argc, char** argv) {
                 app.menu.clear_backdrop();
             }
         }
-        SDL_RenderTexture(app.renderer, app.texture, &src, &dst);
+        if (!app.editor.open()) SDL_RenderTexture(app.renderer, app.texture, &src, &dst);
         if (vs_split) vs_render_others(app, parts);
-        if (app.touch_enabled) {
+        if (app.touch_enabled && !app.editor.open()) {
             // The fast-forward button is not there during a time attack run,
             // and is lit while fast-forward is on (TOGGLE leaves it on).
             app.touch.layout(ow, oh, app.cfg.touch_stick, app.cfg.touch_sonic_cd, app.cfg.touch_ff && !app.ta.running,
@@ -5992,9 +6273,13 @@ int main(int argc, char** argv) {
         }
         app.overlay_boxes.clear();
         if (app.ui.ready()) {
-            draw_speedrun(app, dst);
-            if (app.vs.on && (!app.menu.open() || app.menu.page_name() == "vspause")) vs_draw_places(app, parts);
-            app.menu.draw(app.ui, app.achievements);
+            if (app.editor.open()) {
+                app.editor.draw(app.ui, app.renderer);
+            } else {
+                draw_speedrun(app, dst);
+                if (app.vs.on && (!app.menu.open() || app.menu.page_name() == "vspause")) vs_draw_places(app, parts);
+                app.menu.draw(app.ui, app.achievements);
+            }
             for (auto& n : app.ra_test_notices) {
                 if (n.done || app.m->frame_count + app.held_frames < n.frame) continue;
                 n.done = true;
@@ -6113,8 +6398,15 @@ int main(int argc, char** argv) {
                 LOGI("cheats", "autotest: codes [%s], %s, rings %u", codes.c_str(),
                      app.cheating ? "cheating" : "no cheat on", unsigned(app.m->wram[0xE009]));
             }
+            // For tests of the level editor (issue #229): how it stands.
+            LOGI("editor", "autotest: %s", app.editor.describe().c_str());
             if (!app.autotest_shot.empty()) capture_output(app);
             if (app.menu.open()) {
+                // The entries of the page, for tests of what it offers (the
+                // pause menu's LEVEL EDITOR, issue #229).
+                std::string labels;
+                for (const std::string& l : app.menu.labels()) labels += (labels.empty() ? "" : "|") + l;
+                LOGI("menu", "autotest: entries %s", labels.c_str());
                 // Where the menu's touch targets were, for tests of MENU SIZE
                 // (issue #49): how tall, and whether all are on the screen.
                 const auto rows = app.menu.drawn_rows();

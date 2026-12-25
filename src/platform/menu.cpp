@@ -279,6 +279,12 @@ void Menu::select_row(const std::string& label) {
         if (items_[i].label == label && !items_[i].read_only) selected_ = int(i);
 }
 
+std::vector<std::string> Menu::labels() const {
+    std::vector<std::string> out;
+    for (const Item& it : items_) out.push_back(it.label);
+    return out;
+}
+
 std::string Menu::selected_label() const {
     if (selected_ < 0 || selected_ >= int(items_.size())) return "";
     return items_[size_t(selected_)].label;
@@ -344,6 +350,9 @@ void Menu::build_main() {
     items_.push_back({"OPTIONS", {}, [this](int) { set_page(Page::Options); }});
     items_.push_back({"CONTROLS", {}, [this](int) { set_page(Page::Controls); }});
     items_.push_back({"AWARDS", {}, [this](int) { set_page(Page::Achievements); }});
+    // The level editor (issue #229): only where it can open.
+    if (hooks_.level_editor_offered && hooks_.level_editor_offered() && hooks_.open_level_editor)
+        items_.push_back({"LEVEL EDITOR", {}, [this](int) { hooks_.open_level_editor(); }});
     // Netplay (issue #46): to see how it goes, or to leave, in the middle of
     // a game.
     items_.push_back({"NETPLAY", {}, [this](int) { set_page(Page::Netplay); }});

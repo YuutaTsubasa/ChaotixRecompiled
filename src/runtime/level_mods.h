@@ -140,6 +140,17 @@ void after_restore(Machine& m);
 // Whether the scene on screen is a level a mod changed (awards, bests and
 // RetroAchievements pause, as for a cheat).
 bool active(const Machine& m);
+// The level on screen as the game has it now, a mod's changes included:
+// what the level editor (runtime/level_editor.h) opens. Its blocks, chunks,
+// layouts and bounds from work RAM, laid out as the loader left them (the
+// end of its data as kLevelLoaded saw it), and its object list from where
+// $FFE09C points. Only reads. False, and why, when the level was not loaded
+// by the level loader since the machine started (a save state of another
+// scene loaded, say) or is not laid out as it lays a level out.
+bool capture_loaded(const Machine& m, Level& out, std::string* why);
+// The scene the game is in (zone, level, time of day 0-3), as the hooks see
+// it.
+void scene_of(const Machine& m, int* zone, int* level, int* time);
 
 // What the mod changes, merged over what the level has: the parts it gives,
 // the rest from `original`. False, with a message, when the result cannot
